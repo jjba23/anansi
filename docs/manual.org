@@ -554,6 +554,8 @@ page changes while you type shows up in the mode line at once.
 | =L= | =M-RIGHT= | =forward= | go to the newest visit from this page |
 | =C-x h= | =—= | =visit-tree= | show this page's branch of the visit tree |
 | =C-x C-+= | =C-+= | =zoom= | set the page's zoom factor (type the factor after the name in =M-x=) |
+| =C-v= | =PGDN= | =scroll-page-down= | scroll the focused page down by 90% of the pane |
+| =M-v= | =PGUP= | =scroll-page-up= | scroll the focused page up by 90% of the pane |
 
 =M-x= opens the command palette over every command with an interactive spec.  It
 shows ten matches, filters by command name as you type, and runs the chosen row
@@ -592,6 +594,16 @@ clamping a request nobody made.  A page that is not at its own size says so in t
 mode line (=1.5x=, or =2x= for a whole factor); a page at 100% has no zoom span at
 all.  Zoom is how the page is drawn, not what the page is: it changes no URL and
 no load state.
+
+=scroll-page-down= (=C-v= or =PGDN=) and =scroll-page-up= (=M-v= or =PGUP=) move
+the focused page by 90% of the focused pane's height, rounded to a whole pixel;
+=PGDN= and =PGUP= are bound in all three schemes, and =C-v= and =M-v= are the
+Emacs chords.  The command sends one =view.command= =scroll= with =deltaX= 0 and
+the step as =deltaY=.  The host eases that distance over its 16 ms frame clock,
+and an unmodified wheel notch takes the same eased path at 80 logical points per
+notch, so a wheel or a page key glides instead of jumping.  A held Ctrl or Shift
+keeps the engine's own wheel path (Ctrl-wheel zoom and Shift-wheel horizontal
+scrolling), and a trackpad's fractional points go straight to the engine.
 
 =switch-engine= takes an engine name and recreates every pane showing the
 focused buffer on that engine.  The name is one of =chromium=, =webkit=,
@@ -639,8 +651,10 @@ same way =R= does, rather than reloading the crash document.
 The live window routes these bindings through the compiled keymap (ADR-048), so
 =g= and =F5= reload the focused pane, =R= restarts it after a crash, and =C-g=
 stops a load.  =C-x C-f= and =C-x C-+= are compiled too: =open= runs as it does
-from =M-x= and opens the prompt, and the host routes typing, =RET=, =ESC=,
-=BS= and the arrows into it, so the prompt is usable from the native window.
+from =M-x= and opens the prompt, and the host routes typing and the prompt's
+editing, movement and paging keys (=RET=, =ESC=, =C-g=, =BS=, the arrows,
+=TAB=, =S-TAB=, =C-n=, =C-p=, =PGDN=, =PGUP=, =HOME= and =END=) into it, so
+the prompt is usable from the native window.
 =zoom= is compiled too, and its factor is read from the =M-x= line that names it
 (=M-x zoom 1.5=) rather than from a prompt the native core does not supply; a key
 binding alone still refuses by name, because a key carries no answer.  The
@@ -1109,7 +1123,12 @@ whole match list over the number of rows that matched.  The prompt draws a
 window of them -- ten for =M-x=, twenty for =consult= -- and the window scrolls
 when the selection moves past its edge, so the arrow keys reach every match.
 The count says where the selected row is in the list, not only in the window.
-Typing a query changes the count and the total.
+Typing a query changes the count and the total.  While a prompt or menu is open,
+=UP= / =DOWN=, =C-p= / =C-n=, =TAB= / =S-TAB= and =M-p= / =M-n= select the
+previous and next row; =PGDN= / =PGUP= and =C-v= / =M-v= move a page; =HOME= and
+=END= (or =M-<= and =M->=) jump to the first and last row; =BS= removes one
+character (the traditional pointer menu ignores typing and =BS=); and =C-g= or
+=ESC= aborts the prompt without running a row.
 
 ** What the stack does not do
 
@@ -1160,24 +1179,29 @@ user can reach the same pickers by name.
 | Key (emacs) | Key (cua) | Command | What it does |
 |-------------+-----------+---------+--------------|
 | =C-s= | =C-f= | =find-in-page= | search the focused page, reading the query in a prompt |
+| =C-r= | =—= | =find-in-page-backward= | open the find prompt searching backward |
 | =M-n= | =F3= | =find-next= | move to the next match of the last search |
-| =C-r= | =S-F3= | =find-previous= | move to the previous match of the last search |
+| =—= | =S-F3= | =find-previous= | move to the previous match of the last search |
 | =M-c= | =M-c= | =find-toggle-case= | tell upper and lower case apart, or fold case again |
 | =M-r= | =M-r= | =find-toggle-regex= | read the query as a regular expression, or as literal text |
 
-=C-s= opens the =Find in page= prompt.  What you type there *is* the search: every
-character replaces the buffer's query and asks the page again, so the count you
-read belongs to the text in the prompt and not to the text before it.  =RET=
-accepts -- the search stays, its matches stay highlighted -- and =ESC= cancels
-it: the engine is told to stop, the highlights go, and the buffer forgets the
-query, so a later =find-next= refuses instead of searching for text you
-dismissed.
+=C-s= opens the =Find in page= prompt and =C-r= opens it searching backward, as
+Emacs' forward and reverse isearch do.  What you type there *is* the search:
+every character replaces the buffer's query and asks the page again, so the
+count you read belongs to the text in the prompt and not to the text before it.
+Inside the prompt =C-s= and =C-r= move forward and backward through the matches
+while the prompt stays open, and =PGDN= / =PGUP= or =C-v= / =M-v= move a page of
+results.  =RET= accepts -- the search stays, its matches stay highlighted -- and
+=ESC= or =C-g= cancels it: the engine is told to stop, the highlights go, and
+the buffer forgets the query, so a later =find-next= refuses instead of
+searching for text you dismissed.
 
 Running =find-in-page= again is a *next*, the way a repeated incremental search
 key is: the buffer keeps its query, the prompt opens with that query in it, and
 the page is asked for the same text again, which moves the engine's match rather
-than restarting the search.  =M-n= and =C-r= do the same without the prompt, so
-you can walk the matches with the prompt closed.  =M-c= and =M-r= change the two
+than restarting the search.  =M-n= does the same without the prompt, so you can
+walk forward with the prompt closed; =M-x find-previous= walks back, and
+=CUA='s =S-F3= does too.  =M-c= and =M-r= change the two
 options; the option is the buffer's, so it outlives the prompt and the next
 search uses it.  With a query the engine's next report says the count *and* the
 options that counted it ("2 of 5 matches for \"nix\" (case-sensitive)"); with no
@@ -1256,6 +1280,10 @@ buffers the session holds.
 | =C-x 2= | =split-window-below= | split the focused pane below |
 | =C-x 3= | =split-window-right= | split the focused pane to the right |
 | =C-x o= | =other-window= | move focus to the next pane, wrapping |
+| =S-LEFT= | =windmove-left= | move focus to the pane to the left |
+| =S-RIGHT= | =windmove-right= | move focus to the pane to the right |
+| =S-UP= | =windmove-up= | move focus to the pane above |
+| =S-DOWN= | =windmove-down= | move focus to the pane below |
 | =C-x 4 n= | =new-buffer= | give the focused pane a fresh buffer on the start page |
 | =C-x 4 f= | =open-url-new-buffer= | open a URL in a new independent buffer in the focused pane |
 | =C-x 4 b= | =switch-buffer-here= | point the focused pane at a buffer the session already has |

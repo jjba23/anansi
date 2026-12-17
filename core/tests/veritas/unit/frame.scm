@@ -211,6 +211,40 @@
       (let ((frame (frame-showing)))
         (assert-true (eq? (frame-focus frame) (frame-other-window! frame))
           #:name "a frame with one window has nowhere to go, so focus stays")))
+    (test "windmove moves to the nearest pane in a direction and never wraps"
+      (let* ((frame (frame-showing))
+             (top (frame-focus frame))
+             (below (frame-split-below! frame))
+             (right (frame-split-right! frame)))
+        (assert-equal #:expect top
+          #:got (frame-windmove! frame 'up)
+          #:name "there is no pane above, so focus stays and does not wrap")
+        (assert-equal #:expect top
+          #:got (frame-windmove! frame 'left)
+          #:name "and no pane to the left either")
+        (assert-equal #:expect right
+          #:got (frame-windmove! frame 'right)
+          #:name "right focuses the pane beside the focused one")
+        (assert-true (eq? right (frame-focus frame))
+          #:name "which is now the focused window")
+        (assert-equal #:expect below
+          #:got (frame-windmove! frame 'down)
+          #:name "down from the top-right pane reaches the wide pane below")
+        (assert-equal #:expect top
+          #:got (frame-windmove! frame 'up)
+          #:name "up from below chooses the first of the tied panes in reading order")
+        (assert-equal #:expect below
+          #:got (frame-windmove! frame 'down)
+          #:name "down from the top-left pane reaches the pane below")
+        (assert-equal #:expect below
+          #:got (frame-windmove! frame 'right)
+          #:name "a wide pane below is not also treated as a pane to the right")
+        (assert-equal #:expect top
+          #:got (frame-windmove! frame 'up)
+          #:name "and up still returns to the focused pane")
+        (assert-matches #:pattern (make-regexp "windmove direction")
+          #:got (refusal-message (lambda () (frame-windmove! frame 'diagonal)))
+          #:name "a direction that is not one of the four is refused by name")))
     (test "focus moves on purpose, and only to a window of this frame"
       (let* ((frame (frame-showing))
              (first (frame-focus frame))

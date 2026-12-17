@@ -1251,8 +1251,8 @@
                               certificate-exception-remove
                               password-fill password-save password-list
                               tab-new tab-close tab-next tab-previous tab-move tab-pin
-                              tab-unload zoom
-                              find-in-page find-next find-previous
+                              tab-unload zoom scroll-page-down scroll-page-up
+                              find-in-page find-in-page-backward find-next find-previous
                               find-toggle-case find-toggle-regex
                               switch-engine
                               proxy-tor proxy-direct proxy-state clear-storage save-page
@@ -1262,6 +1262,7 @@
                               bookmark-save bookmark-import bookmark-export
                               quit
                               split-window-below split-window-right other-window
+                              windmove-left windmove-right windmove-up windmove-down
                               new-buffer open-url-new-buffer switch-buffer-here
                               insert-mode normal-mode passthrough-mode escape)
           #:got (map command-name commands)
@@ -1513,6 +1514,56 @@
           (assert-equal #:expect #f
             #:got (window-focus? original)
             #:name "with the window it left unfocused"))))
+    (test "Shift-arrows move focus to the nearest pane in that direction"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (keymap (key-scheme 'emacs)))
+        (session-dispatch session 'open-url (list %url))
+        (press session keymap "C-x 2")
+        (let* ((windows (frame-windows (session-frame session)))
+               (top (first windows))
+               (below (second windows)))
+          (forget-sent! conversation)
+          (assert-eq #:expect below
+            #:got (press session keymap "S-DOWN")
+            #:name "S-DOWN moves focus to the pane below")
+          (assert-equal #:expect (list (list "v1" #f) (list "v2" #t))
+            #:got (focuses conversation)
+            #:name "the host hears which pane lost focus and which gained it")
+          (assert-length #:expect 0
+            #:got (shows conversation)
+            #:name "windmove sends no view.show because no pane moved")
+          (forget-sent! conversation)
+          (assert-eq #:expect top
+            #:got (press session keymap "S-UP")
+            #:name "S-UP moves focus back to the pane above")
+          (assert-equal #:expect (list (list "v2" #f) (list "v1" #t))
+            #:got (focuses conversation)
+            #:name "and tells the host the reverse focus pair")
+          (forget-sent! conversation)
+          (assert-eq #:expect top
+            #:got (press session keymap "S-UP")
+            #:name "S-UP at the top stays put instead of wrapping")
+          (assert-length #:expect 0
+            #:got (focuses conversation)
+            #:name "a windmove with no pane that way sends no focus event")
+          (press session keymap "C-x 3")
+          (let ((right (second (frame-windows (session-frame session)))))
+            (forget-sent! conversation)
+            (assert-eq #:expect right
+              #:got (press session keymap "S-RIGHT")
+              #:name "S-RIGHT moves focus to the pane on the right")
+            (forget-sent! conversation)
+            (assert-eq #:expect top
+              #:got (press session keymap "S-LEFT")
+              #:name "S-LEFT moves focus back to the pane on the left")
+            (forget-sent! conversation)
+            (assert-eq #:expect top
+              #:got (press session keymap "S-LEFT")
+              #:name "S-LEFT at the left edge stays put instead of wrapping")
+            (assert-length #:expect 0
+              #:got (focuses conversation)
+              #:name "with no pane to the left there is nothing to send")))))
     (test "a resize reaches both engines"
       (let* ((conversation (make-conversation))
              (session (conversation-session conversation))
@@ -1551,6 +1602,10 @@
           #:got (refusal-message
                  (lambda () (session-dispatch session 'other-window '())))
           #:name "and for moving focus, which is also something the host is told")
+        (assert-matches #:pattern (make-regexp "windmove-left")
+          #:got (refusal-message
+                 (lambda () (session-dispatch session 'windmove-left '())))
+          #:name "and a directional move refuses the same way, naming itself")
         (assert-matches #:pattern (make-regexp "open-url")
           #:got (refusal-message
                  (lambda () (session-dispatch session 'open-url (list %url))))
@@ -2684,6 +2739,60 @@
             (assert-equal #:expect 'error
               #:got (buffer-page buffer)
               #:name "and the buffer owns the internal page for both of them")))))
+
+    (test "page scroll commands move 90% of the focused pane's height"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation)))
+        (session-dispatch session 'open-url (list %url))
+        (forget-requests! conversation)
+        (let ((window (session-window session)))
+          (assert-true (eq? window (session-dispatch session 'scroll-page-down '()))
+            #:name "scroll-page-down answers the focused window")
+          (let* ((params (cdr (last (conversation-requests conversation))))
+                 (arguments (assoc-ref params "arguments")))
+            (assert-equal #:expect "v1"
+              #:got (assoc-ref params "view")
+              #:name "the command addresses the focused window's view")
+            (assert-equal #:expect "scroll"
+              #:got (assoc-ref params "command")
+              #:name "the engine's command is scroll")
+            (assert-equal #:expect 0
+              #:got (assoc-ref arguments "deltaX")
+              #:name "a page scroll has no horizontal component")
+            (assert-equal #:expect 720
+              #:got (assoc-ref arguments "deltaY")
+              #:name "the step is 90% of the 800-pixel pane, positive down"))
+          (session-dispatch session 'scroll-page-up '())
+          (let ((arguments (assoc-ref (cdr (last (conversation-requests conversation)))
+                                      "arguments")))
+            (assert-equal #:expect -720
+              #:got (assoc-ref arguments "deltaY")
+              #:name "scroll-page-up sends the same step upward"))
+          (session-dispatch session 'split-window-below '())
+          (forget-requests! conversation)
+          (session-dispatch session 'scroll-page-down '())
+          (assert-equal #:expect 360
+            #:got (assoc-ref (assoc-ref (cdr (last (conversation-requests conversation)))
+                                        "arguments")
+                             "deltaY")
+            #:name "after a split, the focused pane's own height decides the step")
+          (session-dispatch session 'other-window '())
+          (forget-requests! conversation)
+          (session-dispatch session 'scroll-page-down '())
+          (assert-equal #:expect "v2"
+            #:got (assoc-ref (cdr (last (conversation-requests conversation))) "view")
+            #:name "the command follows focus to the other pane"))))
+
+    (test "page scroll refuses a window with no view before asking the host"
+      (let ((session (quiet-session)))
+        (assert-matches #:pattern (make-regexp "has nothing to scroll")
+          #:got (refusal-message
+                 (lambda () (session-dispatch session 'scroll-page-down '())))
+          #:name "a window with no page says so by name")
+        (assert-matches #:pattern (make-regexp "scroll-page-up")
+          #:got (refusal-message
+                 (lambda () (session-dispatch session 'scroll-page-up '())))
+          #:name "and the upward twin refuses naming itself")))
 
     (test "zoom asks the engine for the factor and remembers it per buffer"
       (let* ((conversation (make-conversation))
@@ -4687,6 +4796,77 @@
               #:got (length (conversation-requests conversation))
               #:name "and sends no navigation")))))
 
+    (test "M-3 prompt.input accepts Emacs, CUA and Vi navigation keys and C-g aborts"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (prompt (make-prompt #:title "Keys" #:limit 2)))
+        (prompt-add-source!
+         prompt 'rows
+         (lambda (query deliver)
+           (list (make-prompt-row #:id "a" #:title "Alpha")
+                 (make-prompt-row #:id "b" #:title "Beta")
+                 (make-prompt-row #:id "c" #:title "Gamma")
+                 (make-prompt-row #:id "d" #:title "Delta")
+                 (make-prompt-row #:id "e" #:title "Epsilon"))))
+        (prompt-refresh! prompt)
+        (session-show-prompt! session prompt)
+        (define (selected) (prompt-row-id (prompt-selected-row prompt)))
+        (session-prompt-input! session "key" "C-n")
+        (assert-equal #:expect "b"
+          #:got (selected)
+          #:name "C-n selects the next match")
+        (session-prompt-input! session "key" "C-p")
+        (assert-equal #:expect "a"
+          #:got (selected)
+          #:name "C-p selects the previous match")
+        (session-prompt-input! session "key" "TAB")
+        (assert-equal #:expect "b"
+          #:got (selected)
+          #:name "TAB selects the next match, as in CUA and Vertico")
+        (session-prompt-input! session "key" "S-TAB")
+        (assert-equal #:expect "a"
+          #:got (selected)
+          #:name "S-TAB selects the previous match")
+        (session-prompt-input! session "key" "M-n")
+        (assert-equal #:expect "b"
+          #:got (selected)
+          #:name "M-n is an Emacs alias for next")
+        (session-prompt-input! session "key" "M-p")
+        (assert-equal #:expect "a"
+          #:got (selected)
+          #:name "M-p is an Emacs alias for previous")
+        (session-prompt-input! session "key" "PGDN")
+        (assert-equal #:expect "c"
+          #:got (selected)
+          #:name "PGDN moves one page down")
+        (session-prompt-input! session "key" "PGUP")
+        (assert-equal #:expect "a"
+          #:got (selected)
+          #:name "PGUP moves one page up")
+        (session-prompt-input! session "key" "C-v")
+        (assert-equal #:expect "c"
+          #:got (selected)
+          #:name "C-v moves one page down")
+        (session-prompt-input! session "key" "M-v")
+        (assert-equal #:expect "a"
+          #:got (selected)
+          #:name "M-v moves one page up")
+        (session-prompt-input! session "key" "END")
+        (assert-equal #:expect "e"
+          #:got (selected)
+          #:name "END selects the last row")
+        (session-prompt-input! session "key" "HOME")
+        (assert-equal #:expect "a"
+          #:got (selected)
+          #:name "HOME selects the first row")
+        (let ((before (length (conversation-requests conversation))))
+          (session-prompt-input! session "key" "C-g")
+          (assert-false (session-prompt-buffer session)
+            #:name "C-g aborts the prompt")
+          (assert-equal #:expect before
+            #:got (length (conversation-requests conversation))
+            #:name "and runs no command"))))
+
     (test "M-3 switch-buffer lists every tab's buffer and activates its tab"
       (let* ((conversation (make-conversation))
              (session (conversation-session conversation))
@@ -4849,6 +5029,69 @@
             (assert-equal #:expect #t
               #:got (assoc-ref (last-find-arguments conversation) "forward")
               #:name "as a forward search")))))
+
+    (test "M-4 C-r opens reverse search, and C-s/C-r move inside the prompt"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation)))
+        (session-dispatch session 'open-url (list "https://example.org/"))
+        (let ((prompt (session-dispatch session 'find-in-page '())))
+          (session-prompt-input! session "text" "anansi")
+          (assert-equal #:expect #t
+            #:got (assoc-ref (last-find-arguments conversation) "forward")
+            #:name "typing in the forward prompt searches forward")
+          (session-prompt-input! session "key" "C-r")
+          (assert-equal #:expect #f
+            #:got (assoc-ref (last-find-arguments conversation) "forward")
+            #:name "C-r in the prompt moves to the previous match")
+          (assert-true (prompt-open? prompt)
+            #:name "while leaving the prompt open")
+          (session-prompt-input! session "key" "C-s")
+          (assert-equal #:expect #t
+            #:got (assoc-ref (last-find-arguments conversation) "forward")
+            #:name "C-s turns the same search forward again")
+          (assert-true (prompt-open? prompt)
+            #:name "and the prompt is still open")
+          (session-prompt-input! session "key" "RET")
+          (assert-false (session-prompt-buffer session)
+            #:name "RET closes the prompt"))
+        (let ((reverse (session-dispatch session 'find-in-page-backward '())))
+          (assert-equal #:expect "Find in page (reverse)"
+            #:got (prompt-title reverse)
+            #:name "find-in-page-backward opens a reverse find prompt")
+          (assert-equal #:expect "anansi"
+            #:got (assoc-ref (last-find-arguments conversation) "query")
+            #:name "running it again sends the stored query")
+          (assert-equal #:expect #f
+            #:got (assoc-ref (last-find-arguments conversation) "forward")
+            #:name "as a backward search")
+          (session-prompt-input! session "text" "x")
+          (assert-equal #:expect "anansix"
+            #:got (prompt-input reverse)
+            #:name "typing extends the stored query")
+          (assert-equal #:expect #f
+            #:got (assoc-ref (last-find-arguments conversation) "forward")
+            #:name "and each new character keeps searching backward")
+          (session-prompt-input! session "key" "C-s")
+          (assert-equal #:expect "anansix"
+            #:got (assoc-ref (last-find-arguments conversation) "query")
+            #:name "C-s keeps the query while turning forward")
+          (assert-equal #:expect #t
+            #:got (assoc-ref (last-find-arguments conversation) "forward")
+            #:name "and searches for the next match")
+          (session-prompt-input! session "key" "C-g")
+          (assert-false (session-prompt-buffer session)
+            #:name "C-g closes the reverse prompt")
+          (assert-equal #:expect ""
+            #:got (assoc-ref (last-find-arguments conversation) "query")
+            #:name "and cancels the search like ESC"))
+        (let ((forward (session-dispatch session 'find-in-page '())))
+          (assert-equal #:expect "Find in page"
+            #:got (prompt-title forward)
+            #:name "the next forward find starts with the forward title again")
+          (session-prompt-input! session "text" "z")
+          (assert-equal #:expect #t
+            #:got (assoc-ref (last-find-arguments conversation) "forward")
+            #:name "and the direction resets to forward after the cancel"))))
 
     (test "M-4 typing in the find prompt sends the search the protocol spells"
       (let* ((conversation (make-conversation))

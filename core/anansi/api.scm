@@ -115,8 +115,9 @@
 ;;          readers (`find-state?', `find-query', `find-match-case?',
 ;;          `find-regex?', `find-matches', `find-active', `find-open?'), and
 ;;          `find-summary', the one sentence the echo area shows.  The commands
-;;          that run a search (`find-in-page', `find-next', `find-previous',
-;;          `find-toggle-case', `find-toggle-regex') are reached through the
+;;          that run a search (`find-in-page', `find-in-page-backward',
+;;          `find-next', `find-previous', `find-toggle-case', `find-toggle-regex')
+;;          are reached through the
 ;;          registry like every other command, and the buffer's writer
 ;;          (`set-buffer-find-state!') stays internal for the reason no buffer
 ;;          setter is here: a mode reads a search and changes it by running the
@@ -244,6 +245,7 @@
                frame-focus
                frame-focus-window!
                frame-other-window!
+               frame-windmove!
                frame-split-below!
                frame-split-right!
                set-frame-size!
@@ -505,6 +507,10 @@
                prompt-tick!
                prompt-next!
                prompt-previous!
+               prompt-next-page!
+               prompt-previous-page!
+               prompt-first!
+               prompt-last!
                prompt-select!
                prompt-toggle-mark!
                prompt-marks
@@ -540,6 +546,8 @@
                marginalia-domain
                marginalia-keys
                zoom
+               scroll-page-down
+               scroll-page-up
                make-find-state
                find-state?
                find-query
@@ -556,6 +564,10 @@
                split-window-right
                new-buffer
                other-window
+               windmove-left
+               windmove-right
+               windmove-up
+               windmove-down
                resize-frame!
                parse-key-sequence
                key-sequence->string
@@ -693,7 +705,7 @@
 ;;          the command and nothing else.
 
 (define %version
-  "1.1.11")
+  "1.1.12")
 
 (define (anansi-version)
   "Return the version of this checkout as a string.

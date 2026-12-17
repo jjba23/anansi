@@ -235,7 +235,8 @@ views untouched (M1-05); a host that gains a second adapter answers by switching
 
 Two shapes in that transcript are worth reading twice.  A command's own
 parameters travel under =arguments= -- =navigate= takes ={"url"}=, =reload= and
-=stop= take ={}=, =evaluate= takes ={"script"}=, =find= takes
+=stop= take ={}=, =zoom= takes ={"factor"}=, =scroll= takes
+={"deltaX","deltaY"}= in logical points, =evaluate= takes ={"script"}=, =find= takes
 ={"query","forward","matchCase","regex"}= -- so that each command is validated against
 its own schema
 instead of against a bag of fields, and a command that grows an argument does
@@ -334,7 +335,10 @@ is sent back to the core as a reliable command event:
 #+end_example
 
 =sequence= is the chord as it was typed, for a diagnostic; =command= is the name
-the core runs through the same interactively-called path =M-x= uses.  The host
+the core runs through the same interactively-called path =M-x= uses.  =C-v=,
+=M-v=, =PGDN= and =PGUP= scroll the focused page because the core compiles them
+to =scroll-page-down= and =scroll-page-up=, which send =view.command= =scroll=
+with a step of 90% of the focused pane's height.  The host
 sends no arguments, because a chord carries none: a no-argument command runs,
 while a command that needs an argument refuses by name and says to give it after
 the command's name in =M-x=.  The
@@ -354,11 +358,16 @@ typed or clicked.
 {"event":"prompt.input","kind":"row","value":"context:reload"}
 #+end_example
 
-=kind= is =text= to append =value=, =key= with one of =RET=, =ESC=, =BS=, =UP=
-and =DOWN=, or =row= with the id of a visible row.  =RET= runs the selected or
-marked rows and closes the prompt, =row= runs exactly the clicked row and closes
-it, =ESC= closes it, =BS= removes one character and the arrows move
-the selection.  The window's prompt labels hit-test the click, so the host never
+=kind= is =text= to append =value=, =key= with one of =RET=, =ESC=, =BS=, =UP=,
+=DOWN=, =PGUP=, =PGDN=, =HOME=, =END=, =C-r= or =C-s=, or =row= with the id of a
+visible row.  The host maps the Emacs, CUA and vi spellings of a movement to
+those canonical keys before sending: the arrows, =C-p= / =C-n=, =TAB= / =S-TAB=
+and =M-p= / =M-n= move by a row, =PGUP= / =PGDN= and =M-v= / =C-v= by a page,
+=HOME= / =END= and =M-<= / =M->= to the ends, and =C-g= is sent as =ESC=.  =RET=
+runs the selected or marked rows and closes the prompt, =row= runs exactly the
+clicked row and closes it, =ESC= aborts it without running a row, =BS= removes
+one character, and =C-r= / =C-s= move backward and forward inside the find
+prompt.  The window's prompt labels hit-test the click, so the host never
 computes a row rectangle.  A pointer press in the page area while a prompt is
 open sends =ESC= and is swallowed; a press on the page background outside or
 between its panes reports the same outside choice.  The chrome's title, input,
@@ -381,6 +390,14 @@ a browser binding there would take a letter a person is typing.
 
 This is how an Emacs-like single-key browser stays fast: typing, scrolling
 and video never cross into Lisp, while the command grammar stays in Lisp.
+Wheel notches and =view.command= =scroll= are the one place the host shapes a
+page movement before the engine sees it (ADR-087): each view keeps a pending
+distance, and =Browser::tick= sends at most one eased =ScrollEvent= per 16 ms
+frame, taking 28% of what is left and at most 72 logical points at a time.  An
+unmodified wheel notch adds 80 points; a notch with a modifier goes straight to
+the engine's =wheel= so Ctrl-wheel and Shift-wheel keep their engine meanings,
+and a trackpad's fractional =ScrollEvent= also goes straight through.  A
+navigation, reload, hide or suspend drops a scroll in flight.
 
 The chrome the core owns crosses the same way.  =chrome.mode-line= carries the
 mode line as a row of spans, and the window draws them without composing

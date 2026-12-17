@@ -1268,6 +1268,17 @@ This is `C-x 3', the horizontal twin of `frame-split-below!': the focused pane
 stays on the left, the new pane shows the same buffer to its right, and focus
 stays on the original.
 
+** =frame-windmove!=
+
+Move focus to the nearest window of =frame= in =direction= and return it.
+
+=direction= is =left=, =right=, =up= or =down=.  The
+candidate is the pane whose rectangle lies that way from the focused pane with
+the smallest gap, preferring one that overlaps the focused pane across the other
+axis; ties keep `frame-windows' order.  Unlike `frame-other-window!' the move
+does not wrap: with no pane in that direction focus stays where it is and the
+focused window is returned.
+
 ** =frame-windows=
 
 Return =frame='s windows, depth first from the top-left one.
@@ -2485,9 +2496,23 @@ A closed prompt keeps its value for a caller that still holds it, but it no
 longer accepts a merge from an asynchronous source and no longer runs an action;
 the session drops it from what the chrome draws.  Closing twice is a no-op.
 
+** =prompt-first!=
+
+Select the first matching row and return PROMPT.
+
+The move does not wrap; on a prompt with no matches the selection stays at
+zero.
+
 ** =prompt-input=
 
 Return the text typed into =prompt= so far.
+
+** =prompt-last!=
+
+Select the last matching row and return PROMPT.
+
+The move does not wrap; on a prompt with no matches the selection stays at
+zero.
 
 ** =prompt-limit=
 
@@ -2506,6 +2531,14 @@ Return the marked row ids, in the order they were marked.
 Select the next matching row, scrolling the window when the selection leaves
 it, and wrap from the last match to the first.
 
+** =prompt-next-page!=
+
+Select the matching row one page below the selection, clamped to the last
+match, and return PROMPT.
+
+A page is =(prompt-limit prompt)= rows -- the size of the window the
+prompt publishes -- so repeating it reaches every match and stops at the end.
+
 ** =prompt-open?=
 
 Answer whether PROMPT is open.
@@ -2518,6 +2551,11 @@ Return the selected row's preview string, or #f when it has none.
 
 Select the previous matching row, scrolling the window when the selection
 leaves it, and wrap from the first match to the last.
+
+** =prompt-previous-page!=
+
+Select the matching row one page above the selection, clamped to the first
+match, and return PROMPT.
 
 ** =prompt-refresh!=
 
@@ -2860,6 +2898,28 @@ command refuses before it opens a prompt.
 (save-page session)
 #+end_example
 
+** =scroll-page-down=
+
+Scroll the focused page down by most of one pane, and return its window.
+
+This is the =scroll-page-down= command, what =C-v= and =PGDN=
+run in the emacs scheme and =PGDN= runs in every scheme.  It asks the
+host's =view.command= =scroll= to move =deltaY= down by 90% of
+the focused pane's height, rounded to a whole pixel, and the host eases that
+movement over frames.  The buffer's URL and load state are untouched: a scroll
+is a reading position, not a navigation.  A window with no page or with no view
+refuses by name before anything is sent.
+
+** =scroll-page-up=
+
+Scroll the focused page up by most of one pane, and return its window.
+
+This is the =scroll-page-up= command, what =M-v= and =PGUP=
+run in the emacs scheme and =PGUP= runs in every scheme.  It is
+=scroll-page-down= with the sign reversed: the same 90% of the focused
+pane's height, eased upward by the host.  A window with no page or with no view
+refuses by name before anything is sent.
+
 ** =session-add-bookmark!=
 
 Add URL to SESSION's bookmark tree and return SESSION.
@@ -3147,22 +3207,26 @@ Return the prompt this session has open, or #f when none is.
 Apply KIND and VALUE to SESSION's open prompt and answer SESSION.
 
 KIND is =text= to append VALUE to the prompt's input, =key= with
-VALUE one of =RET=, =ESC=, =BS=, =UP= or =DOWN=,
-=row= with VALUE the id of a visible row, or =hover= with VALUE the
-id of a visible row of a menu prompt.  =RET= runs the selected or marked
-rows and closes the prompt; =row= runs exactly the row a pointer clicked;
-=hover= moves the selection to the row under the pointer without running
-it; =ESC= closes it; =BS= removes one character; the arrows move the
-selection.  A menu prompt ignores text and =BS=, so typing cannot filter a
-traditional menu away.  A
-session with no open prompt ignores the edit rather than refusing a keystroke that
-raced a close.  The refreshed prompt is published, so the host draws the new rows
-and input from the same value the core will act on.
+VALUE naming a prompt key, =row= with VALUE the id of a visible row, or
+=hover= with VALUE the id of a visible row of a menu prompt.  =RET=
+runs the selected or marked rows and closes the prompt; =row= runs exactly
+the row a pointer clicked; =hover= moves the selection to the row under
+the pointer without running it; =ESC=, =C-g= and the host's other
+abort chords close it; =BS= removes one character; =UP=, =C-p=
+and =S-TAB= select the previous row; =DOWN=, =C-n=, =TAB=
+and =M-n= select the next; =PGUP=/=M-v= and =PGDN=/=C-v=
+move a page; =HOME=/=M-<= and =END=/=M->= move to the ends;
+and in the find prompt =C-r= and =C-s= walk matches backward and
+forward while the prompt stays open.  A menu prompt ignores text and =BS=,
+so typing cannot filter a traditional menu away.  A session with no open prompt
+ignores the edit rather than refusing a keystroke that raced a close.  The
+refreshed prompt is published, so the host draws the new rows and input from the
+same value the core will act on.
 
 The find prompt is the exception the session owns: it has no rows, so text and
 =BS= edit the page search and send it as it changes, =RET= keeps the
-search and closes, and =ESC= stops the search before closing.  Every other
-prompt is edited exactly as it was before M2-04.
+search and closes, and =ESC= or =C-g= stops the search before closing.
+Every other prompt is edited exactly as it was before M2-04.
 
 ** =session-prompt-tick!=
 
@@ -3738,6 +3802,36 @@ clears the echo after the command, and the host's chrome tree that draws arbitra
 rows is the policy bundle's (M3-06).
 
 A buffer that has not navigated has no visit to draw and refuses by name.
+
+** =windmove-down=
+
+Move focus to the nearest pane below the focused pane and return it.
+
+This is the =windmove-down= command, what Shift-Down runs in the emacs
+scheme.  The move is directional and does not wrap.
+
+** =windmove-left=
+
+Move focus to the nearest pane left of the focused pane and return it.
+
+This is the =windmove-left= command, what Shift-Left runs in the emacs
+scheme.  The move is directional and nearest by rectangle, and it does not wrap:
+with no pane to the left, focus stays where it is and the focused pane is
+returned.
+
+** =windmove-right=
+
+Move focus to the nearest pane right of the focused pane and return it.
+
+This is the =windmove-right= command, what Shift-Right runs in the emacs
+scheme.  The move is directional and does not wrap.
+
+** =windmove-up=
+
+Move focus to the nearest pane above the focused pane and return it.
+
+This is the =windmove-up= command, what Shift-Up runs in the emacs scheme.
+The move is directional and does not wrap.
 
 ** =window-buffer=
 

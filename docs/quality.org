@@ -728,6 +728,16 @@ Servo job is =continue-on-error: true=, and =maak ci= links no libservo.
 the workspace: =anansi-store= moves to =rusqlite= 0.38 so =servo-net= and the
 index share one =libsqlite3-sys=.
 
+=v1.1.12= eases wheel notches and =view.command= =scroll= over the host's frame
+clock (ADR-087) and adds =scroll-page-down= / =scroll-page-up= with =C-v= /
+=M-v= in Emacs and =PGDN= / =PGUP= in every scheme, plus the prompt's
+completion-list, paging, abort and reverse-find keys.  Host tests pin the eased
+steps, their exact sum, the 72-point cap, malformed-argument reasons and the
+drop on navigation; Veritas tests pin the bindings, the registry, the step for
+a pane's height and the prompt keys; schema fixtures pin the valid scroll
+request and two refusals.  The UI was not re-run by hand for this release's
+scrolling.
+
 =v1.1.11= makes the right-click context menu configurable (ADR-085) and gives
 Chromium its DevTools window through CEF's =ShowDevTools= (ADR-086).  The new
 =context-menu= setting row (choices =traditional= and =emacs=, default

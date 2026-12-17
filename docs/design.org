@@ -128,8 +128,13 @@ Hard constraints:
   page's content can be saved as a screenshot or, where the engine has it, a
   PDF.  Every one of those either works or answers with the missing
   capability's name and a sentence.
+- Paging the focused page is =C-v= / =M-v= in emacs and =PGDN= / =PGUP= in every
+  scheme; the core sends one =view.command= =scroll= for 90% of the pane's
+  height, and the host eases wheel notches and that step over the frame clock
+  while trackpad gestures and modified wheels keep the engine's own path
+  (ADR-087).
 
-*What runs today (v1.1.11).*  The whole pipeline runs with a scripted engine
+*What runs today (v1.1.12).*  The whole pipeline runs with a scripted engine
 and no browser (=maak demo=), with real Chromium through CEF (=maak cef=,
 =maak window=, =maak browse=, =maak conformance-chromium=), with real
 WebKitGTK 6.0 (=maak webkit=, =maak webkit-probe=, =maak conformance-webkit=,

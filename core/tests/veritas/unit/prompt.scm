@@ -212,6 +212,58 @@
           #:got (prompt-open? prompt)
           #:name "close! closes the prompt")))
 
+    (test "page, first and last moves clamp instead of wrapping"
+      (let* ((prompt (make-prompt #:title "Paged" #:limit 2))
+             (rows-source (source (list (row "a" "Alpha")
+                                        (row "b" "Beta")
+                                        (row "c" "Gamma")
+                                        (row "d" "Delta")
+                                        (row "e" "Epsilon")))))
+        (prompt-add-source! prompt 'rows rows-source)
+        (prompt-refresh! prompt)
+        (assert-equal #:expect 0
+          #:got (prompt-selected-index prompt)
+          #:name "the prompt starts on its first row")
+        (prompt-next-page! prompt)
+        (assert-equal #:expect "c"
+          #:got (prompt-row-id (prompt-selected-row prompt))
+          #:name "a page down moves one window's worth of rows and selects that row")
+        (prompt-next-page! prompt)
+        (assert-equal #:expect "e"
+          #:got (prompt-row-id (prompt-selected-row prompt))
+          #:name "another page reaches the last row")
+        (prompt-next-page! prompt)
+        (assert-equal #:expect "e"
+          #:got (prompt-row-id (prompt-selected-row prompt))
+          #:name "a page down at the end stays on the last row")
+        (prompt-previous-page! prompt)
+        (assert-equal #:expect "c"
+          #:got (prompt-row-id (prompt-selected-row prompt))
+          #:name "a page up moves back one window's worth")
+        (prompt-previous-page! prompt)
+        (prompt-previous-page! prompt)
+        (assert-equal #:expect "a"
+          #:got (prompt-row-id (prompt-selected-row prompt))
+          #:name "a page up at the start stays on the first row")
+        (prompt-last! prompt)
+        (assert-equal #:expect "e"
+          #:got (prompt-row-id (prompt-selected-row prompt))
+          #:name "last selects the final match")
+        (prompt-first! prompt)
+        (assert-equal #:expect "a"
+          #:got (prompt-row-id (prompt-selected-row prompt))
+          #:name "first selects the opening match"))
+      (let ((empty (make-prompt #:title "Empty" #:limit 3)))
+        (assert-equal #:expect empty
+          #:got (prompt-first! empty)
+          #:name "first on an empty prompt is a no-op")
+        (assert-equal #:expect 0
+          #:got (prompt-selected-index empty)
+          #:name "and its selection stays at zero")
+        (assert-equal #:expect empty
+          #:got (prompt-last! empty)
+          #:name "last on an empty prompt is a no-op")))
+
     (test "a pointer's row run selects the clicked row and ignores marks"
       (let* ((prompt (make-prompt #:title "Click" #:limit 10))
              (rows-source (source (list (row "a" "Alpha"

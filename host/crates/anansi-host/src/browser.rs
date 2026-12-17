@@ -92,7 +92,7 @@ use anansi_ipc::{ErrorBody, ErrorKind, EventName, Outgoing};
 use anansi_view::{
     Bitmap, Damage, Engine as _, EngineCapability, FindRequest, Frame, FrameSerial, ImeEvent,
     KeyEvent, KeyState, LoadState, Point, PointerAction, PointerButton, RecordingSurface, Rect,
-    RequestAction, RequestRule, Scale, Size, ViewBackend as _, ViewEvent, ViewId,
+    RequestAction, RequestRule, Scale, ScrollEvent, Size, ViewBackend as _, ViewEvent, ViewId,
 };
 use anansi_view_native::NativeBackend;
 
@@ -107,6 +107,96 @@ use crate::policy::{Action as PolicyAction, Bundle, ContentKind, ContentRule, Wh
 /// between two ticks, and a bound is what keeps a page that renames itself every frame
 /// from growing the host without limit (ADR-045).
 const PENDING_EVENTS: usize = 64;
+
+/// Logical points one wheel notch scrolls, before the host eases it over frames.
+///
+/// A notch is not a page step: eighty points is about two lines at a common text
+/// size, and the easing turns the single jump into a glide that starts at once and
+/// settles within a quarter of a second.  Trackpad gestures keep their own
+/// fractional points and are forwarded as they arrive.
+const WHEEL_NOTCH_POINTS: f64 = 80.0;
+
+/// The share of the pending scroll distance a frame consumes, and the most points
+/// a single frame moves.
+///
+/// The 16 ms frame clock runs at about sixty frames a second, so taking 28% of what
+/// is left gives a short decelerating tail instead of a jump, while the cap keeps a
+/// page key from moving more than a comfortable glance in one frame.
+const SCROLL_EASE: f64 = 0.28;
+const SCROLL_MAX_STEP: f64 = 72.0;
+
+/// The largest pending scroll distance, in logical points, one axis may carry.
+///
+/// The schema bounds a `scroll` request's axes by the same number; the host keeps
+/// its own pending value within the bound so a fast wheel burst cannot queue an
+/// unbounded distance.
+const SCROLL_LIMIT: f64 = 100_000.0;
+
+/// A page's pending eased scroll, in logical points, one value per view.
+///
+/// Wheel notches and `view.command scroll` add to it; [`Browser::tick`] moves the
+/// engine by one eased step per frame.  Positive deltas are down and right, the
+/// contract's direction.  The steps are whole points once a distance is larger than
+/// one point, so an engine that rounds a wheel delta to whole pixels -- CEF's
+/// `send_mouse_wheel_event` -- does not lose a fraction every frame; the final
+/// remainder under one point is sent as itself.
+#[derive(Debug, Default)]
+struct SmoothScroll {
+    delta_x: f64,
+    delta_y: f64,
+}
+
+impl SmoothScroll {
+    /// Add a distance to the pending scroll, clamped to the protocol's bound.
+    fn add(&mut self, delta_x: f64, delta_y: f64) {
+        if delta_x.is_finite() {
+            self.delta_x = (self.delta_x + delta_x).clamp(-SCROLL_LIMIT, SCROLL_LIMIT);
+        }
+        if delta_y.is_finite() {
+            self.delta_y = (self.delta_y + delta_y).clamp(-SCROLL_LIMIT, SCROLL_LIMIT);
+        }
+    }
+
+    /// Drop any scroll in flight, because the page is changing or going away.
+    fn clear(&mut self) {
+        self.delta_x = 0.0;
+        self.delta_y = 0.0;
+    }
+
+    /// Return the next frame's move, or `None` when nothing is pending.
+    fn step(&mut self) -> Option<(f64, f64)> {
+        if self.delta_x == 0.0 && self.delta_y == 0.0 {
+            return None;
+        }
+        let delta_x = Self::axis(&mut self.delta_x);
+        let delta_y = Self::axis(&mut self.delta_y);
+        Some((delta_x, delta_y))
+    }
+
+    /// Take one axis's eased step from its pending distance.
+    fn axis(pending: &mut f64) -> f64 {
+        let remaining = *pending;
+        if remaining == 0.0 {
+            return 0.0;
+        }
+        let sent = if remaining.abs() <= 1.0 {
+            remaining
+        } else {
+            let desired = (remaining * SCROLL_EASE).clamp(-SCROLL_MAX_STEP, SCROLL_MAX_STEP);
+            let rounded = desired.round();
+            if rounded == 0.0 {
+                remaining.signum()
+            } else {
+                rounded
+            }
+        };
+        *pending = remaining - sent;
+        if pending.abs() < 0.05 {
+            *pending = 0.0;
+        }
+        sent
+    }
+}
 
 /// The most rows a `chrome.rows` event may carry, as the schema says.
 ///
@@ -840,6 +930,8 @@ struct OpenView {
     /// every frame must not grow the host without limit, and the oldest events are the
     /// ones a later tick has least use for (ADR-045).
     pending: VecDeque<Outgoing>,
+    /// The eased page scroll waiting for the frame clock (ADR-087).
+    scroll: SmoothScroll,
 }
 
 /// Take a URL the engine reported, when the chrome should show it as the address.
@@ -1290,7 +1382,7 @@ impl Browser {
                 }
                 PageEvent::Key(event) if event.state == KeyState::Pressed => {
                     self.consume(view, event);
-                    if let Some(key) = prompt_key(&event.key) {
+                    if let Some(key) = prompt_key(event) {
                         self.send_prompt_input("key", key);
                     } else {
                         // A character's text arrives as its own event; the press
@@ -1398,6 +1490,17 @@ impl Browser {
         };
         let result = match input.event() {
             PageEvent::Pointer(event) => open.engine.pointer(view, event),
+            // An unmodified wheel notch is eased over the frame clock (ADR-087).
+            // A held modifier keeps the engine's own wheel path: Ctrl-wheel zooms
+            // and Shift-wheel scrolls sideways on Chromium and WebKit, and those
+            // meanings belong to the engine, not to a smoothed delta.
+            PageEvent::Wheel(event) if event.modifiers.is_empty() => {
+                open.scroll.add(
+                    f64::from(event.delta_x) * WHEEL_NOTCH_POINTS,
+                    f64::from(event.delta_y) * WHEEL_NOTCH_POINTS,
+                );
+                Ok(())
+            }
             PageEvent::Wheel(event) => open.engine.wheel(view, event),
             PageEvent::Key(event) => open.engine.key(view, event),
             PageEvent::Text(text) => open.engine.text(view, text),
@@ -1718,6 +1821,7 @@ impl Browser {
             load: None,
             frame: None,
             pending: VecDeque::new(),
+            scroll: SmoothScroll::default(),
         });
         announce(&format!("view.create {handle} attached"));
         self.refresh_window();
@@ -1810,6 +1914,12 @@ impl Browser {
                 if !event.repeat {
                     self.send_command(&chord.canonical(), "escape");
                 }
+                true
+            }
+            // `C-g` cancelled a pending prefix: consume the key so it neither runs the
+            // bound normal-mode command nor reaches the page behind the prefix.
+            Route::Cancelled => {
+                self.consume(view, event);
                 true
             }
             // The chrome's own grammar has no command path here yet; forwarding it
@@ -1975,8 +2085,9 @@ impl Browser {
         ));
     }
 
-    /// Answer `view.command`: `navigate`, `reload`, `stop`, `zoom`, `evaluate`, `find`,
-    /// `proxy` and `clear-storage`, and the events a command drains immediately.
+    /// Answer `view.command`: `navigate`, `reload`, `stop`, `zoom`, `scroll`,
+    /// `evaluate`, `find`, `proxy` and `clear-storage`, and the events a command
+    /// drains immediately.
     ///
     /// The events this call gathers are returned rather than sent, because sending is
     /// the IPC server's job; a load's own events are not gathered here at all -- the
@@ -2052,6 +2163,8 @@ impl Browser {
                 view.display_state = display_state;
                 view.load = Some(LoadState::Started);
                 view.title.clear();
+                // A scroll in flight belonged to the page being replaced.
+                view.scroll.clear();
                 let (id, engine) = (view.id, &mut view.engine);
                 engine
                     .navigate(id, &url)
@@ -2071,6 +2184,8 @@ impl Browser {
                     &arguments,
                 )?;
                 announce(&format!("view.command {handle} reload"));
+                // A scroll in flight belonged to the document being replaced.
+                view.scroll.clear();
                 // The engine reloads the page it is showing, so the URL and the title
                 // stay the page's until it reports otherwise.
                 let (id, engine) = (view.id, &mut view.engine);
@@ -2115,6 +2230,26 @@ impl Browser {
                 engine
                     .set_zoom(id, factor)
                     .map_err(|error| refused(&handle, &error))?;
+                Ok(json!({}))
+            }
+            "scroll" => {
+                let delta_x = number(&arguments, "deltaX", "scroll")?;
+                let delta_y = number(&arguments, "deltaY", "scroll")?;
+                for (field, value) in [("deltaX", delta_x), ("deltaY", delta_y)] {
+                    if !value.is_finite() || value.abs() > SCROLL_LIMIT {
+                        return Err(ErrorBody::new(
+                            ErrorKind::Malformed,
+                            format!(
+                                "scroll needs a finite {field} between -100000 and 100000 logical points, and this request has {value}"
+                            ),
+                        )
+                        .with_reason(field));
+                    }
+                }
+                announce(&format!(
+                    "view.command {handle} scroll {delta_x} {delta_y}"
+                ));
+                view.scroll.add(delta_x, delta_y);
                 Ok(json!({}))
             }
             "evaluate" => {
@@ -2348,7 +2483,7 @@ impl Browser {
             other => Err(ErrorBody::new(
                 ErrorKind::Malformed,
                 format!(
-                    "{other} is not a command this host has; v0 declares navigate, reload, stop, zoom, evaluate, find, proxy, clear-storage, save-page, devtools, accessibility-tree and permission"
+                    "{other} is not a command this host has; v0 declares navigate, reload, stop, zoom, scroll, evaluate, find, proxy, clear-storage, save-page, devtools, accessibility-tree and permission"
                 ),
             )
             .with_reason("command")),
@@ -2617,6 +2752,7 @@ impl Browser {
         let index = self.open_index(event, &handle)?;
         if self.views[index].visible {
             self.views[index].visible = false;
+            self.views[index].scroll.clear();
             self.cancel_key_prefix();
             announce(&format!("view.hide {handle} hidden"));
             self.refresh_window();
@@ -2657,6 +2793,7 @@ impl Browser {
         open.suspended = true;
         open.visible = false;
         open.focused = false;
+        open.scroll.clear();
         open.frame = None;
         open.pending.clear();
         announce(&format!("view.suspend {handle} released"));
@@ -3576,6 +3713,7 @@ impl Browser {
     pub fn tick(&mut self) {
         let mut changed = false;
         for index in 0..self.views.len() {
+            self.advance_scroll(index);
             // The engine's facts and its pixels arrive on the same clock: a title a
             // page changed while it was being typed into has to reach the mode line
             // before the frame that shows the typing does (ADR-045).
@@ -3605,6 +3743,29 @@ impl Browser {
         }
         if changed {
             self.refresh_window();
+        }
+    }
+
+    /// Move one view by the next eased step of its pending scroll (ADR-087).
+    ///
+    /// One engine scroll call per frame at most, and none when nothing is pending.
+    /// A view the engine no longer has lost the same race `input` accepts, and a
+    /// suspended view has no surface to move; neither is a sentence for the log.
+    fn advance_scroll(&mut self, index: usize) {
+        if self.views[index].suspended {
+            self.views[index].scroll.clear();
+            return;
+        }
+        let Some((delta_x, delta_y)) = self.views[index].scroll.step() else {
+            return;
+        };
+        let open = &mut self.views[index];
+        if let Err(error) = open
+            .engine
+            .scroll(open.id, &ScrollEvent::changed(delta_x, delta_y))
+            && !matches!(error, anansi_view::EngineError::NoView { .. })
+        {
+            announce(&format!("{}'s page could not scroll: {error}", open.handle));
         }
     }
 
@@ -3909,17 +4070,28 @@ fn no_arguments(command: &str, detail: &str, arguments: &Value) -> Result<(), Er
 }
 
 /// The prompt key an engine key event names, or `None` when it is ordinary text
-/// or a key the prompt does not use.
-fn prompt_key(name: &str) -> Option<&'static str> {
-    if name.eq_ignore_ascii_case("enter") {
+/// or a key the prompt does not use.  The prompt owns its own key grammar, so the
+/// host maps the Emacs, CUA and Vi spellings of a movement to the same canonical
+/// prompt key before the core sees them.
+fn prompt_key(event: &KeyEvent) -> Option<&'static str> {
+    if event.key.eq_ignore_ascii_case("enter") {
         return Some("RET");
     }
-    match Key::parse(name).ok()? {
-        Key::Ret => Some("RET"),
-        Key::Esc => Some("ESC"),
-        Key::Bs => Some("BS"),
-        Key::Up => Some("UP"),
-        Key::Down => Some("DOWN"),
+    let canonical = chord_of(event)?.canonical();
+    match canonical.as_str() {
+        "RET" => Some("RET"),
+        "ESC" | "C-g" => Some("ESC"),
+        "BS" => Some("BS"),
+        "UP" | "C-p" => Some("UP"),
+        "DOWN" | "C-n" => Some("DOWN"),
+        "TAB" | "M-n" => Some("DOWN"),
+        "S-TAB" | "M-p" => Some("UP"),
+        "PGDN" | "C-v" => Some("PGDN"),
+        "PGUP" | "M-v" => Some("PGUP"),
+        "HOME" | "M-<" | "M-S-<" => Some("HOME"),
+        "END" | "M->" | "M-S->" => Some("END"),
+        "C-r" => Some("C-r"),
+        "C-s" => Some("C-s"),
         _ => None,
     }
 }
@@ -3931,7 +4103,12 @@ fn prompt_key(name: &str) -> Option<&'static str> {
 /// Meta and Shift are the three the core compiles, so Alt and the platform's Logo key
 /// both become Meta and an unknown name is left to the page rather than guessed at.
 fn chord_of(event: &KeyEvent) -> Option<Chord> {
-    let mut chord = Chord::new(Key::parse(&event.key).ok()?);
+    let key = match event.key.as_str() {
+        "PageDown" | "pagedown" => Key::PgDn,
+        "PageUp" | "pageup" => Key::PgUp,
+        _ => Key::parse(&event.key).ok()?,
+    };
+    let mut chord = Chord::new(key);
     if event.modifiers.control {
         chord = chord.with_control();
     }
@@ -5532,6 +5709,10 @@ mod tests {
             ("Up", "UP"),
             ("Down", "DOWN"),
             ("Enter", "RET"),
+            ("PageUp", "PGUP"),
+            ("PageDown", "PGDN"),
+            ("Home", "HOME"),
+            ("End", "END"),
         ] {
             browser.input(&PageInput::new(
                 ViewId::new(1),
@@ -5545,6 +5726,36 @@ mod tests {
                 key.payload,
                 json!({ "kind": "key", "value": expected }),
                 "{name} must be sent as {expected}"
+            );
+        }
+        let shortcuts = [
+            ("n", Modifiers::NONE.with_control(), "DOWN"),
+            ("p", Modifiers::NONE.with_control(), "UP"),
+            ("g", Modifiers::NONE.with_control(), "ESC"),
+            ("v", Modifiers::NONE.with_control(), "PGDN"),
+            ("v", Modifiers::NONE.with_alt(), "PGUP"),
+            ("n", Modifiers::NONE.with_alt(), "DOWN"),
+            ("p", Modifiers::NONE.with_alt(), "UP"),
+            ("r", Modifiers::NONE.with_control(), "C-r"),
+            ("s", Modifiers::NONE.with_control(), "C-s"),
+            ("<", Modifiers::NONE.with_alt().with_shift(), "HOME"),
+            (">", Modifiers::NONE.with_alt().with_shift(), "END"),
+            ("Tab", Modifiers::NONE, "DOWN"),
+            ("Tab", Modifiers::NONE.with_shift(), "UP"),
+        ];
+        for (name, modifiers, expected) in shortcuts {
+            browser.input(&PageInput::new(
+                ViewId::new(1),
+                PageEvent::Key(KeyEvent::pressed(name).with_modifiers(modifiers)),
+            ));
+            let key = routed
+                .try_recv()
+                .expect("every prompt shortcut reached the core");
+            assert_eq!(key.name, EventName::PromptInput);
+            assert_eq!(
+                key.payload,
+                json!({ "kind": "key", "value": expected }),
+                "{name} with {modifiers:?} must be sent as {expected}"
             );
         }
 
@@ -5971,6 +6182,106 @@ mod tests {
         assert!(
             control.record().entries().len() > before,
             "a primary click still belongs to the page"
+        );
+    }
+
+    #[test]
+    fn control_g_cancels_a_pending_prefix_and_escapes_an_insert_mode() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        let states: Rc<RefCell<Vec<anansi_chrome::WindowState>>> =
+            Rc::new(RefCell::new(Vec::new()));
+        let seen = Rc::clone(&states);
+        let engine = double();
+        let control = engine.clone();
+        let mut browser = Browser::with_sink(
+            Engines::Mock(engine),
+            Some(Box::new(move |state| seen.borrow_mut().push(state))),
+            None,
+        );
+        let (commands, mut routed) = tokio::sync::mpsc::unbounded_channel();
+        browser.set_command_sink(commands);
+        browser.create().expect("the double attaches a view");
+        browser
+            .apply_event(
+                EventName::KeymapChanged,
+                &json!({
+                    "event": "keymap.changed",
+                    "mode": "normal",
+                    "bindings": {
+                        "C-x C-c": "quit",
+                        "C-x C-f": "open",
+                        "g": "reload"
+                    },
+                    "prefixes": ["C-x"],
+                    "passthrough": [],
+                    "leader": "ESC"
+                }),
+            )
+            .expect("the normal keymap is applied");
+        let control_x = KeyEvent::pressed("x").with_modifiers(Modifiers::NONE.with_control());
+        let control_g = KeyEvent::pressed("g").with_modifiers(Modifiers::NONE.with_control());
+        browser.input(&PageInput::new(ViewId::new(1), PageEvent::Key(control_x)));
+        assert!(routed.try_recv().is_err(), "a prefix is held, not sent");
+        let before = control.record().entries().len();
+        browser.input(&PageInput::new(
+            ViewId::new(1),
+            PageEvent::Key(control_g.clone()),
+        ));
+        assert!(
+            routed.try_recv().is_err(),
+            "C-g aborts the prefix without running a command"
+        );
+        assert_eq!(
+            control.record().entries().len(),
+            before,
+            "the page does not see the prefix or its cancellation"
+        );
+        let cancelled = states
+            .borrow()
+            .last()
+            .cloned()
+            .expect("the cancelled prefix reached the window");
+        let claims = cancelled.claims().clone();
+        assert!(claims.claims("g"), "normal bindings are live again");
+        assert!(
+            !claims.claims("C-c"),
+            "the abandoned prefix's continuation is no longer claimed"
+        );
+        browser.input(&PageInput::new(
+            ViewId::new(1),
+            PageEvent::Key(KeyEvent::pressed("g")),
+        ));
+        let reload = routed
+            .try_recv()
+            .expect("the next g routes normally after the cancel");
+        assert_eq!(reload.payload["command"], "reload");
+
+        browser
+            .apply_event(
+                EventName::KeymapChanged,
+                &json!({
+                    "event": "keymap.changed",
+                    "mode": "insert",
+                    "bindings": {},
+                    "prefixes": [],
+                    "passthrough": [],
+                    "leader": "ESC"
+                }),
+            )
+            .expect("the insert keymap is applied");
+        browser.input(&PageInput::new(ViewId::new(1), PageEvent::Key(control_g)));
+        let escape = routed
+            .try_recv()
+            .expect("C-g in insert mode reaches the core as escape");
+        assert_eq!(escape.name, EventName::Command);
+        assert_eq!(escape.payload["command"], "escape");
+        assert_eq!(escape.payload["sequence"], "C-g");
+        assert_eq!(
+            control.record().entries().len(),
+            before,
+            "neither the cancelled prefix, C-g, nor the escape reached the page"
         );
     }
 
@@ -7015,10 +7326,8 @@ mod tests {
         browser.input(&PageInput::new(view, PageEvent::Ime(preedit.clone())));
         browser.input(&PageInput::new(view, PageEvent::Ime(commit.clone())));
         browser.input(&PageInput::new(view, PageEvent::Ime(ImeEvent::Cancelled)));
-        browser.input(&PageInput::new(
-            view,
-            PageEvent::Wheel(WheelEvent::new(0, 1)),
-        ));
+        let modified_wheel = WheelEvent::new(0, 1).with_modifiers(Modifiers::new().with_control());
+        browser.input(&PageInput::new(view, PageEvent::Wheel(modified_wheel)));
         browser.input(&PageInput::new(
             view,
             PageEvent::Scroll(ScrollEvent::changed(0.0, 40.0)),
@@ -7034,10 +7343,167 @@ mod tests {
                 &Input::Ime(preedit),
                 &Input::Ime(commit),
                 &Input::Ime(ImeEvent::Cancelled),
-                &Input::Wheel(WheelEvent::new(0, 1)),
+                &Input::Wheel(modified_wheel),
                 &Input::Scroll(ScrollEvent::changed(0.0, 40.0)),
             ],
             "every event reached the view's engine, in the order it was sent"
+        );
+    }
+
+    /// The scroll events the double has received, in arrival order.
+    fn scroll_inputs(engine: &MockEngine) -> Vec<ScrollEvent> {
+        engine
+            .record()
+            .inputs()
+            .filter_map(|input| match input {
+                Input::Scroll(event) => Some(*event),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_unmodified_wheel_is_eased_over_the_frame_clock() {
+        let engine = double();
+        let mut browser = Browser::with_sink(Engines::Mock(engine.clone()), None, None);
+        browser.create().expect("the double can attach a view");
+        let view = ViewId::new(1);
+        browser.input(&PageInput::new(
+            view,
+            PageEvent::Wheel(WheelEvent::new(0, 1)),
+        ));
+        assert!(
+            scroll_inputs(&engine).is_empty(),
+            "an unmodified notch waits for the frame clock instead of jumping"
+        );
+        browser.tick();
+        assert_eq!(
+            scroll_inputs(&engine),
+            vec![ScrollEvent::changed(0.0, 22.0)],
+            "the first frame takes the eased share of the eighty-point notch"
+        );
+        for _ in 0..64 {
+            browser.tick();
+        }
+        let steps = scroll_inputs(&engine);
+        assert!(steps.len() > 3, "the notch arrives in several eased steps");
+        assert!(
+            steps
+                .iter()
+                .all(|step| step.delta_y > 0.0 && step.delta_x == 0.0),
+            "every step moves down only: {steps:?}"
+        );
+        let total: f64 = steps.iter().map(|step| step.delta_y).sum();
+        assert_eq!(total, 80.0, "the eased steps add up to one whole notch");
+        let count = steps.len();
+        browser.tick();
+        assert_eq!(
+            scroll_inputs(&engine).len(),
+            count,
+            "once the notch has settled, the frame clock sends nothing more"
+        );
+    }
+
+    #[test]
+    fn a_scroll_command_is_accepted_then_eased_by_the_frame_clock() {
+        let engine = double();
+        let mut browser = Browser::with_sink(Engines::Mock(engine.clone()), None, None);
+        browser.create().expect("the double can attach a view");
+        let mut events = Vec::new();
+        let answer = browser
+            .command(
+                &json!({
+                    "view": "v1",
+                    "command": "scroll",
+                    "arguments": { "deltaX": 0, "deltaY": 720 }
+                }),
+                &mut events,
+            )
+            .expect("the scroll command is accepted");
+        assert_eq!(answer, json!({}), "scroll answers with the empty object");
+        assert!(events.is_empty(), "scroll produces no immediate event");
+        assert!(
+            scroll_inputs(&engine).is_empty(),
+            "the command queues the move for the next frame"
+        );
+        browser.tick();
+        assert_eq!(
+            scroll_inputs(&engine),
+            vec![ScrollEvent::changed(0.0, 72.0)],
+            "a page step starts with the capped first frame"
+        );
+        for _ in 0..64 {
+            browser.tick();
+        }
+        let steps = scroll_inputs(&engine);
+        let total: f64 = steps.iter().map(|step| step.delta_y).sum();
+        assert_eq!(
+            total, 720.0,
+            "the page step adds up to 90% of an 800px pane"
+        );
+        assert!(
+            steps
+                .iter()
+                .all(|step| step.delta_y > 0.0 && step.delta_y <= 72.0),
+            "no single frame moves more than the cap: {steps:?}"
+        );
+    }
+
+    #[test]
+    fn a_scroll_command_refuses_a_missing_or_out_of_range_axis() {
+        let engine = double();
+        let mut browser = Browser::with_sink(Engines::Mock(engine.clone()), None, None);
+        browser.create().expect("the double can attach a view");
+        let cases = [
+            (json!({ "deltaX": 0 }), "deltaY"),
+            (json!({ "deltaX": "left", "deltaY": 10 }), "deltaX"),
+            (json!({ "deltaX": 0, "deltaY": 100_001 }), "deltaY"),
+        ];
+        for (arguments, field) in cases {
+            let error = browser
+                .command(
+                    &json!({ "view": "v1", "command": "scroll", "arguments": arguments }),
+                    &mut Vec::new(),
+                )
+                .expect_err("the malformed scroll is refused");
+            assert_eq!(error.kind, ErrorKind::Malformed);
+            assert_eq!(error.reason.as_deref(), Some(field));
+            assert!(error.message.contains("scroll"), "got {error:?}");
+        }
+        for _ in 0..4 {
+            browser.tick();
+        }
+        assert!(
+            scroll_inputs(&engine).is_empty(),
+            "a refused scroll queues no motion"
+        );
+    }
+
+    #[test]
+    fn a_navigation_drops_a_scroll_that_belonged_to_the_old_page() {
+        let engine = double();
+        let mut browser = Browser::with_sink(Engines::Mock(engine.clone()), None, None);
+        browser.create().expect("the double can attach a view");
+        browser.input(&PageInput::new(
+            ViewId::new(1),
+            PageEvent::Wheel(WheelEvent::new(0, 1)),
+        ));
+        browser
+            .command(
+                &json!({
+                    "view": "v1",
+                    "command": "navigate",
+                    "arguments": { "url": "https://example.org/next" }
+                }),
+                &mut Vec::new(),
+            )
+            .expect("the mock navigates");
+        for _ in 0..8 {
+            browser.tick();
+        }
+        assert!(
+            scroll_inputs(&engine).is_empty(),
+            "the new page does not inherit the old page's scroll"
         );
     }
 

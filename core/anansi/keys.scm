@@ -55,9 +55,10 @@
 ;; is supported, selectable and compiled, but it is not the default: `emacs` is
 ;; what the manual's tables describe.  The bindings are the commands the core has
 ;; -- `open-url`, `reload`, `stop`, `restart`, `back`, `forward`, `visit-tree`,
-;; `zoom`, the five page-search commands, `quit`, the two splits and
-;; `other-window` -- because a keymap that bound a command nobody had defined
-;; would be a snapshot the host could route to a name the core would refuse.
+;; `zoom`, the page-scroll and page-search commands, `quit`, the two splits,
+;; `other-window` and the four directional windmove commands -- because a keymap
+;; that bound a command nobody had defined would be a snapshot the host could
+;; route to a name the core would refuse.
 ;;
 ;; Nothing here does I/O, owns a socket or names an OS: the module is records,
 ;; strings and the procedures around them (invariant 12).
@@ -443,8 +444,10 @@ the core like every other compiled chord (ADR-048).  M1-01 adds the three chords
 a split browser needs, spelled as Emacs spells them so the muscle memory
 transfers: `C-x 2' splits the focused pane
 below, `C-x 3' splits it to the right, and `C-x o' moves focus to the next pane.
-`C-x b' switches buffer and `C-x C-s' saves the page, the two Emacs chords a
-person reaches for without thinking; `M-s' is Emacs' search prefix, with `M-s l'
+Shift-Left, Shift-Right, Shift-Up and Shift-Down move focus to the nearest pane in
+that direction, Emacs's windmove, and they do not wrap.  `C-x b' switches buffer
+and `C-x C-s' saves the page, the two Emacs chords a person reaches for without
+thinking; `M-s' is Emacs' search prefix, with `M-s l'
 opening `consult-open' and `M-s r' opening `consult-search'.  `C-x 8' is Emacs'
 character prefix: `C-x 8 RET' opens the character picker (`insert-char') and
 `C-x 8 e' the emoji picker (`insert-emoji').
@@ -460,19 +463,27 @@ walkers without a prefix, and the tree under `C-x' beside the layout's splits,
 so a browser's history sits next to its windows.  M1-09 adds the tab tree under
 `C-x t', spelled as Emacs' `tab-bar' spells it: `C-x t 2' opens a tab, `C-x t 0'
 closes one, `C-x t o' and `C-x t O' walk the strip, `C-x t m' moves the active
-tab and `C-x t p' pins it.  `C-g' stops the load in progress,
-the Emacs `keyboard-quit' reflex; the leader is `ESC', so the browser's stop key
-is not the key an insert mode uses to leave the page.  `C-x C-+' zooms the page,
+tab and `C-x t p' pins it.  `C-g' stops the load in progress in normal mode, and
+is the Emacs `keyboard-quit' reflex everywhere else: it aborts an open prompt,
+cancels a pending prefix without running it, and leaves insert or passthrough
+mode through the same `escape' command the leader runs.  The leader is `ESC', so
+the browser's stop key is not the key an insert mode uses to leave the page.  `C-x C-+' zooms the page,
 spelled as Emacs spells text scale; it is compiled, but a chord carries no factor,
 so it refuses by name -- `M-x zoom 1.5' is the way to give it one.
 `C-z' is passed through to the page, so a site that binds it keeps it --
 Section 5.4's `passthrough' row.  M2-04 adds the page search with the chords
 Emacs itself uses for an incremental search and for its match toggles: `C-s'
-starts or continues a search forward, `C-r' walks the matches backwards, `M-n'
-moves to the next one, and `M-c' and `M-r' flip the two match options.  All five
-are modifier chords, so no page letter is taken, and none of them stands in a
-prefix relation with a binding already here.  M3-03 adds `C-h k', Emacs's key
+starts or continues a search forward, `C-r' opens the find prompt in reverse,
+`M-n' moves to the next match, and `M-c' and `M-r' flip the two match options.
+Inside the find prompt, `C-r' and `C-s' walk backward and forward while the
+prompt stays open.  All are modifier chords, so no page letter is taken, and
+none of them stands in a prefix relation with a binding already here.  M3-03 adds `C-h k', Emacs's key
 description, which reads a sequence in a prompt and names the command it runs.
+Scrolling is bound the way Emacs binds it and the way a CUA browser does:
+`C-v' and `M-v' scroll the focused page down and up by most of a pane, and
+`PGDN' and `PGUP' are the same commands in every scheme.  The move is sent as a
+`view.command` `scroll` and the host eases it over frames, so a wheel notch or a
+page key moves smoothly instead of jumping.
 
 The map is fresh on every call: schemes are templates a user's setting picks, and
 a mode that bound a key into the shared map would change every later session."
@@ -483,6 +494,14 @@ a mode that bound a key into the shared map would change every later session."
     (define-key keymap "C-x 2" 'split-window-below)
     (define-key keymap "C-x 3" 'split-window-right)
     (define-key keymap "C-x o" 'other-window)
+    ;; Windmove: Shift plus an arrow moves focus to the nearest pane in that
+    ;; direction, as `windmove-default-keybindings' does in Emacs.  The emacs
+    ;; scheme keeps the arrows for this, so CUA and vi pages keep their text
+    ;; selection gestures.
+    (define-key keymap "S-LEFT" 'windmove-left)
+    (define-key keymap "S-RIGHT" 'windmove-right)
+    (define-key keymap "S-UP" 'windmove-up)
+    (define-key keymap "S-DOWN" 'windmove-down)
     (define-key keymap "C-x b" 'switch-buffer)
     ;; The independent-buffer prefix: `C-x 4 f' opens a URL in a new buffer in the
     ;; focused pane, `C-x 4 b' points the pane at a buffer the session has, and
@@ -508,9 +527,13 @@ a mode that bound a key into the shared map would change every later session."
     (define-key keymap "C-x t U" 'tab-unload)
     (define-key keymap "C-g" 'stop)
     (define-key keymap "C-x C-+" 'zoom)
+    (define-key keymap "C-v" 'scroll-page-down)
+    (define-key keymap "M-v" 'scroll-page-up)
+    (define-key keymap "PGDN" 'scroll-page-down)
+    (define-key keymap "PGUP" 'scroll-page-up)
     (define-key keymap "C-s" 'find-in-page)
+    (define-key keymap "C-r" 'find-in-page-backward)
     (define-key keymap "M-n" 'find-next)
-    (define-key keymap "C-r" 'find-previous)
     (define-key keymap "M-c" 'find-toggle-case)
     (define-key keymap "M-r" 'find-toggle-regex)
     ;; The search prefix: `M-s l' opens a place through consult and `M-s r'
@@ -546,7 +569,9 @@ the previous one, the way the function keys are spelled on a keyboard that has
 them; `M-c' and `M-r' flip the two match options, the chords the emacs scheme uses
 as well, because an option is a property of the search and not of the scheme.
 None of the five is a letter, so no page letter is taken, and `S-F3' is not a
-prefix of `F3': a chord either is a sequence of its own or it is not."
+prefix of `F3': a chord either is a sequence of its own or it is not.  `PGDN'
+and `PGUP' scroll the page down and up by most of a pane, the CUA and vi
+spelling of the emacs scheme's `C-v' and `M-v'."
   (let ((keymap (make-keymap 'cua)))
     (define-key keymap "M-x" 'execute-extended-command)
     (define-key keymap "C-o" 'open)
@@ -556,6 +581,8 @@ prefix of `F3': a chord either is a sequence of its own or it is not."
     (define-key keymap "M-RIGHT" 'forward)
     (define-key keymap "C-g" 'stop)
     (define-key keymap "C-+" 'zoom)
+    (define-key keymap "PGDN" 'scroll-page-down)
+    (define-key keymap "PGUP" 'scroll-page-up)
     (define-key keymap "C-f" 'find-in-page)
     (define-key keymap "F3" 'find-next)
     (define-key keymap "S-F3" 'find-previous)
@@ -577,8 +604,8 @@ host in one snapshot and no key asks the core which mode it is in (invariant 2)
 visit tree, `j' and `k' move between tabs, `r' reloads and `R' restarts, `C-g'
 stops a load, `/', `n' and `N' are the page search, `:' is the command palette,
 `C-w' is the window prefix (`C-w s' splits below, `C-w v' splits to the right,
-`C-w o' moves focus), `i' enters insert mode, `C-h k' describes a key, and `Z Z'
-quits.
+`C-w o' moves focus), `PGDN' and `PGUP' scroll the page, `i' enters insert mode,
+`C-h k' describes a key, and `Z Z' quits.
 
 The letters are the point, and so is what they cost: in this scheme `h', `j',
 `k', `l', `n', `N', `r', `R', `i' and `:' belong to the browser in normal mode,
@@ -612,6 +639,8 @@ The map is fresh on every call, as the other two schemes' maps are."
     (define-key keymap "C-w s" 'split-window-below)
     (define-key keymap "C-w v" 'split-window-right)
     (define-key keymap "C-w o" 'other-window)
+    (define-key keymap "PGDN" 'scroll-page-down)
+    (define-key keymap "PGUP" 'scroll-page-up)
     (define-key keymap "i" 'insert-mode)
     (define-key keymap "C-h k" 'describe-key)
     (define-key keymap "Z Z" 'quit)

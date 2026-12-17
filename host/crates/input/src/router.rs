@@ -147,6 +147,10 @@ pub enum Route {
     /// insert mode is escaped.  The core decides what it *means*; in every scheme
     /// there is one, so the host needs no policy here.
     Leader,
+    /// The key aborted a pending prefix and is consumed without running a command
+    /// or reaching the page.  This is `C-g` while a prefix is half-typed: the
+    /// Emacs `keyboard-quit' reflex cancels the sequence instead of completing it.
+    Cancelled,
     /// The page gets the key: invariant 3's fast path, and the answer for every
     /// unbound chord.
     Engine,
@@ -161,6 +165,7 @@ impl Route {
             Self::Command { .. } => "command",
             Self::Prefix { .. } => "prefix",
             Self::Leader => "leader",
+            Self::Cancelled => "cancelled",
             Self::Engine => "engine",
         }
     }
@@ -225,9 +230,10 @@ impl Router {
     ///
     /// The caller uses it when the grammar cannot continue for a reason the keys do
     /// not say: focus moved, a prompt opened, the window was recreated, or the chrome
-    /// consumed an escape meant to cancel.  A bound `C-g` is a normal-mode command, not
-    /// this method: a prefix in progress is abandoned by [`Router::route`] and the key
-    /// travels to the page, which is the Emacs shape.
+    /// consumed an escape meant to cancel.  A `C-g` in normal mode with no prefix
+    /// pending is a normal-mode command when the snapshot binds it, not this method;
+    /// with a prefix pending, [`Router::route`] cancels the prefix itself and answers
+    /// [`Route::Cancelled`] without running the bound command.
     pub fn cancel(&mut self) {
         self.pending = None;
     }
@@ -252,9 +258,23 @@ impl Router {
                 // The leader is one policy for every engine mode, not three mode
                 // branches that repeat it.  It is how a typing page is escapable
                 // and how a normal map can still say “escape” without binding it.
-                if chord.canonical() == self.snapshot.leader {
+                let canonical = chord.canonical();
+                if canonical == self.snapshot.leader {
                     self.pending = None;
                     return Route::Leader;
+                }
+                if canonical == "C-g" {
+                    match self.mode() {
+                        EngineMode::Insert | EngineMode::Passthrough => {
+                            self.pending = None;
+                            return Route::Leader;
+                        }
+                        EngineMode::Normal if self.pending.is_some() => {
+                            self.pending = None;
+                            return Route::Cancelled;
+                        }
+                        EngineMode::Normal => {}
+                    }
                 }
                 match self.mode() {
                     EngineMode::Insert | EngineMode::Passthrough => {
@@ -277,14 +297,18 @@ impl Router {
     /// `tests/routing.rs`, so the two can never disagree about a chord's owner.
     ///
     /// The leader is always in the set: it reaches the core in every engine mode
-    /// (`Route::Leader`).  In a normal mode the set also holds the next chord of every
-    /// binding and prefix that would continue the state the router is in, which is the
-    /// single chord when nothing is pending and the continuation when a prefix is.
-    /// `insert` and `passthrough` claim nothing but the leader, as their rows say.
+    /// (`Route::Leader`).  `C-g` is also claimed whenever it would abort rather than go
+    /// to the page: in `insert` and `passthrough` it is the leader, and in a normal
+    /// mode with a prefix pending it cancels the prefix (`Route::Cancelled`).  In a
+    /// normal mode with nothing pending the set holds the next chord of every binding
+    /// and prefix; `C-g` is in it only when the snapshot binds it.
     #[must_use]
     pub fn claimed_next(&self) -> Vec<String> {
         let mut claimed = std::collections::BTreeSet::new();
         claimed.insert(self.snapshot.leader.clone());
+        if self.mode() != EngineMode::Normal || self.pending.is_some() {
+            claimed.insert("C-g".to_owned());
+        }
         if self.mode() == EngineMode::Normal {
             let sequences = self
                 .snapshot

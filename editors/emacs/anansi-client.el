@@ -43,7 +43,7 @@
 It is the `protocol' the `hello' carries and the `hello-ack' agrees to, separate
 from the host/core socket's protocol version (ADR-049).")
 
-(defconst anansi-client-version "1.1.11"
+(defconst anansi-client-version "1.1.12"
   "The version this client reports in its `hello'.")
 
 (defcustom anansi-client-socket nil

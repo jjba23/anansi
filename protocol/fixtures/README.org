@@ -6,8 +6,9 @@ newline-delimited JSON, one message per line, exactly as it would appear on the
 wire (README.org, Section 5.3), and every line is validated against
 =protocol/schema.json= by the tests in =host/crates/ipc/tests/=.  The M0 and M1
 files are complete conversations from handshake to quit; =valid-m2.jsonl= holds
-an ordinary prompt snapshot, three =prompt.input= edits (text, a key and a
-clicked row), a =view.context-menu= event with a link and a selection, a menu
+an ordinary prompt snapshot, four =prompt.input= edits (text, two keys -- =RET=
+and =PGDN= -- and a clicked row), a =view.context-menu= event with a link and a
+selection, a menu
 prompt snapshot with its frame anchor and a =hover= input, a close, one
 =prompt.rank= request and answer, and the find request and the =view.find-changed=
 reports it
@@ -34,6 +35,11 @@ no path, a path that is empty, two commands whose arguments are not an object, a
 permission request whose origin carries a path or whose kind is outside the
 core's vocabulary, a decision whose verdict is neither allow nor deny, and a
 decision with no view.
+
+=valid-scroll.jsonl= is the paged scroll command and its empty answer:
+={"deltaX":0,"deltaY":720}= moves the view down 720 logical points, which the host
+eases over the frame clock.  =invalid-scroll.jsonl= is that command refused two
+ways: a scroll with no =deltaY=, and a =deltaY= past the ±100000-point bound.
 
 Both kinds of file exist for one reason: a schema that only ever sees messages
 it accepts proves nothing.  =valid-*= keeps a change from rejecting a message

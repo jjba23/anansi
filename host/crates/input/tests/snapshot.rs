@@ -54,16 +54,17 @@ fn control_x() -> Chord {
 fn the_cores_fixture_decodes_into_the_six_fields() {
     let snapshot = checked_fixture();
     assert_eq!(snapshot.mode, "normal");
-    // The emacs scheme's thirty-seven bindings, as the core compiles them: the
+    // The emacs scheme's bindings, as the core compiles them: the
     // two that were there first, M1-01's three window commands, M1-04's stop,
     // reload and zoom, M1-07's restart, M1-08's `H` back, `L` forward and
     // `C-x h` visit-tree, M1-09's six tab commands plus M1-10's unload under
-    // `C-x t`, M2-03's M-x palette, M2-04's five page-search chords, M3-07's
-    // `C-x C-e` eval-expression, the later Emacs habits (`C-x b` switch-buffer,
-    // `C-x C-s` save-page, and the `M-s` search prefix with `M-s l` consult-open
-    // and `M-s r` consult-search), and the independent-buffer prefix `C-x 4`
-    // with `C-x 4 b` switch-buffer-here, `C-x 4 f` open-url-new-buffer and
-    // `C-x 4 n` new-buffer.  A
+    // `C-x t`, M2-03's M-x palette, M2-04's page-search chords including `C-r`
+    // reverse search, M3-07's `C-x C-e` eval-expression, the later Emacs habits
+    // (`C-x b` switch-buffer, `C-x C-s` save-page, and the `M-s` search prefix
+    // with `M-s l` consult-open and `M-s r` consult-search), the independent-
+    // buffer prefix `C-x 4` with `C-x 4 b` switch-buffer-here, `C-x 4 f`
+    // open-url-new-buffer and `C-x 4 n` new-buffer, and the four Shift-arrow
+    // windmove chords.  A
     // `BTreeMap` is
     // sorted by the chord's spelling, which is why `C-g` comes before the `C-r`
     // and `C-s` ones and the `C-x` ones, the capital letters come before the
@@ -74,8 +75,9 @@ fn the_cores_fixture_decodes_into_the_six_fields() {
         [
             ("C-g".to_owned(), "stop".to_owned()),
             ("C-h k".to_owned(), "describe-key".to_owned()),
-            ("C-r".to_owned(), "find-previous".to_owned()),
+            ("C-r".to_owned(), "find-in-page-backward".to_owned()),
             ("C-s".to_owned(), "find-in-page".to_owned()),
+            ("C-v".to_owned(), "scroll-page-down".to_owned()),
             ("C-x 2".to_owned(), "split-window-below".to_owned()),
             ("C-x 3".to_owned(), "split-window-right".to_owned()),
             ("C-x 4 b".to_owned(), "switch-buffer-here".to_owned()),
@@ -106,8 +108,15 @@ fn the_cores_fixture_decodes_into_the_six_fields() {
             ("M-r".to_owned(), "find-toggle-regex".to_owned()),
             ("M-s l".to_owned(), "consult-open".to_owned()),
             ("M-s r".to_owned(), "consult-search".to_owned()),
+            ("M-v".to_owned(), "scroll-page-up".to_owned()),
             ("M-x".to_owned(), "execute-extended-command".to_owned()),
+            ("PGDN".to_owned(), "scroll-page-down".to_owned()),
+            ("PGUP".to_owned(), "scroll-page-up".to_owned()),
             ("R".to_owned(), "restart".to_owned()),
+            ("S-DOWN".to_owned(), "windmove-down".to_owned()),
+            ("S-LEFT".to_owned(), "windmove-left".to_owned()),
+            ("S-RIGHT".to_owned(), "windmove-right".to_owned()),
+            ("S-UP".to_owned(), "windmove-up".to_owned()),
             ("g".to_owned(), "reload".to_owned()),
         ]
         .into_iter()
@@ -233,6 +242,22 @@ fn the_router_runs_the_command_the_core_bound() {
             command: "reload".to_owned()
         },
         "an unmodified chord is a binding too, and this one is reload"
+    );
+    assert_eq!(
+        router.route(Focus::Engine, &Chord::new(Key::Char('r')).with_control()),
+        Route::Command {
+            sequence: "C-r".to_owned(),
+            command: "find-in-page-backward".to_owned()
+        },
+        "C-r opens the find prompt in reverse"
+    );
+    assert_eq!(
+        router.route(Focus::Engine, &Chord::new(Key::Up).with_shift()),
+        Route::Command {
+            sequence: "S-UP".to_owned(),
+            command: "windmove-up".to_owned()
+        },
+        "Shift-Up moves focus to the pane above"
     );
     assert_eq!(
         router.route(Focus::Engine, &control_x()),

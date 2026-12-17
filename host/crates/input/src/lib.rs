@@ -37,8 +37,9 @@
 //! [`Route::Prefix`] -- the chord began a sequence that is not finished, so the host
 //! holds the state and the next chord decides.  [`Route::Leader`] -- the one chord
 //! the core receives in every engine mode, which is what makes an insert mode
-//! escapable.  And [`Route::Engine`] -- the page gets the key, which is invariant 3's
-//! fast path and the answer for every unbound chord.
+//! escapable; `C-g` joins it there.  [`Route::Cancelled`] -- `C-g` aborted a pending
+//! prefix and is consumed without a command.  And [`Route::Engine`] -- the page gets
+//! the key, which is invariant 3's fast path and the answer for every unbound chord.
 //!
 //! # What a chord is
 //!

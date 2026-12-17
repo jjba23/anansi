@@ -420,6 +420,8 @@
             session-idle-tick!
             note-new-tab-request!
             zoom
+            scroll-page-down
+            scroll-page-up
             switch-engine
             show-start-page
             show-error-page
@@ -429,11 +431,16 @@
             split-window-right
             new-buffer
             other-window
+            windmove-left
+            windmove-right
+            windmove-up
+            windmove-down
             resize-frame!
             buffer-find-state
             set-buffer-find-state!
             note-find-report!
             find-in-page
+            find-in-page-backward
             find-next
             find-previous
             find-toggle-case
@@ -539,8 +546,8 @@
 (define-record-type <session>
   (%make-session request close prompt send registry workspace history bookmarks
                  echo next-id stopping policy strip idle-seconds clock stamps
-                 recent prompt-buffer prompt-sent find-prompt input-prompt
-                 input-action
+                 recent prompt-buffer prompt-sent find-prompt find-forward
+                 input-prompt input-action
                  ;; Modes (M3-01): the registry a buffer's names are looked up
                  ;; in, the scheme the composed keymap starts from, and the
                  ;; snapshot the host was last sent.  The last one is what makes
@@ -711,6 +718,11 @@
   ;; record's last field because it is the newest, and a session that never
   ;; searched answers `#f` -- there is no such prompt to edit.
   (find-prompt %session-find-prompt %set-session-find-prompt!)
+  ;; Whether the open find prompt searches forward (`#t`) or backward (`#f`).
+  ;; It is the find prompt's own state: `find-in-page-backward' sets it before
+  ;; it opens, `C-r' and `C-s' flip it while the prompt is open, and closing the
+  ;; prompt restores the forward default.
+  (find-forward %session-find-forward %set-session-find-forward!)
   ;; The single-line input prompt a command opened and the action its Return runs
   ;; (M3-07).  Like the find prompt it is the session's, because the host's
   ;; keystrokes arrive as one stream and something has to decide which reader a
@@ -1031,9 +1043,10 @@ is reachable through `session-workspace' and the policy through
                                  history bookmarks '() 2 '() open-new-tab-policy '()
                                  idle-seconds #f '() '() #f #f
                                  ;; No find prompt: a session starts having
-                                 ;; searched for nothing.  And no input prompt
-                                 ;; (M3-07): nothing is being typed.
-                                 #f #f #f
+                                 ;; searched for nothing, and its next search
+                                 ;; starts forward.  And no input prompt (M3-07):
+                                 ;; nothing is being typed.
+                                 #f #t #f #f
                                  ;; Modes (M3-01): an empty registry, the
                                  ;; scheme the keys compose with, and no
                                  ;; snapshot sent yet.  The snapshot is taken
@@ -2769,10 +2782,11 @@ failure."
       [else (loop (cdr rows) (+ index 1))])))
 
 ;; Apply one prompt edit the host routed.  KIND is "text" or "key"; a text value
-;; is appended to what the person has typed, and a key is one of RET, ESC, BS, UP
-;; and DOWN.  An edit that arrives after the prompt closed is ignored: it lost a
-;; race with the close, and reopening a prompt the user dismissed would be worse
-;; than dropping one keystroke.
+;; is appended to what the person has typed, and a key names RET, ESC, C-g, BS,
+;; UP, DOWN, PGUP, PGDN, HOME, END, C-r or C-s, with the Emacs/CUA/Vi aliases the
+;; session also accepts directly.  An edit that arrives after the prompt closed
+;; is ignored: it lost a race with the close, and reopening a prompt the user
+;; dismissed would be worse than dropping one keystroke.
 ;;
 ;; A find prompt (M2-04) is the one prompt whose edits mean something else: it has
 ;; no rows, so text is the query itself and the session searches as it is typed.
@@ -2783,22 +2797,26 @@ failure."
   "Apply KIND and VALUE to SESSION's open prompt and answer SESSION.
 
 KIND is @code{text} to append VALUE to the prompt's input, @code{key} with
-VALUE one of @code{RET}, @code{ESC}, @code{BS}, @code{UP} or @code{DOWN},
-@code{row} with VALUE the id of a visible row, or @code{hover} with VALUE the
-id of a visible row of a menu prompt.  @code{RET} runs the selected or marked
-rows and closes the prompt; @code{row} runs exactly the row a pointer clicked;
-@code{hover} moves the selection to the row under the pointer without running
-it; @code{ESC} closes it; @code{BS} removes one character; the arrows move the
-selection.  A menu prompt ignores text and @code{BS}, so typing cannot filter a
-traditional menu away.  A
-session with no open prompt ignores the edit rather than refusing a keystroke that
-raced a close.  The refreshed prompt is published, so the host draws the new rows
-and input from the same value the core will act on.
+VALUE naming a prompt key, @code{row} with VALUE the id of a visible row, or
+@code{hover} with VALUE the id of a visible row of a menu prompt.  @code{RET}
+runs the selected or marked rows and closes the prompt; @code{row} runs exactly
+the row a pointer clicked; @code{hover} moves the selection to the row under
+the pointer without running it; @code{ESC}, @code{C-g} and the host's other
+abort chords close it; @code{BS} removes one character; @code{UP}, @code{C-p}
+and @code{S-TAB} select the previous row; @code{DOWN}, @code{C-n}, @code{TAB}
+and @code{M-n} select the next; @code{PGUP}/@code{M-v} and @code{PGDN}/@code{C-v}
+move a page; @code{HOME}/@code{M-<} and @code{END}/@code{M->} move to the ends;
+and in the find prompt @code{C-r} and @code{C-s} walk matches backward and
+forward while the prompt stays open.  A menu prompt ignores text and @code{BS},
+so typing cannot filter a traditional menu away.  A session with no open prompt
+ignores the edit rather than refusing a keystroke that raced a close.  The
+refreshed prompt is published, so the host draws the new rows and input from the
+same value the core will act on.
 
 The find prompt is the exception the session owns: it has no rows, so text and
 @code{BS} edit the page search and send it as it changes, @code{RET} keeps the
-search and closes, and @code{ESC} stops the search before closing.  Every other
-prompt is edited exactly as it was before M2-04."
+search and closes, and @code{ESC} or @code{C-g} stops the search before closing.
+Every other prompt is edited exactly as it was before M2-04."
   (unless (and (string? kind) (string? value))
     (refuse-command 'session-prompt-input!
                     "a prompt edit is a string kind and a string value, not ~s and ~s"
@@ -2833,7 +2851,7 @@ prompt is edited exactly as it was before M2-04."
                                        (list (apply format #f message arguments))))
                               #f)))
                    (lambda (key . arguments) #f))]
-           [(equal? value "ESC") (session-close-prompt! session)]
+           [(member value '("ESC" "C-g")) (session-close-prompt! session)]
            [(equal? value "BS")
             (unless (eq? (prompt-presentation prompt) 'menu)
               (let ((input (prompt-input prompt)))
@@ -2841,11 +2859,23 @@ prompt is edited exactly as it was before M2-04."
                   (prompt-set-input! prompt
                                      (substring input 0 (- (string-length input) 1)))
                   (publish-prompt! session))))]
-           [(equal? value "UP")
+           [(member value '("UP" "C-p" "S-TAB" "M-p"))
             (prompt-previous! prompt)
             (publish-prompt! session)]
-           [(equal? value "DOWN")
+           [(member value '("DOWN" "C-n" "TAB" "M-n"))
             (prompt-next! prompt)
+            (publish-prompt! session)]
+           [(member value '("PGUP" "M-v"))
+            (prompt-previous-page! prompt)
+            (publish-prompt! session)]
+           [(member value '("PGDN" "C-v"))
+            (prompt-next-page! prompt)
+            (publish-prompt! session)]
+           [(member value '("HOME" "M-<"))
+            (prompt-first! prompt)
+            (publish-prompt! session)]
+           [(member value '("END" "M->"))
+            (prompt-last! prompt)
             (publish-prompt! session)]
            [else #f])]
         [(equal? kind "hover")
@@ -4257,12 +4287,26 @@ area; a page with no focused editable field refuses by name."
                     "Zoom the focused page, where 1.0 is the page's own size."
                     zoom
                     #:interactive '(number))
-    ;; The page search (M2-04).  None of the five asks for an argument: the query
+    ;; Paging the focused view.  Both take no argument: the step is most of the
+    ;; pane's own height, which the core reads from its frame layout.
+    (define-command registry 'scroll-page-down '()
+                    "Scroll the focused page down by most of one pane."
+                    scroll-page-down
+                    #:interactive '())
+    (define-command registry 'scroll-page-up '()
+                    "Scroll the focused page up by most of one pane."
+                    scroll-page-up
+                    #:interactive '())
+    ;; The page search (M2-04).  None of the six asks for an argument: the query
     ;; is typed into the prompt `find-in-page' opens, and the options are toggles,
     ;; so `#:interactive '()` is the spec that says M-x can reach every one.
     (define-command registry 'find-in-page '()
                     "Search the focused page for text, reading the query in a prompt."
                     find-in-page
+                    #:interactive '())
+    (define-command registry 'find-in-page-backward '()
+                    "Search the focused page backward, reading the query in a prompt."
+                    find-in-page-backward
                     #:interactive '())
     (define-command registry 'find-next '()
                     "Move to the next match of the focused buffer's last search."
@@ -4383,6 +4427,22 @@ area; a page with no focused editable field refuses by name."
     (define-command registry 'other-window '()
                     "Move focus to the next pane of this frame, wrapping."
                     other-window
+                    #:interactive '())
+    (define-command registry 'windmove-left '()
+                    "Move focus to the nearest pane to the left."
+                    windmove-left
+                    #:interactive '())
+    (define-command registry 'windmove-right '()
+                    "Move focus to the nearest pane to the right."
+                    windmove-right
+                    #:interactive '())
+    (define-command registry 'windmove-up '()
+                    "Move focus to the nearest pane above."
+                    windmove-up
+                    #:interactive '())
+    (define-command registry 'windmove-down '()
+                    "Move focus to the nearest pane below."
+                    windmove-down
                     #:interactive '())
     (define-command registry 'new-buffer '()
                     "Show a fresh buffer in the focused window, leaving other panes alone."
@@ -7059,7 +7119,7 @@ sends.  Answers the prompt it opened."
           (action session text)
           (when (eq? prompt (%session-prompt-buffer session))
             (session-close-prompt! session)))]
-       [(equal? value "ESC") (session-close-prompt! session)]
+       [(member value '("ESC" "C-g")) (session-close-prompt! session)]
        [(equal? value "BS")
         (let ((input (prompt-input prompt)))
           (unless (string-null? input)
@@ -7108,7 +7168,8 @@ sends nothing, which is what a headless test needs."
       ;; field, and a stale value would send the next keystroke of the prompt that
       ;; replaced it to the page search.
       (when (eq? replaced (%session-find-prompt session))
-        (%set-session-find-prompt! session #f))
+        (%set-session-find-prompt! session #f)
+        (%set-session-find-forward! session #t))
       (when (eq? replaced (%session-input-prompt session))
         (%set-session-input-prompt! session #f)
         (%set-session-input-action! session #f))))
@@ -7149,7 +7210,8 @@ it."
       ;; nobody is looking at must not keep a claim on the next keystroke.  The
       ;; same goes for the input prompt (M3-07) and the action its Return ran.
       (when (eq? buffer (%session-find-prompt session))
-        (%set-session-find-prompt! session #f))
+        (%set-session-find-prompt! session #f)
+        (%set-session-find-forward! session #t))
       (when (eq? buffer (%session-input-prompt session))
         (%set-session-input-prompt! session #f)
         (%set-session-input-action! session #f))))
@@ -8357,6 +8419,62 @@ the host has not created says so too, because there is no engine view to zoom."
         (set-buffer-zoom! buffer checked)
         buffer))))
 
+;; ====== Scrolling the page ======
+
+;; Move the focused window's page by a whole number of logical points: positive
+;; is down, negative is up.  The step is 90% of the pane's height from the
+;; core's own layout, rounded to the nearest pixel, so a page key overlaps a
+;; little with the page just read instead of hiding a line.  The host eases the
+;; request over frames (`view.command` `scroll`): the core sends the destination
+;; of this one move and never receives wheel ticks.
+(define (scroll-page session procedure direction)
+  (let ((window (session-window session)))
+    (unless (window-buffer window)
+      (refuse-command
+       procedure
+       (string-append "the command ~a has nothing to scroll: the focused window "
+                      "is not showing a page")
+       procedure))
+    (let ((view (window-view window)))
+      (unless view
+        (refuse-command
+         procedure
+         (string-append "the command ~a has nothing to scroll: the focused window "
+                        "has no view")
+         procedure))
+      (let* ((height (list-ref (window-rect session window) 3))
+             (step (max 1 (quotient (+ (* height 9) 5) 10)))
+             (delta (if (eq? direction 'down) step (- step))))
+        (ask session
+             %view-command
+             (list (cons "view" view)
+                   (cons "command" "scroll")
+                   (cons "arguments" (list (cons "deltaX" 0)
+                                           (cons "deltaY" delta)))))
+        window))))
+
+(define (scroll-page-down session)
+  "Scroll the focused page down by most of one pane, and return its window.
+
+This is the @code{scroll-page-down} command, what @code{C-v} and @code{PGDN}
+run in the emacs scheme and @code{PGDN} runs in every scheme.  It asks the
+host's @code{view.command} @code{scroll} to move @code{deltaY} down by 90% of
+the focused pane's height, rounded to a whole pixel, and the host eases that
+movement over frames.  The buffer's URL and load state are untouched: a scroll
+is a reading position, not a navigation.  A window with no page or with no view
+refuses by name before anything is sent."
+  (scroll-page session 'scroll-page-down 'down))
+
+(define (scroll-page-up session)
+  "Scroll the focused page up by most of one pane, and return its window.
+
+This is the @code{scroll-page-up} command, what @code{M-v} and @code{PGUP}
+run in the emacs scheme and @code{PGUP} runs in every scheme.  It is
+@code{scroll-page-down} with the sign reversed: the same 90% of the focused
+pane's height, eased upward by the host.  A window with no page or with no view
+refuses by name before anything is sent."
+  (scroll-page session 'scroll-page-up 'up))
+
 ;; ====== Searching the page (M2-04) ======
 
 ;; The buffer-variable a buffer's find lives under, beside `zoom'.  It is a
@@ -8535,38 +8653,64 @@ the report was applied to, or @code{#f} when it was ignored."
        procedure))
     buffer))
 
-(define (find-in-page session)
-  "Search the focused page for text, reading the query in a prompt.
-
-This is the @code{find-in-page} command.  Running it again continues the search a
-buffer already has instead of starting from the text: the stored query is sent
-forward first, the way an incremental search moves to its next match, and the
-prompt then opens with that query in it so the person can narrow or extend it
-rather than retype it.
-
-The prompt is titled @code{Find in page} and is kept as the session's find prompt,
-which is what makes `session-prompt-input!' search as the person types.  Accepting
-it with @code{RET} keeps the search; @code{ESC} stops it.  A window with no page
-says so before it sends anything, and so does a window with no view: a search is
-addressed to an engine view, and there is nothing to search without one."
-  (let* ((buffer (find-buffer session 'find-in-page))
+;; Open the find prompt for the focused buffer in the FORWARD direction.  A
+;; stored query is sent first, the way a repeated incremental search key moves to
+;; its next match, and the prompt opens with that query in it so the person can
+;; narrow or extend it rather than retype it.  The direction is recorded after
+;; showing the prompt, because showing it may close a previous find prompt and
+;; reset that state.
+(define (open-find-prompt session procedure forward)
+  (let* ((buffer (find-buffer session procedure))
          (window (session-window session)))
     (unless (and window (window-view window))
       (refuse-command
-       'find-in-page
-       (string-append "the command find-in-page has nothing to search: the "
-                      "focused window has no view")))
+       procedure
+       (string-append "the command ~a has nothing to search: the "
+                      "focused window has no view")
+       procedure))
     (let ((state (buffer-find-state buffer)))
       ;; A second run of the command is "next", the way a repeated isearch key is:
       ;; the same query again moves the engine's match state instead of restarting
       ;; it.
       (unless (string-null? (find-query state))
-        (find-search! session buffer #t))
-      (let ((prompt (make-prompt #:title "Find in page")))
+        (find-search! session buffer forward))
+      (let ((prompt (make-prompt
+                     #:title (if forward
+                               "Find in page"
+                               "Find in page (reverse)"))))
         (prompt-set-input! prompt (find-query state))
         (session-show-prompt! session prompt)
         (%set-session-find-prompt! session prompt)
+        (%set-session-find-forward! session forward)
         prompt))))
+
+(define (find-in-page session)
+  "Search the focused page forward for text, reading the query in a prompt.
+
+This is the @code{find-in-page} command, what @code{C-s} runs in the emacs
+scheme.  Running it again continues the search a buffer already has instead of
+starting from the text: the stored query is sent forward first, the way an
+incremental search moves to its next match, and the prompt then opens with that
+query in it so the person can narrow or extend it rather than retype it.
+
+The prompt is titled @code{Find in page} and is kept as the session's find prompt,
+which is what makes `session-prompt-input!' search as the person types.  Accepting
+it with @code{RET} keeps the search; @code{ESC} or @code{C-g} stops it.  A window
+with no page says so before it sends anything, and so does a window with no view:
+a search is addressed to an engine view, and there is nothing to search without
+one."
+  (open-find-prompt session 'find-in-page #t))
+
+(define (find-in-page-backward session)
+  "Search the focused page backward for text, reading the query in a prompt.
+
+This is the @code{find-in-page-backward} command, what @code{C-r} runs in the
+emacs scheme.  It sends the buffer's stored query (when there is one) with
+@code{forward} false before opening the prompt, and typing in the prompt keeps
+searching backward.  Inside the prompt @code{C-s} turns the same search forward
+again while the prompt stays open, and @code{C-r} turns it backward.  A window
+with no page or no view refuses by name before anything is sent."
+  (open-find-prompt session 'find-in-page-backward #f))
 
 (define (find-next session)
   "Move to the next match of the focused buffer's last search.
@@ -8680,7 +8824,24 @@ host without one refuses by name rather than matching nothing."
              (lambda ()
                (if (string-null? query)
                  (find-cancel! session buffer)
-                 (find-search! session buffer #t)))
+                 (find-search! session buffer (%session-find-forward session))))
+             (lambda (key procedure message arguments data)
+               (%set-session-echo!
+                session
+                (append (%session-echo session)
+                        (list (apply format #f message arguments))))
+               #f))))
+  session)
+
+;; Move to the next or previous match while the find prompt stays open, and
+;; remember FORWARD for the characters typed next.  The query is not rewritten,
+;; so the engine's count and active match stay what the search reported.
+(define (find-prompt-move! session prompt forward)
+  (%set-session-find-forward! session forward)
+  (let ((buffer (session-buffer session)))
+    (when (and buffer (not (string-null? (prompt-input prompt))))
+      (catch 'command-error
+             (lambda () (find-search! session buffer forward))
              (lambda (key procedure message arguments data)
                (%set-session-echo!
                 session
@@ -8709,7 +8870,7 @@ host without one refuses by name rather than matching nothing."
      ;; Accepting is keeping: the count is the engine's and there is no row to run,
      ;; so closing the prompt is the whole of what Return means here.
      (session-close-prompt! session)]
-    [(and (equal? kind "key") (equal? value "ESC"))
+    [(and (equal? kind "key") (member value '("ESC" "C-g")))
      ;; Cancelling is a command, not a close: the engine has to be told to stop and
      ;; the buffer has to forget the query, or a later next would search for text
      ;; the person just dismissed.  A refused stop is reported in the echo area and
@@ -8725,6 +8886,12 @@ host without one refuses by name rather than matching nothing."
                            (list (apply format #f message arguments))))
                   #f))))
      (session-close-prompt! session)]
+    [(and (equal? kind "key")
+       (member value '("C-s" "DOWN" "C-n" "TAB" "M-n" "PGDN" "C-v")))
+     (find-prompt-move! session prompt #t)]
+    [(and (equal? kind "key")
+       (member value '("C-r" "UP" "C-p" "S-TAB" "M-p" "PGUP" "M-v")))
+     (find-prompt-move! session prompt #f)]
     [else #f]))
 
 ;; ====== Switching engines (M1-05) ======
@@ -9830,6 +9997,49 @@ sent and that window is returned."
       (focus-window! session 'command-error 'other-window old #f)
       (focus-window! session 'command-error 'other-window new #t))
     new))
+
+;; Directional pane focus, shared by the four windmove commands.  The frame
+;; picks the nearest pane and this tells the host the same two focus events
+;; `other-window' sends; a move with no candidate sends nothing.
+(define (windmove session command direction)
+  (require-send session 'command-error command %view-focus)
+  (let* ((frame (session-frame session))
+         (old (frame-focus frame))
+         (new (frame-windmove! frame direction)))
+    (unless (eq? old new)
+      (focus-window! session 'command-error command old #f)
+      (focus-window! session 'command-error command new #t))
+    new))
+
+(define (windmove-left session)
+  "Move focus to the nearest pane left of the focused pane and return it.
+
+This is the @code{windmove-left} command, what Shift-Left runs in the emacs
+scheme.  The move is directional and nearest by rectangle, and it does not wrap:
+with no pane to the left, focus stays where it is and the focused pane is
+returned."
+  (windmove session 'windmove-left 'left))
+
+(define (windmove-right session)
+  "Move focus to the nearest pane right of the focused pane and return it.
+
+This is the @code{windmove-right} command, what Shift-Right runs in the emacs
+scheme.  The move is directional and does not wrap."
+  (windmove session 'windmove-right 'right))
+
+(define (windmove-up session)
+  "Move focus to the nearest pane above the focused pane and return it.
+
+This is the @code{windmove-up} command, what Shift-Up runs in the emacs scheme.
+The move is directional and does not wrap."
+  (windmove session 'windmove-up 'up))
+
+(define (windmove-down session)
+  "Move focus to the nearest pane below the focused pane and return it.
+
+This is the @code{windmove-down} command, what Shift-Down runs in the emacs
+scheme.  The move is directional and does not wrap."
+  (windmove session 'windmove-down 'down))
 
 ;; ====== Resizing the frame (M1-01) ======
 

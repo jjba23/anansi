@@ -525,20 +525,12 @@ async fn pump(
     loop {
         interval.tick().await;
         let mut browser = browser.borrow_mut();
-        browser.tick();
-        for event in browser.take_events() {
-            outbox.push(event);
-        }
-        // The jobs' children are read on the same clock, and for the same reason: a
-        // progress line is something that happened between two requests (M3-09).
-        for (name, payload) in jobs.tick() {
-            outbox.push(Outgoing::new(name, payload));
-        }
-        outbox.flush(outgoing);
-        // The same clock as the frames, and for the same reason: both are things
-        // the window did between two requests, and a page that is being typed
-        // into deserves the latency a frame gets (ADR-045).  A view that is gone
-        // drops its events in `Browser::input`; nothing here needs the outcome.
+        // The window's events are drained before the frame's tick, for the same
+        // clock and the same reason: both are things the window did between two
+        // requests, and a page that is being typed into deserves the latency a
+        // frame gets (ADR-045).  A wheel or a scroll in flight added here takes
+        // its first eased step in the tick below, and a view that is gone drops
+        // its events in `Browser::input`; nothing here needs the outcome.
         if let Some(inputs) = inputs.as_mut() {
             while let Ok(input) = inputs.try_recv() {
                 match input {
@@ -561,6 +553,16 @@ async fn pump(
                 }
             }
         }
+        browser.tick();
+        for event in browser.take_events() {
+            outbox.push(event);
+        }
+        // The jobs' children are read on the same clock, and for the same reason: a
+        // progress line is something that happened between two requests (M3-09).
+        for (name, payload) in jobs.tick() {
+            outbox.push(Outgoing::new(name, payload));
+        }
+        outbox.flush(outgoing);
     }
 }
 

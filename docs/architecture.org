@@ -309,7 +309,11 @@ last named refusal: devtools is =yes= because =open_devtools= calls CEF's
 =ShowDevTools= for the view and pumps CEF's message loop until =HasDevTools=
 answers, and the probe and =cef_capture= open it (ADR-086).  That release also
 makes the context menu a pointer menu by default with a configurable Emacs +
-Vertico style (ADR-085).
+Vertico style (ADR-085).  =v1.1.12= eases wheel notches and page-key scrolls over
+the host's 16 ms frame clock (ADR-087), binds =C-v= / =M-v= in emacs and
+=PGDN= / =PGUP= in every scheme to =scroll-page-down= / =scroll-page-up=, and
+gives the prompt the completion-list movement, paging, abort and reverse-find
+keys (ADR-087).
 
 ** 3.6 Engine capability matrix
 

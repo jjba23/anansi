@@ -56,6 +56,7 @@
             frame-focus
             frame-focus-window!
             frame-other-window!
+            frame-windmove!
             frame-split-below!
             frame-split-right!
             set-frame-size!
@@ -254,6 +255,94 @@ The answer is the *newly* focused window, not the frame: a caller that has a
          (next (if (pair? tail) (car tail) (car windows))))
     (frame-focus-window! frame next)
     next))
+
+;; The gap between two intervals on one axis: zero when they overlap or touch,
+;; and the distance between the nearest edges when they do not.
+(define (interval-gap first-start first-end second-start second-end)
+  (max 0
+       (max (- first-start second-end)
+            (- second-start first-end))))
+
+;; Whether OTHER lies in DIRECTION from CURRENT: its rectangle is separated from
+;; the current one on that axis, touching edges counting as adjacent.  A pane
+;; below a wide pane is not also "to its right" merely because it is wider.
+(define (windmove-in-direction? current other direction)
+  (let* ((current-x (list-ref current 1))
+         (current-y (list-ref current 2))
+         (current-right (+ current-x (list-ref current 3)))
+         (current-bottom (+ current-y (list-ref current 4)))
+         (other-x (list-ref other 1))
+         (other-y (list-ref other 2))
+         (other-right (+ other-x (list-ref other 3)))
+         (other-bottom (+ other-y (list-ref other 4))))
+    (case direction
+      [(left) (<= other-right current-x)]
+      [(right) (>= other-x current-right)]
+      [(up) (<= other-bottom current-y)]
+      [(down) (>= other-y current-bottom)]
+      [else #f])))
+
+;; A windmove candidate's score as (gap, perpendicular-gap): the distance along
+;; the direction's axis, then the distance across the other axis.  Comparing
+;; lexicographically picks the nearest pane in that direction, and prefers a
+;; pane that overlaps the current one across the other axis when gaps tie.
+(define (windmove-score current other direction)
+  (let* ((current-x (list-ref current 1))
+         (current-y (list-ref current 2))
+         (current-w (list-ref current 3))
+         (current-h (list-ref current 4))
+         (other-x (list-ref other 1))
+         (other-y (list-ref other 2))
+         (other-w (list-ref other 3))
+         (other-h (list-ref other 4))
+         (horizontal (interval-gap current-x (+ current-x current-w)
+                                   other-x (+ other-x other-w)))
+         (vertical (interval-gap current-y (+ current-y current-h)
+                                 other-y (+ other-y other-h))))
+    (case direction
+      [(left right) (list horizontal vertical)]
+      [else (list vertical horizontal)])))
+
+(define (score-before? left right)
+  (or (< (car left) (car right))
+    (and (= (car left) (car right))
+      (< (cadr left) (cadr right)))))
+
+(define (frame-windmove! frame direction)
+  "Move focus to the nearest window of @var{frame} in @var{direction} and return it.
+
+@var{direction} is @code{left}, @code{right}, @code{up} or @code{down}.  The
+candidate is the pane whose rectangle lies that way from the focused pane with
+the smallest gap, preferring one that overlaps the focused pane across the other
+axis; ties keep `frame-windows' order.  Unlike `frame-other-window!' the move
+does not wrap: with no pane in that direction focus stays where it is and the
+focused window is returned."
+  (check-frame 'frame-windmove! frame)
+  (unless (memq direction '(left right up down))
+    (refuse 'frame-windmove!
+            "a windmove direction is left, right, up or down, not ~s"
+            direction))
+  (let* ((current (frame-focus frame))
+         (layout (frame-layout frame))
+         (current-rect (find (lambda (leaf) (eq? (car leaf) current)) layout))
+         (candidates (filter (lambda (leaf) (not (eq? (car leaf) current)))
+                             layout)))
+    (let loop ((rest candidates) (best #f) (best-score #f))
+      (cond
+        [(null? rest)
+         (if best
+           (begin
+             (frame-focus-window! frame (car best))
+             (car best))
+           current)]
+        [else
+          (let ((candidate (car rest)))
+            (if (windmove-in-direction? current-rect candidate direction)
+              (let ((score (windmove-score current-rect candidate direction)))
+                (if (or (not best-score) (score-before? score best-score))
+                  (loop (cdr rest) candidate score)
+                  (loop (cdr rest) best best-score)))
+              (loop (cdr rest) best best-score)))]))))
 
 ;; ====== Splitting ======
 

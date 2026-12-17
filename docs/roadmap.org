@@ -23,7 +23,7 @@ The [[https://github.com/jjba23/anansi/milestones][milestone list]] is the
 progress view.  A tracking issue opens with the goal, the task checklist and
 the exit criteria; each task issue holds its scope and its "done when".
 
-* The active plan (2026-12-17, v1.1.11)
+* The active plan (2026-12-17, v1.1.12)
 
 M9 is closed; the Linux 1.0 blockers in M6/M7/M8 are what stands between this
 tree and 1.0.0.
@@ -94,6 +94,14 @@ evidence.  Beside it `anansi-host` names one feature preset per engine --
 and the gate still carry no engine.  What is still M12's is the next slice:
 multiprocess, devtools, native find and the other gaps ADR-082 names.
 
+** Settled in v1.1.12: eased scrolling and page keys
+
+The host eases unmodified wheel notches and =view.command= =scroll= over its
+16 ms frame clock while trackpad gestures and modified wheels stay direct
+(ADR-087).  The core gains =scroll-page-down= and =scroll-page-up=, bound to
+=C-v= / =M-v= in Emacs and =PGDN= / =PGUP= in every scheme, and prompts gain the
+completion-list movement, paging, abort and reverse-find keys.
+
 ** Settled in v1.1.11: configurable context menu and Chromium DevTools
 
 The =context-menu= setting chooses =traditional= (the default: a pointer menu at
@@ -161,6 +169,7 @@ control rather than a renderer; its first slice is =v1.1.9='s).
 
 | Tag | What it is | Installable |
 |-----+------------+-------------|
+| =1.1.12= | Smooth scrolling in the host: unmodified wheel notches (80 logical points) and =view.command scroll= are eased over the 16 ms frame clock in capped steps that sum exactly, while trackpad gestures and modified wheels keep the engine's path (ADR-087); =scroll-page-down= / =scroll-page-up= move the focused page by 90% of the pane and are bound to =C-v= / =M-v= in Emacs and =PGDN= / =PGUP= in every scheme; prompts gain =C-n= / =C-p=, =TAB= / =S-TAB=, =M-n= / =M-p=, =C-g=, =PGDN= / =PGUP=, =HOME= / =END= and =C-r= / =C-s= with canonical =prompt.input= keys; =C-r= opens backward find in Emacs | yes |
 | =1.1.11= | The right-click context menu is configurable: =context-menu= is =traditional= by default (a pointer-anchored menu whose selection follows the mouse) or =emacs= (the Emacs + Vertico bottom prompt), while =M-x context-menu= is always the ordinary prompt (ADR-085); Chromium's devtools row is =yes= through CEF's =ShowDevTools= and =HasDevTools=, opened by =M-x devtools= and proved by =cef-probe= and =cef_capture= (ADR-086); the README demo GIF adds both menu styles and Chrome DevTools | yes |
 | =1.1.10= | Issue #48 (#48, ADR-080): =maak bench-webkit-native= measures the windowed native WebKit session at 1280×720 through the engine-control wire -- first frame, typed input to the page's repaint and one =evaluate= round trip -- into =reports/bench/webkit-native.json=; the release run measured p95 251.3 / 32.4 / 6.4 ms, the rows are gated against =config/budgets.scm='s =webkit-native-scenarios= with ceilings 1000 / 160 / 40 ms through =scripts/budget-gate.scm --webkit-native= (seeded by =maak budget-seed= and proved by =host/crates/anansi-host/tests/budget.rs=), the harness reads pixels via Xlib off a private Xvfb, names its gaps and skips by name without WebKitGTK, display, Xvfb or Xlib, and the CI WebKit budgets job runs the task beside =maak bench-webkit= | yes |
 | =1.1.9= | M7-04 (#11, ADR-084) settles M7's last open task -- the window's input method is two-pass (the host sends the core's claimed chords with every window state, the window's =GtkIMMulticontext= sees only unclaimed keys, and WebKit draws the pre-edit and inserts the commit through a page-owned =WebKitInputMethodContext=), the window reports its surface's scale and monitors (=display <json>=) so pages render at device pixels, and =resources/fixtures/bidi.html= is the bidi fixture the probe lays out -- and the first slice of the Emacs Lisp client (M13, #22, ADR-049, ADR-083): the core serves an opt-in editor client endpoint on its own socket (=client.sock=, mode 0600, its own protocol version, a launcher-minted token published mode 0600 as =client.token=) with =client.hello=, =client.state=, =client.registry=, =client.command= and =client.search= plus the two coalescible projections (=client.state= and =client.registry=, one pending slot each, replaced never queued); =client.command= runs a name through =call-interactively= and refuses =needs-arguments=, =unknown-command=, =command-error= and =unknown-method= by name; =editors/emacs/anansi-client.el= and =anansi.el= connect, mirror the session state, offer =completing-read= over the live registry, open URLs, switch tabs, write an Org outline of the tab tree and an Org link to the focused page, and search history and bookmarks; =maak emacs= byte-compiles the client and runs its ERT suite against an in-Emacs protocol double, and the =client= config row (or =ANANSI_CLIENT=) opts in | yes |

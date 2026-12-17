@@ -103,7 +103,8 @@ the set, not the walk."
     ;; two splits, its rectangles and the mode line of one pane, as text and as
     ;; the row of spans a window draws (ADR-051).
     make-frame frame-record? frame-size frame-windows frame-focus frame-focus-window!
-    frame-other-window! frame-split-below! frame-split-right! set-frame-size!
+    frame-other-window! frame-windmove! frame-split-below! frame-split-right!
+    set-frame-size!
     frame-layout frame-mode-line frame-mode-line-spans
     ;; M0-07: how a user-visible behaviour is named, described and reached.
     define-command command? command-name command-arguments command-documentation
@@ -124,7 +125,8 @@ the set, not the walk."
     consult-search insert-char insert-emoji context-menu
     reload stop restart back
     forward visit-tree tab-new tab-close tab-next tab-previous tab-move tab-pin
-    tab-unload zoom switch-engine quit-session show-start-page
+    tab-unload zoom scroll-page-down scroll-page-up switch-engine
+    quit-session show-start-page
     ;; M1-09: the tab forest as a mode reads it -- the tab, the workspace, the
     ;; strip rows and the seven commands above.  M1-10 adds the lifecycle a mode
     ;; reads; the mutators stay internal, because a tab is changed by a command.
@@ -142,6 +144,7 @@ the set, not the walk."
     make-prompt prompt? prompt-title prompt-input prompt-set-input! prompt-limit
     prompt-total prompt-selected-index prompt-rows prompt-selected-row prompt-preview
     prompt-add-source! prompt-refresh! prompt-tick! prompt-next! prompt-previous!
+    prompt-next-page! prompt-previous-page! prompt-first! prompt-last!
     prompt-select! prompt-toggle-mark! prompt-marks prompt-marked? prompt-run!
     prompt-close! prompt-open?
     make-prompt-row prompt-row? prompt-row-id prompt-row-title prompt-row-detail
@@ -169,7 +172,8 @@ the set, not the walk."
     make-find-state find-state? find-query find-match-case? find-regex?
     find-matches find-active find-open? find-summary
     history-node history-node-id history-node-url history-node-title
-    split-window-below split-window-right new-buffer other-window resize-frame!
+    split-window-below split-window-right new-buffer other-window
+    windmove-left windmove-right windmove-up windmove-down resize-frame!
     ;; M1-03: the keyboard -- the chord grammar, the keymaps, the two schemes,
     ;; the read side a report needs, and C-h k.
     parse-key-sequence key-sequence->string make-keymap keymap? keymap-name

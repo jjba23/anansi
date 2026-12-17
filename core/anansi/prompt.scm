@@ -45,6 +45,10 @@
             prompt-select!
             prompt-next!
             prompt-previous!
+            prompt-next-page!
+            prompt-previous-page!
+            prompt-first!
+            prompt-last!
             prompt-add-source!
             prompt-refresh!
             prompt-tick!
@@ -544,6 +548,46 @@ it, and wrap from the last match to the first."
 leaves it, and wrap from the first match to the last."
   (check-open 'prompt-previous! prompt)
   (move-selection! prompt -1))
+
+;; Move the selection to TARGET, clamped to the matching list, and publish the
+;; window that holds the row.  Unlike `move-selection!' this does not wrap: a
+;; page key stops at the end of the list and Home/End land on the ends.
+(define (select-clamped! prompt target)
+  (let ((total (prompt-total prompt)))
+    (when (> total 0)
+      (select-index! prompt (max 0 (min (- total 1) target)))))
+  prompt)
+
+(define (prompt-next-page! prompt)
+  "Select the matching row one page below the selection, clamped to the last
+match, and return PROMPT.
+
+A page is @code{(prompt-limit prompt)} rows -- the size of the window the
+prompt publishes -- so repeating it reaches every match and stops at the end."
+  (check-open 'prompt-next-page! prompt)
+  (select-clamped! prompt (+ (%prompt-selected prompt) (prompt-limit prompt))))
+
+(define (prompt-previous-page! prompt)
+  "Select the matching row one page above the selection, clamped to the first
+match, and return PROMPT."
+  (check-open 'prompt-previous-page! prompt)
+  (select-clamped! prompt (- (%prompt-selected prompt) (prompt-limit prompt))))
+
+(define (prompt-first! prompt)
+  "Select the first matching row and return PROMPT.
+
+The move does not wrap; on a prompt with no matches the selection stays at
+zero."
+  (check-open 'prompt-first! prompt)
+  (select-clamped! prompt 0))
+
+(define (prompt-last! prompt)
+  "Select the last matching row and return PROMPT.
+
+The move does not wrap; on a prompt with no matches the selection stays at
+zero."
+  (check-open 'prompt-last! prompt)
+  (select-clamped! prompt (- (prompt-total prompt) 1)))
 
 (define (check-source-name procedure value)
   (unless (symbol? value)

@@ -21,6 +21,12 @@ members = ["host/crates/*"]
 # The version of this checkout, and the only one: the git tag says it too, and a
 # test compares the two rather than keeping a second copy.  The tree is still
 # experimenting, so every number here but 1.0.0 is an experimental snapshot --
+# 1.1.12 eases unmodified wheel notches and `view.command scroll` over the
+# host's 16 ms frame clock (ADR-087), adds `scroll-page-down` and
+# `scroll-page-up` bound to C-v/M-v in Emacs and PGDN/PGUP in every scheme,
+# and gives prompts completion-list movement, paging, abort and reverse-find
+# keys; `scroll` is the protocol's thirteenth view command.
+#
 # 1.1.11 makes the right-click context menu configurable (`traditional`
 # pointer menu by default, `emacs` for the Vertico bottom prompt; ADR-085) and
 # adds Chromium's DevTools window through CEF's `ShowDevTools` (ADR-086); the
@@ -293,7 +299,7 @@ members = ["host/crates/*"]
 # view has its own request context and proxy, and block, upgrade and redirect
 # rules are applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-version = "1.1.11"
+version = "1.1.12"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

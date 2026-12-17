@@ -191,8 +191,9 @@
                          "the default first"))
         (assert-equal #:expect '(("C-g" . stop)
                                  ("C-h k" . describe-key)
-                                 ("C-r" . find-previous)
+                                 ("C-r" . find-in-page-backward)
                                  ("C-s" . find-in-page)
+                                 ("C-v" . scroll-page-down)
                                  ("C-x 2" . split-window-below)
                                  ("C-x 3" . split-window-right)
                                  ("C-x 4 b" . switch-buffer-here)
@@ -223,13 +224,20 @@
                                  ("M-r" . find-toggle-regex)
                                  ("M-s l" . consult-open)
                                  ("M-s r" . consult-search)
+                                 ("M-v" . scroll-page-up)
                                  ("M-x" . execute-extended-command)
+                                 ("PGDN" . scroll-page-down)
+                                 ("PGUP" . scroll-page-up)
                                  ("R" . restart)
+                                 ("S-DOWN" . windmove-down)
+                                 ("S-LEFT" . windmove-left)
+                                 ("S-RIGHT" . windmove-right)
+                                 ("S-UP" . windmove-up)
                                  ("g" . reload))
           #:got (keymap-bindings emacs)
           #:name
           (string-append "emacs binds every command, plus C-g, H, L, R, g, F5, the "
-                         "tab tree, the page search's five chords, the Emacs "
+                         "tab tree, the page scroll and search chords, the Emacs "
                          "buffer and save chords and the M-s consult prefix"))
         (assert-equal #:expect '(("C-+" . zoom)
                                  ("C-f" . find-in-page)
@@ -244,6 +252,8 @@
                                  ("M-c" . find-toggle-case)
                                  ("M-r" . find-toggle-regex)
                                  ("M-x" . execute-extended-command)
+                                 ("PGDN" . scroll-page-down)
+                                 ("PGUP" . scroll-page-up)
                                  ("R" . restart)
                                  ("S-F3" . find-previous))
           #:got (keymap-bindings cua)
@@ -274,6 +284,8 @@
                                  ("M-r" . find-toggle-regex)
                                  ("M-x" . execute-extended-command)
                                  ("N" . find-previous)
+                                 ("PGDN" . scroll-page-down)
+                                 ("PGUP" . scroll-page-up)
                                  ("R" . restart)
                                  ("Z Z" . quit)
                                  ("h" . back)
@@ -304,9 +316,9 @@
         (assert-equal #:expect 'find-next
           #:got (keymap-ref emacs "M-n")
           #:name "M-n is the next match")
-        (assert-equal #:expect 'find-previous
+        (assert-equal #:expect 'find-in-page-backward
           #:got (keymap-ref emacs "C-r")
-          #:name "C-r is the previous match, Emacs' other search chord")
+          #:name "C-r opens the find prompt in reverse, as Emacs' reverse isearch does")
         (assert-equal #:expect 'find-toggle-case
           #:got (keymap-ref emacs "M-c")
           #:name "M-c flips case sensitivity")
@@ -336,6 +348,10 @@
              (cua (key-scheme 'cua)))
         (define-command registry 'find-in-page '()
                         "Search the focused page for text, reading the query in a prompt."
+                        (lambda (session) #t)
+                        #:interactive '())
+        (define-command registry 'find-in-page-backward '()
+                        "Search the focused page backward, reading the query in a prompt."
                         (lambda (session) #t)
                         #:interactive '())
         (define-command registry 'find-next '()
@@ -372,7 +388,7 @@
                                    " is reported as the command the binding names")))
          (list emacs emacs emacs emacs emacs cua cua cua)
          '("C-s" "M-n" "C-r" "M-c" "M-r" "C-f" "F3" "S-F3")
-         '(find-in-page find-next find-previous
+         '(find-in-page find-next find-in-page-backward
                         find-toggle-case find-toggle-regex
                         find-in-page find-next find-previous))
         (assert-matches #:pattern (make-regexp "Interactively it takes no arguments")
@@ -412,6 +428,55 @@
           #:name "C-x 8 is a prefix, not a command")
         (assert-true (and (member "C-x 8" (keymap-prefixes emacs)) #t)
           #:name "and its prefix is computed from the two picker bindings")))
+
+    (test "C-v and M-v scroll in emacs, and PageDown and PageUp scroll in every scheme"
+      (let ((emacs (key-scheme 'emacs))
+            (cua (key-scheme 'cua))
+            (vi (key-scheme 'vi)))
+        (for-each
+         (lambda (scheme)
+           (assert-equal #:expect 'scroll-page-down
+             #:got (keymap-ref scheme "PGDN")
+             #:name "PageDown scrolls the focused page down")
+           (assert-equal #:expect 'scroll-page-up
+             #:got (keymap-ref scheme "PGUP")
+             #:name "PageUp scrolls the focused page up"))
+         (list emacs cua vi))
+        (assert-equal #:expect 'scroll-page-down
+          #:got (keymap-ref emacs "C-v")
+          #:name "C-v scrolls down, as it does in Emacs")
+        (assert-equal #:expect 'scroll-page-up
+          #:got (keymap-ref emacs "M-v")
+          #:name "M-v scrolls up, as it does in Emacs")
+        (assert-equal #:expect #f
+          #:got (keymap-ref cua "C-v")
+          #:name "C-v is not taken from a CUA page")
+        (assert-equal #:expect #f
+          #:got (keymap-ref vi "M-v")
+          #:name "M-v is not taken from a vi page")))
+
+    (test "Shift-arrows are windmove in emacs and stay page keys in CUA and vi"
+      (let ((emacs (key-scheme 'emacs))
+            (cua (key-scheme 'cua))
+            (vi (key-scheme 'vi)))
+        (for-each
+         (lambda (entry)
+           (assert-equal #:expect (cdr entry)
+             #:got (keymap-ref emacs (car entry))
+             #:name (string-append (car entry)
+                                   " runs the directional windmove command"))
+           (assert-equal #:expect #f
+             #:got (keymap-ref cua (car entry))
+             #:name (string-append (car entry)
+                                   " is not taken from a CUA page"))
+           (assert-equal #:expect #f
+             #:got (keymap-ref vi (car entry))
+             #:name (string-append (car entry)
+                                   " is not taken from a vi page")))
+         '(("S-LEFT" . windmove-left)
+           ("S-RIGHT" . windmove-right)
+           ("S-UP" . windmove-up)
+           ("S-DOWN" . windmove-down)))))
 
     (test "C-h k describes a vi key in the vi map, and a prefix lists its grammar"
       (let* ((registry (make-command-registry))
@@ -555,8 +620,9 @@
           #:name "the mode names the grammar the bindings apply in")
         (assert-equal #:expect '(("C-g" . "stop")
                                  ("C-h k" . "describe-key")
-                                 ("C-r" . "find-previous")
+                                 ("C-r" . "find-in-page-backward")
                                  ("C-s" . "find-in-page")
+                                 ("C-v" . "scroll-page-down")
                                  ("C-x 2" . "split-window-below")
                                  ("C-x 3" . "split-window-right")
                                  ("C-x 4 b" . "switch-buffer-here")
@@ -587,8 +653,15 @@
                                  ("M-r" . "find-toggle-regex")
                                  ("M-s l" . "consult-open")
                                  ("M-s r" . "consult-search")
+                                 ("M-v" . "scroll-page-up")
                                  ("M-x" . "execute-extended-command")
+                                 ("PGDN" . "scroll-page-down")
+                                 ("PGUP" . "scroll-page-up")
                                  ("R" . "restart")
+                                 ("S-DOWN" . "windmove-down")
+                                 ("S-LEFT" . "windmove-left")
+                                 ("S-RIGHT" . "windmove-right")
+                                 ("S-UP" . "windmove-up")
                                  ("g" . "reload"))
           #:got (assoc-ref snapshot "bindings")
           #:name "the bindings carry command names as strings, which is what the wire holds")

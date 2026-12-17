@@ -79,10 +79,10 @@
       "enum": ["started", "finished", "failed"]
     },
     "viewCommand": {
-      "description": "A command addressed to one view. v0 declares the twelve the core uses today: \"navigate\" loads a URL, \"reload\" loads the page the view is already showing again, \"stop\" cancels the load in progress, \"zoom\" sets the page's zoom factor, \"evaluate\" runs a script in the page, \"find\" searches the page for text and counts the matches, \"proxy\" gives the view its own network route, \"clear-storage\" clears one origin's cookies, local storage, cache and service workers, \"save-page\" writes the page as a PDF or a BMP screenshot, \"devtools\" opens the page's inspector, \"accessibility-tree\" exports the page's accessibility tree, and \"permission\" applies a decision to one origin's permission for this view. Every other engine operation (back, forward) is added here by the task that first needs it, so a command is never a free-form string that a peer could misread.",
+      "description": "A command addressed to one view. v0 declares the thirteen the core uses today: \"navigate\" loads a URL, \"reload\" loads the page the view is already showing again, \"stop\" cancels the load in progress, \"zoom\" sets the page's zoom factor, \"scroll\" moves the page by a number of logical points and the host eases that distance over frames, \"evaluate\" runs a script in the page, \"find\" searches the page for text and counts the matches, \"proxy\" gives the view its own network route, \"clear-storage\" clears one origin's cookies, local storage, cache and service workers, \"save-page\" writes the page as a PDF or a BMP screenshot, \"devtools\" opens the page's inspector, \"accessibility-tree\" exports the page's accessibility tree, and \"permission\" applies a decision to one origin's permission for this view. Every other engine operation (back, forward) is added here by the task that first needs it, so a command is never a free-form string that a peer could misread.",
       "type": "string",
       "minLength": 1,
-      "enum": ["navigate", "reload", "stop", "zoom", "evaluate", "find", "proxy", "clear-storage", "save-page", "devtools", "accessibility-tree", "permission"]
+      "enum": ["navigate", "reload", "stop", "zoom", "scroll", "evaluate", "find", "proxy", "clear-storage", "save-page", "devtools", "accessibility-tree", "permission"]
     },
     "errorKind": {
       "description": "Why a request failed, as a small closed vocabulary the core can switch on. \"unknown-method\": the method is not a key of $defs.methods, which is an error even though an unknown field is not. \"malformed\": the line was not a message this schema accepts, or was too large. \"timeout\": the host gave up waiting for the engine, because every call has a timeout and a cancellation path (README.org, Section 5.2). \"unsupported-version\": the peer declared a protocol version this side does not speak. \"capability-missing\": the engine cannot do what was asked, and the reason names the missing capability; it is a named failure and never a crash or a silent no-op (README.org, Section 3.6). \"store-failed\": the derived index refused the request -- it could not be opened, the file a rebuild named is not the canonical shape, or SQLite said no -- with the store's own sentence in the message, because an index that failed silently would answer every later question from stale rows. A failure that is none of these is a schema change, made in this file first.",
@@ -520,7 +520,7 @@
         }
       },
       "view.command": {
-        "description": "Send one command to one view. This is one method with a command name rather than one method per operation, because the operations share a timeout, a cancellation path and an error shape, and the core's adapter interface has the same list (README.org, Section 6.1). v0 declares twelve commands: \"navigate\" loads a URL, \"reload\" loads the page the view is already showing again, \"stop\" cancels the load in progress, \"zoom\" sets the page's zoom factor, \"evaluate\" runs a script in the page and answers with its result, \"find\" searches the page for text and reports its match count as a view.find-changed event, \"proxy\" gives the view its own network route, or restores the engine's direct one, \"clear-storage\" clears one origin's cookies, local storage, cache and service workers, \"save-page\" writes the page as a PDF or a BMP screenshot, \"devtools\" opens the page's inspector, \"accessibility-tree\" exports the page's accessibility tree, and \"permission\" applies one decision to one origin's permission for the view. An engine that cannot give a view its own request context answers capability-missing with proxy as the reason, one that cannot clear answers it with storage as the reason, one that cannot save answers it with save-page, one with no inspector answers it with devtools, one with no accessibility export answers it with accessibility-tree, and one with no permission handler answers it with permissions.",
+        "description": "Send one command to one view. This is one method with a command name rather than one method per operation, because the operations share a timeout, a cancellation path and an error shape, and the core's adapter interface has the same list (README.org, Section 6.1). v0 declares thirteen commands: \"navigate\" loads a URL, \"reload\" loads the page the view is already showing again, \"stop\" cancels the load in progress, \"zoom\" sets the page's zoom factor, \"scroll\" moves the page by a number of logical points and is eased over frames by the host, \"evaluate\" runs a script in the page and answers with its result, \"find\" searches the page for text and reports its match count as a view.find-changed event, \"proxy\" gives the view its own network route, or restores the engine's direct one, \"clear-storage\" clears one origin's cookies, local storage, cache and service workers, \"save-page\" writes the page as a PDF or a BMP screenshot, \"devtools\" opens the page's inspector, \"accessibility-tree\" exports the page's accessibility tree, and \"permission\" applies one decision to one origin's permission for the view. An engine that cannot give a view its own request context answers capability-missing with proxy as the reason, one that cannot clear answers it with storage as the reason, one that cannot save answers it with save-page, one with no inspector answers it with devtools, one with no accessibility export answers it with accessibility-tree, and one with no permission handler answers it with permissions.",
         "params": {
           "type": "object",
           "required": ["view", "command", "arguments"],
@@ -529,7 +529,7 @@
             "command": { "$ref": "#/$defs/viewCommand" },
             "arguments": {
               "type": "object",
-              "description": "The command's own named arguments, dispatched on \"command\": navigate takes {\"url\": ...} and optionally {\"display\": ..., \"displayState\": ...}, reload, stop, devtools and accessibility-tree take {}, zoom takes {\"factor\": ...}, evaluate takes {\"script\": ...}, find takes {\"query\": ...} with its optional orientation and match options, proxy takes {\"kind\": ...} with a host and port for a real proxy, clear-storage takes {\"origin\": ...} as one canonical origin with no path or query, save-page takes {\"kind\": \"pdf\" or \"screenshot\"} with the destination {\"path\": ...}, and permission takes {\"origin\": ..., \"kind\": ..., \"verdict\": \"allow\" or \"deny\"}. Naming them keeps the message readable in a socat transcript and leaves room for a later argument without a new message shape."
+              "description": "The command's own named arguments, dispatched on \"command\": navigate takes {\"url\": ...} and optionally {\"display\": ..., \"displayState\": ...}, reload, stop, devtools and accessibility-tree take {}, zoom takes {\"factor\": ...}, scroll takes {\"deltaX\": ..., \"deltaY\": ...} in logical points (positive down and right), evaluate takes {\"script\": ...}, find takes {\"query\": ...} with its optional orientation and match options, proxy takes {\"kind\": ...} with a host and port for a real proxy, clear-storage takes {\"origin\": ...} as one canonical origin with no path or query, save-page takes {\"kind\": \"pdf\" or \"screenshot\"} with the destination {\"path\": ...}, and permission takes {\"origin\": ..., \"kind\": ..., \"verdict\": \"allow\" or \"deny\"}. Naming them keeps the message readable in a socat transcript and leaves room for a later argument without a new message shape."
             }
           },
           "allOf": [
@@ -607,6 +607,35 @@
                       }
                     },
                     "description": "The one argument of zoom: the factor to apply to this view's page."
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "required": ["command"],
+                "properties": { "command": { "const": "scroll" } }
+              },
+              "then": {
+                "properties": {
+                  "arguments": {
+                    "type": "object",
+                    "required": ["deltaX", "deltaY"],
+                    "properties": {
+                      "deltaX": {
+                        "type": "number",
+                        "minimum": -100000,
+                        "maximum": 100000,
+                        "description": "How many logical points to scroll right (positive) or left (negative). Zero is a vertical move alone; a bounded axis keeps a malformed request from queueing an unbounded distance."
+                      },
+                      "deltaY": {
+                        "type": "number",
+                        "minimum": -100000,
+                        "maximum": 100000,
+                        "description": "How many logical points to scroll down (positive) or up (negative). The host eases the distance over its 16 ms frame clock rather than jumping by it at once, which is what makes a wheel notch and a page key move smoothly."
+                      }
+                    },
+                    "description": "The arguments of scroll: the distance to move the page on each axis, in logical points, bounded to ±100000."
                   }
                 }
               }
@@ -1262,7 +1291,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 8192,
-            "description": "The text to append, one of RET, ESC, BS, UP and DOWN, or the id of a visible row to run or hover."
+            "description": "The text to append, one of RET, ESC, BS, UP, DOWN, PGUP, PGDN, HOME, END, C-r or C-s, or the id of a visible row to run or hover. The host maps the Emacs, CUA and vi spellings of a movement to these canonical prompt keys before the core sees them."
           }
         },
         "allOf": [
@@ -1273,7 +1302,7 @@
             },
             "then": {
               "properties": {
-                "value": { "enum": ["RET", "ESC", "BS", "UP", "DOWN"] }
+                "value": { "enum": ["RET", "ESC", "BS", "UP", "DOWN", "PGUP", "PGDN", "HOME", "END", "C-r", "C-s"] }
               }
             }
           }

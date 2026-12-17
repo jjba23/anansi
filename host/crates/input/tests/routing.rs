@@ -114,6 +114,11 @@ fn escape() -> Chord {
     Chord::new(Key::Esc)
 }
 
+/// `C-g`.
+fn control_g() -> Chord {
+    Chord::new(Key::Char('g')).with_control()
+}
+
 /// `z`.
 fn plain_z() -> Chord {
     Chord::new(Key::Char('z'))
@@ -347,6 +352,40 @@ fn the_vi_scheme_routes_its_letters_and_insert_gives_them_back() {
 }
 
 #[test]
+fn control_g_cancels_a_pending_prefix_and_leaves_insert_modes() {
+    let mut normal_router = router(normal());
+    assert_eq!(
+        normal_router.route(Focus::Engine, &control_x()),
+        Route::Prefix {
+            sequence: "C-x".to_owned()
+        }
+    );
+    assert_eq!(
+        normal_router.route(Focus::Engine, &control_g()),
+        Route::Cancelled,
+        "C-g aborts a half-typed prefix instead of sending the prefix to the page"
+    );
+    assert_eq!(
+        normal_router.pending(),
+        None,
+        "the cancelled prefix is gone"
+    );
+    assert_eq!(
+        normal_router.route(Focus::Engine, &control_g()),
+        Route::Engine,
+        "with no prefix pending and no C-g binding, C-g is the page's in normal mode"
+    );
+    for snapshot in [insert(), passthrough()] {
+        let mut router = router(snapshot);
+        assert_eq!(
+            router.route(Focus::Engine, &control_g()),
+            Route::Leader,
+            "in insert and passthrough modes C-g reaches the core as the escape leader"
+        );
+    }
+}
+
+#[test]
 fn a_cancelled_prefix_is_forgotten() {
     let mut router = router(normal());
     assert_eq!(
@@ -379,6 +418,7 @@ fn the_claimed_set_is_exactly_what_the_router_would_claim() {
         control_x(),
         control_c(),
         control_f(),
+        control_g(),
         plain_f(),
         plain_z(),
         plain_h(),
@@ -434,6 +474,10 @@ fn the_claimed_set_is_exactly_what_the_router_would_claim() {
             );
             assert!(claimed.contains(&"C-c".to_owned()));
             assert!(claimed.contains(&"C-f".to_owned()));
+            assert!(
+                claimed.contains(&"C-g".to_owned()),
+                "C-g is claimed while a prefix is pending because it aborts the prefix"
+            );
             check(&router, "the C-x prefix pending");
         }
     }

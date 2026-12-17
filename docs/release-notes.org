@@ -1,3 +1,49 @@
+* v1.1.12 -- smoothly eased scrolling, page keys and prompt traversal keys
+
+This is =v1.1.12=.  It makes wheel and page-key scrolling glide instead of
+jump, adds =C-v= / =M-v= and =PGDN= / =PGUP= page scrolling, and completes the
+prompt's list keys (ADR-087).
+
+** Eased scrolling in the host
+
+The host now keeps a pending scroll distance per view.  An unmodified wheel
+notch adds 80 logical points instead of jumping the engine, and =view.command=
+=scroll= -- the protocol's thirteenth command, with bounded =deltaX= and
+=deltaY= -- adds the distance the core asks for.  On its 16 ms frame clock the
+host sends at most one =ScrollEvent= per view, taking 28% of what is left and
+never more than 72 points in a frame; the steps are rounded to whole points so
+CEF's integer wheel path loses no fraction, and they add up exactly to the
+requested distance.  Trackpad gestures, which already arrive in fractional
+points, and modified wheels (Ctrl-wheel zoom, Shift-wheel horizontal scroll)
+keep the engine's own path.  Navigating, reloading, hiding or suspending a
+view drops a scroll that belonged to the old page.  The window input queue is
+drained before each browser tick, so a wheel notch takes its first step on the
+very next frame.
+
+** Page keys and prompt keys
+
+=scroll-page-down= and =scroll-page-up= are new core commands; they move the
+focused page by 90% of the focused pane's height, rounded to a whole pixel, by
+sending one =view.command= =scroll=.  Emacs binds =C-v= and =M-v= to them, and
+=PGDN= and =PGUP= are bound in all three schemes.  In the find prompt =C-r=
+now opens a backward search (=find-in-page-backward=); =S-F3= stays
+=find-previous= in CUA.  Prompts and completion lists accept =C-n= / =C-p=,
+=TAB= / =S-TAB=, =M-n= / =M-p=, =C-g= to abort, =PGDN= / =PGUP= and =C-v= /
+=M-v= to page, =HOME= / =END= and =M-<= / =M->= to jump, and =C-r= / =C-s= to
+walk find matches; the host maps each scheme's spelling to a canonical
+=prompt.input= key value.  Prompt and menu windows carry a styled selection
+row and a count, and the traditional pointer menu ignores typing and
+Backspace while the Emacs + Vertico prompt filters as you type.
+
+** Checks
+
+The Rust workspace tests (=cargo test --workspace --locked=), the full Veritas
+unit suite (49 files, 61 suites, 807 tests, 3,793 assertions), =maak docs=,
+=maak docs-consistency=, =maak fmt-check= and =maak release-check= passed.  The
+window was not exercised by hand: the eased scrolling is proved by the host and
+core tests, not by a visual check.
+
+
 * v1.1.11 -- a configurable right-click context menu and Chrome DevTools through CEF
 
 This is =v1.1.11=.  It makes the right-click context menu configurable, adds
