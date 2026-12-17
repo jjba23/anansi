@@ -4115,6 +4115,12 @@
         (assert-equal #:expect "Context menu"
           #:got (prompt-title prompt)
           #:name "the command opens the menu prompt")
+        (assert-equal #:expect 'prompt
+          #:got (prompt-presentation prompt)
+          #:name "M-x context-menu is the ordinary bottom prompt, with no pointer to anchor at")
+        (assert-equal #:expect #f
+          #:got (prompt-anchor prompt)
+          #:name "and it carries no frame anchor")
         (assert-true (and (member "context:back" ids)
                        (member "context:reload" ids)
                        (member "context:find" ids)
@@ -4194,6 +4200,94 @@
         (assert-equal #:expect "https://duckduckgo.com/?q=example.org"
           #:got (buffer-url (session-buffer session))
           #:name "a selection that looks like an address is still a search")))
+
+    (test "a right-click opens a traditional menu at the pointer by default"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (buffer (session-dispatch session 'open-url (list %url)))
+             (window (session-window session))
+             (view (window-view window))
+             (rect ((@@ (anansi session) window-rect) session window))
+             (prompt (context-menu-for-view session view #:point (cons 12 34))))
+        (assert-eq #:expect buffer
+          #:got (session-buffer session)
+          #:name "the menu is about the clicked view's buffer")
+        (assert-equal #:expect 'menu
+          #:got (prompt-presentation prompt)
+          #:name "the default context menu is a traditional menu")
+        (assert-equal #:expect (cons (+ (list-ref rect 0) 12)
+                                     (+ (list-ref rect 1) 34))
+          #:got (prompt-anchor prompt)
+          #:name "anchored at the click converted to frame coordinates")
+        (let* ((event (prompt-event prompt))
+               (anchor (assoc-ref event "anchor")))
+          (assert-equal #:expect "menu"
+            #:got (assoc-ref event "style")
+            #:name "the prompt event asks the chrome for a menu")
+          (assert-equal #:expect (+ (list-ref rect 0) 12)
+            #:got (assoc-ref anchor "x")
+            #:name "and carries the frame x")
+          (assert-equal #:expect (+ (list-ref rect 1) 34)
+            #:got (assoc-ref anchor "y")
+            #:name "and carries the frame y"))
+        (session-prompt-input! session "hover" "context:reload")
+        (assert-equal #:expect "context:reload"
+          #:got (prompt-row-id (prompt-selected-row prompt))
+          #:name "hovering a row selects it")
+        (let* ((events (filter (lambda (message)
+                                 (equal? (assoc-ref message "event") "prompt"))
+                               (conversation-sent conversation)))
+               (published (car (reverse events))))
+          (assert-equal #:expect (prompt-selected-index prompt)
+            #:got (assoc-ref published "selected")
+            #:name "the selected index is republished to the chrome"))
+        (session-prompt-input! session "text" "xyz")
+        (assert-equal #:expect ""
+          #:got (prompt-input prompt)
+          #:name "typing cannot filter the traditional menu away")
+        (session-prompt-input! session "key" "BS")
+        (assert-equal #:expect ""
+          #:got (prompt-input prompt)
+          #:name "backspace leaves the menu input empty")))
+
+    (test "the emacs context-menu setting keeps the bottom Vertico prompt"
+      (call-with-config-file "(anansi! 'context-menu 'emacs)\n"
+                             (lambda (path)
+                               (let* ((conversation (make-conversation))
+                                      (request (conversation-request conversation))
+                                      (session
+                                       (let ((session (make-session
+                                                       #:request request
+                                                       #:close (lambda () #t)
+                                                       #:send (conversation-send conversation)
+                                                       #:config (load-config-file path))))
+                                         (session-dispatch session 'open-url (list %url))
+                                         session))
+                                      (view (window-view (session-window session)))
+                                      (prompt (context-menu-for-view session view
+                                                                     #:point (cons 12 34))))
+                                 (assert-equal #:expect 'prompt
+                                   #:got (prompt-presentation prompt)
+                                   #:name "the emacs setting opens the ordinary bottom prompt")
+                                 (assert-equal #:expect #f
+                                   #:got (prompt-anchor prompt)
+                                   #:name "without a menu anchor")
+                                 (let ((event (prompt-event prompt)))
+                                   (assert-equal #:expect #f
+                                     #:got (assoc-ref event "style")
+                                     #:name "the event has no menu style")
+                                   (assert-equal #:expect #f
+                                     #:got (assoc-ref event "anchor")
+                                     #:name "and no anchor"))
+                                 (let ((before (prompt-selected-index prompt)))
+                                   (session-prompt-input! session "hover" "context:reload")
+                                   (assert-equal #:expect before
+                                     #:got (prompt-selected-index prompt)
+                                     #:name "the bottom prompt ignores pointer hover"))
+                                 (session-prompt-input! session "text" "reload")
+                                 (assert-equal #:expect "reload"
+                                   #:got (prompt-input prompt)
+                                   #:name "and typing filters it as every prompt does")))))
 
     (test "the context menu ignores an empty or non-string target"
       (let* ((session (quiet-session))

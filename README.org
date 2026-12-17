@@ -21,7 +21,7 @@ It puts a Lisp machine to the world wide web at your fingertips.
 [[./resources/badges/rust-edition-2024.svg]] [[./resources/badges/gtk4.svg]] [[./resources/badges/scheme-guile.svg]] [[./resources/badges/gnu-guix.svg]] [[./resources/badges/nix-flake.svg]]
 [[./resources/badges/maak.svg]] [[./resources/badges/i18n-gnu-gettext.svg]] [[./resources/badges/license-mit.svg]] [[./resources/badges/jointhefreeworld-org.svg]]
 
-#+caption: anansi's window: the start page, the which-key panel under a held C-x, the M-x palette and its narrowing, the config file, the settings it resolves to in a child tab, a split, a zoom, the visit tree, find in page, and the config edited and reloaded under the running browser -- the chrome flips from dark to light and the tab strip moves from above the page to the left.
+#+caption: anansi's window: the start page, the which-key panel under a held C-x, the M-x palette and its narrowing, the config file, a traditional right-click context menu following the pointer, the settings it resolves to in a child tab, a split, a zoom, the visit tree, find in page, the config edited and reloaded under the running browser -- the chrome flips from dark to light, the tab strip moves from above the page to the left and the right-click menu becomes the Emacs+Vertico bottom prompt -- and Chrome DevTools opened with M-x devtools.
 #+name: fig:demo
 #+attr_html: :width 720
 #+attr_org: :width 720
@@ -35,7 +35,7 @@ It puts a Lisp machine to the world wide web at your fingertips.
 🧪 *Experimental.*  anansi is already a browser to live in: two real engines behind
 one contract, a Guile core that owns the browser state and reloads from source
 while the window stays up, and a Rust host that owns the platform.  The last tag is
-=v1.1.10=; the [[file:docs/release-notes.org][release notes]] say what each tag
+=v1.1.11=; the [[file:docs/release-notes.org][release notes]] say what each tag
 added and the [[file:docs/roadmap.org][roadmap]] says what is next.  No tag
 promises a stable API yet.
 
@@ -62,7 +62,8 @@ promises a stable API yet.
   window reports its display's scale and monitors so pages render at device
   pixels, and a bidi fixture is laid out by the probe (ADR-084).
 - *Pages*: find in page with match counts, zoom, downloads, save as PDF or BMP, a
-  context menu, reader mode, per-site permissions and certificate exceptions,
+  configurable context menu (a pointer menu by default, or an Emacs + Vertico
+  bottom prompt), reader mode, per-site permissions and certificate exceptions,
   KeePassXC-backed password fill, per-view proxy contexts (Tor), clearing one
   origin's data, request and content rules, and a site crawl into an outline and
   a sitemap.
@@ -87,8 +88,9 @@ promises a stable API yet.
   experimental, opt-in adapter since =v1.1.8= (ADR-082): several of its
   capabilities are named refusals, it builds only when the =servo-runtime=
   feature is on, and it is never a release gate.
-- *Chromium*: no document-start preloads and no DevTools yet; the page's
-  accessibility tree comes from CEF's accessibility handler since =v1.1.8=.
+- *Chromium*: no document-start preloads; DevTools opens CEF's own window since
+  =v1.1.11=, and the page's accessibility tree comes from CEF's accessibility
+  handler since =v1.1.8=.
 - *WebKit*: request rules beyond =block= are refused by name, a pre-edit is not
   drawn in a page, video is a named skip on a WebKitGTK without GStreamer's good
   plugins, and the page's accessibility tree comes from the session's AT-SPI bus

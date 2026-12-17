@@ -61,6 +61,13 @@ pub(crate) const INPUT_PREFIX: &str = "input ";
 /// routes it to the core's open prompt.
 pub(crate) const PROMPT_PREFIX: &str = "prompt ";
 
+/// The prefix that makes a line a pointer entering a prompt row.
+///
+/// A traditional context menu follows the pointer: entering a row names its id so
+/// the core moves the selection there, keeping mouse and keyboard on one row.  The
+/// id is JSON-quoted for the same reason a click's is.
+pub(crate) const PROMPT_HOVER_PREFIX: &str = "prompt.hover ";
+
 /// The prefix that makes a line a click on a tab in the strip.
 ///
 /// The tab labels do the hit test, so the line carries the core's tab id and the
@@ -119,6 +126,14 @@ impl Outbox {
     /// Write a click outside every prompt row, as the line the host reads.
     pub(crate) fn prompt_outside(&self) {
         let _ = self.line(&format!("{PROMPT_PREFIX}outside"));
+    }
+
+    /// Write a pointer entering a prompt row, as the line the host reads.
+    pub(crate) fn prompt_hover(&self, id: &str) {
+        let Ok(id) = serde_json::to_string(id) else {
+            return;
+        };
+        let _ = self.line(&format!("{PROMPT_HOVER_PREFIX}{id}"));
     }
 
     /// Write a tab-strip click the person made, as the line the host reads.

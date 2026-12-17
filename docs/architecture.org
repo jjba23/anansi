@@ -304,7 +304,12 @@ in.  =v0.45.0= adds a headless PDF writer (ADR-066), so the print row is =yes=;
 (ADR-067), so that row is =yes= too.  =v0.47.0= to =v0.53.0= close the rest of
 the adapter's gaps (ADR-068, ADR-069, ADR-072, ADR-075, ADR-076, ADR-078), and
 =v1.1.0= puts the widget in the chrome window for a windowed session (ADR-080),
-which is the last thing M9's tier row asked for.
+which is the last thing M9's tier row asked for.  =v1.1.11= settles Chromium's
+last named refusal: devtools is =yes= because =open_devtools= calls CEF's
+=ShowDevTools= for the view and pumps CEF's message loop until =HasDevTools=
+answers, and the probe and =cef_capture= open it (ADR-086).  That release also
+makes the context menu a pointer menu by default with a configurable Emacs +
+Vertico style (ADR-085).
 
 ** 3.6 Engine capability matrix
 
@@ -322,7 +327,7 @@ which is the last thing M9's tier row asked for.
 | permissions | yes: a permission handler holds CEF's callback and resolves it through =apply_permission= | yes: a queued request resolved by =apply_permission= | no: no permission delegate |
 | cookies / clear storage / proxy | yes: request contexts, cookie manager, page stores | yes: data manager, per-view session with Intelligent Tracking Prevention on | no: no per-view store, proxy or clear |
 | print / PDF / screenshot | yes | yes: BMP snapshot and a headless PDF through =WebKitPrintOperation= | negotiated: a BMP screenshot works, there is no print-to-PDF path |
-| devtools | no: a named refusal (#31) | yes: =WebKitWebInspector=, developer extras on | no: built without devtools |
+| devtools | yes: CEF's =ShowDevTools= window (ADR-086) | yes: =WebKitWebInspector=, developer extras on | no: built without devtools |
 | accessibility tree | yes: CEF's accessibility handler applies Chromium's AX tree updates per view | yes: read from the session's AT-SPI bus, where WebKit publishes the page -- off-screen under the view's window, in a window under its labelled pane wrapper | no: no export path yet |
 
 Each adapter column starts with its answer -- =yes=, =negotiated= or =no= --
@@ -380,7 +385,11 @@ each script as a =WebKitUserScript= at =Start= through the view's
 page's inline script, and clearing it makes the next load see nothing.  Devtools
 is =yes= because the adapter enables developer extras and =open_devtools= calls
 =WebKitWebInspector::show()=, which needs WebKit to create an inspector view --
-the probe opens it and requires that view.  Permissions is =yes= because a
+the probe opens it and requires that view.  On Chromium devtools is =yes= since
+=v1.1.11=: =open_devtools= calls =CefBrowserHost::ShowDevTools= for the view's
+browser and pumps CEF's message loop until =HasDevTools= reports the window; the
+probe requires the opened handle and the host's =cef_capture= check opens
+DevTools through =view.command= =devtools= (ADR-086).  Permissions is =yes= because a
 =permission-request= queues a =WebKitPermissionRequest= and =apply_permission=
 resolves it, which the probe proves on two local origins: denying the microphone
 makes a =getUserMedia({audio:true})= page reject with =NotAllowedError=, and

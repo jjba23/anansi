@@ -596,6 +596,58 @@
               #:got (vector-length (assoc-ref decoded "rows"))
               #:name "the serialized array has the row")))))
 
+    (test "a menu prompt carries its style and anchor on the wire"
+      (let* ((prompt (make-prompt #:title "Context menu" #:limit 10))
+             (rows (source (list (row "a" "Back") (row "b" "Reload")))))
+        (prompt-add-source! prompt 'rows rows)
+        (prompt-refresh! prompt)
+        (assert-equal #:expect 'prompt
+          #:got (prompt-presentation prompt)
+          #:name "a prompt is the bottom prompt by default")
+        (let ((event (prompt-event prompt)))
+          (assert-equal #:expect #f
+            #:got (assoc-ref event "style")
+            #:name "an ordinary prompt has no menu style")
+          (assert-equal #:expect #f
+            #:got (assoc-ref event "anchor")
+            #:name "and no menu anchor"))
+        (prompt-set-presentation! prompt 'menu (cons 17 29))
+        (assert-equal #:expect 'menu
+          #:got (prompt-presentation prompt)
+          #:name "presentation remembers a menu")
+        (assert-equal #:expect (cons 17 29)
+          #:got (prompt-anchor prompt)
+          #:name "and its frame anchor")
+        (let* ((event (prompt-event prompt))
+               (anchor (assoc-ref event "anchor")))
+          (assert-equal #:expect "menu"
+            #:got (assoc-ref event "style")
+            #:name "the event names the menu style")
+          (assert-equal #:expect 17
+            #:got (assoc-ref anchor "x")
+            #:name "and the anchor's x")
+          (assert-equal #:expect 29
+            #:got (assoc-ref anchor "y")
+            #:name "and the anchor's y"))
+        (assert-matches #:pattern (make-regexp "anchor")
+          #:got (refusal-message
+                 (lambda ()
+                   (prompt-set-presentation!
+                    (make-prompt #:title "Bad") 'menu #f)))
+          #:name "a menu without an anchor is refused")
+        (assert-matches #:pattern (make-regexp "non-negative")
+          #:got (refusal-message
+                 (lambda ()
+                   (prompt-set-presentation!
+                    (make-prompt #:title "Bad") 'menu (cons -1 2))))
+          #:name "a menu with a negative anchor point is refused")
+        (assert-matches #:pattern (make-regexp "no anchor")
+          #:got (refusal-message
+                 (lambda ()
+                   (prompt-set-presentation!
+                    (make-prompt #:title "Bad") 'prompt (cons 1 2))))
+          #:name "an ordinary prompt refuses an anchor")))
+
     (test "two sources may not offer the same row id"
       (let* ((prompt (make-prompt #:title "Identity" #:limit 10))
              (first (source (list (row "same" "First"))))

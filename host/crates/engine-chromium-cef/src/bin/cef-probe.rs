@@ -161,6 +161,7 @@ fn run(stop_only: bool) -> i32 {
         EngineCapability::ForwardedInput,
         EngineCapability::Frames,
         EngineCapability::AccessibilityTree,
+        EngineCapability::Devtools,
     ] {
         report.check(
             "a capability it needs is reported",
@@ -230,6 +231,15 @@ fn run(stop_only: bool) -> i32 {
     report.check(
         "the page's accessibility tree carries its heading by role and name",
         wait_for_a11y(&mut engine, view, "heading", "anansi"),
+    );
+
+    // Section 3.6: DevTools opens as its own window, associated with this
+    // windowless view, and CEF reports it while the embedder pumps work.
+    report.check(
+        "devtools opens for the loaded view",
+        engine
+            .open_devtools(view)
+            .map_err(|error| error.to_string()),
     );
 
     report.check(

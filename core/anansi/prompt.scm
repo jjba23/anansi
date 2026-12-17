@@ -51,6 +51,9 @@
             prompt-rows
             prompt-selected-row
             prompt-preview
+            prompt-presentation
+            prompt-set-presentation!
+            prompt-anchor
             prompt-toggle-mark!
             prompt-marked?
             prompt-marks
@@ -235,7 +238,7 @@ own vocabulary supplies without rebuilding the row and risking a lost action."
 ;; reads rows, selection and marks, so a renderer never races a source.
 (define-record-type <prompt>
   (%make-prompt title limit query selected rows sources marks preview total
-                generation queue mutex open? offset matches)
+                generation queue mutex open? offset matches presentation anchor)
   %prompt?
   (title %prompt-title)
   (limit %prompt-limit)
@@ -257,7 +260,12 @@ own vocabulary supplies without rebuilding the row and risking a lost action."
   ;; Every row the query matches, best first.  The prompt publishes a window of
   ;; this list, so moving past the window's edge scrolls it without asking a
   ;; source again.
-  (matches %prompt-matches %set-prompt-matches!))
+  (matches %prompt-matches %set-prompt-matches!)
+  ;; How the chrome presents the prompt: `prompt` is the bottom prompt, and
+  ;; `menu` is the traditional context menu anchored at `anchor`, a
+  ;; `(x . y)` pair in the frame's points.
+  (presentation %prompt-presentation %set-prompt-presentation!)
+  (anchor %prompt-anchor %set-prompt-anchor!))
 
 (define (prompt? value)
   "Return @code{#t} when @var{value} is a prompt."
@@ -295,7 +303,8 @@ the window's edge scrolls it, so every match is reachable."
     (refuse 'make-prompt "a prompt's title is a non-empty string, not ~s" title))
   (unless (and (integer? limit) (> limit 0))
     (refuse 'make-prompt "a prompt's limit is a positive whole number, not ~s" limit))
-  (%make-prompt title limit "" 0 '() '() '() #f 0 0 '() (make-mutex) #t 0 '()))
+  (%make-prompt title limit "" 0 '() '() '() #f 0 0 '() (make-mutex) #t 0 '()
+                'prompt #f))
 
 ;; The window of rows PROMPT shows: after the query filter and ranking, at most
 ;; the prompt's limit of them and starting at the window's offset.  The limit is
@@ -452,6 +461,41 @@ screen."
 (define (prompt-preview prompt)
   "Return the selected row's preview string, or #f when it has none."
   (%prompt-preview prompt))
+
+(define (prompt-presentation prompt)
+  "Return how PROMPT is presented: @code{prompt} or @code{menu}."
+  (%prompt-presentation prompt))
+
+(define (prompt-anchor prompt)
+  "Return PROMPT's menu anchor as an @code{(x . y)} pair, or @code{#f}."
+  (%prompt-anchor prompt))
+
+(define (prompt-set-presentation! prompt presentation anchor)
+  "Set how PROMPT is presented and return it.
+
+PRESENTATION is @code{prompt} or @code{menu}.  A menu also names ANCHOR, an
+@code{(x . y)} pair of whole frame points where the pointer opened it; the
+ordinary prompt has no anchor.  The chrome draws a menu at the pointer and
+keeps the bottom prompt style for every other prompt."
+  (check-open 'prompt-set-presentation! prompt)
+  (unless (memq presentation '(prompt menu))
+    (refuse 'prompt-set-presentation!
+            "a prompt presentation is prompt or menu, not ~s" presentation))
+  (unless (and (eq? presentation 'menu)
+            (pair? anchor)
+            (integer? (car anchor))
+            (integer? (cdr anchor))
+            (>= (car anchor) 0)
+            (>= (cdr anchor) 0))
+    (if (eq? presentation 'menu)
+      (refuse 'prompt-set-presentation!
+              "a menu prompt needs an (x . y) non-negative integer anchor, not ~s" anchor)
+      (when anchor
+        (refuse 'prompt-set-presentation!
+                "a prompt prompt has no anchor, not ~s" anchor))))
+  (%set-prompt-presentation! prompt presentation)
+  (%set-prompt-anchor! prompt anchor)
+  prompt)
 
 (define (prompt-set-input! prompt query)
   "Set PROMPT's orderless query to QUERY, refresh its sources and return it.
@@ -819,7 +863,8 @@ The offset lets a chrome say where the selected row sits in the whole list even
 when the window has scrolled.  Keeping the wire shape here means a caller never
 has to spell it twice, and M2-03 can send the result with `ipc-send' unchanged."
   (check-open 'prompt-event prompt)
-  (let ((preview (prompt-preview prompt)))
+  (let ((preview (prompt-preview prompt))
+        (anchor (prompt-anchor prompt)))
     (append
      (list (cons "event" "prompt")
            (cons "title" (prompt-title prompt))
@@ -832,7 +877,12 @@ has to spell it twice, and M2-03 can send the result with `ipc-send' unchanged."
            (cons "rows" (list->vector
                          (map (lambda (row) (prompt-row-event prompt row))
                               (prompt-rows prompt)))))
-     (if preview (list (cons "preview" preview)) '()))))
+     (if preview (list (cons "preview" preview)) '())
+     (if (and (eq? (prompt-presentation prompt) 'menu) anchor)
+       (list (cons "style" "menu")
+             (cons "anchor" (list (cons "x" (car anchor))
+                                  (cons "y" (cdr anchor)))))
+       '()))))
 
 (define (prompt-close-event)
   "Return the `prompt.close' event message."

@@ -512,9 +512,13 @@ The page in the window is a page you can use.  Clicking a link follows it, click
 a field puts the page's own caret in it, the wheel or a trackpad scrolls the pane
 under the pointer, and typing goes to the focused pane and to the focused field
 (ADR-045).  A right click opens anansi's context menu instead of Chromium's: the
-host consumes both halves of the click and the core opens a prompt with the
-page's actions.  The same menu is =M-x context-menu=, so a keyboard user can open
-it without a mouse.  The mouse's back and forward buttons walk the visit tree, the same
+host consumes both halves of the click and the core opens a menu with the page's
+actions.  By default the menu is traditional: it opens at the pointer and its
+selection follows the mouse, and a click runs the row under the pointer.  With
+=(anansi! 'context-menu 'emacs)= the same right click opens the Emacs + Vertico
+bottom prompt, where typing narrows the rows and the arrows choose.  The same
+menu is =M-x context-menu=, an ordinary bottom prompt, so a keyboard user can
+open it without a mouse.  The mouse's back and forward buttons walk the visit tree, the same
 commands =H= and =L= run.  A click on a tab in the strip switches to that tab and a
 middle click closes it; every tab also carries a close mark (=×=, a =Button= named
 for the tab it closes) beside its title, so closing a tab is one click a person
@@ -1034,14 +1038,21 @@ number of matches.
 | =insert-emoji= (=C-x 8 e=) | curated emoji, searched by name, group, alias word or code point |
 | =context-menu= | Open link in new tab and Search selected text when the click found them, then Back, Forward, Reload, Stop, Find in page, Bookmark this page, Open address, Reader mode, Small web, Dark mode, Close tab and every command |
 
-=context-menu= is a right click or =M-x context-menu=.  It is a prompt like every
-other menu, so typing narrows it and the arrows choose.  The right click asks the
-page what is under the point: if it is a link, the first row is =Open link in new
-tab=; if the page has selected text, another early row is =Search selected text=.
+=context-menu= is a right click or =M-x context-menu=.  The =context-menu=
+setting chooses the right click's presentation: =traditional= (the default) opens
+a menu at the pointer and selects the row under the mouse as the pointer moves,
+while =emacs= opens the ordinary bottom prompt, where typing narrows the rows and
+the arrows choose like Vertico.  =M-x context-menu= is always the ordinary bottom
+prompt.  The right click asks the page what is under the point: if it is a link,
+the first row is =Open link in new tab=; if the page has selected text, another
+early row is =Search selected text=.
 Those rows act on what you clicked, and the page-level rows follow.  =M-x=
 context-menu= has no point, so it has no target rows.  A click on a row runs that
 row; a click on the page, including its background, or on the chrome's labels
-outside the rows closes the menu.  A row runs the command it names,
+outside the rows closes the menu.  In the traditional menu the keyboard still
+works: the arrows choose, Return runs the selected row and ESC closes the menu;
+a typing character or Backspace does not narrow it, because the mouse owns its
+selection.  A row runs the command it names,
 which is the same command a key runs; a mode's toggle is a row only when that
 mode is installed.  The last row opens =M-x=, so the menu is a way into
 every command and not a fixed list.  Right-clicking the page no longer opens
@@ -1444,6 +1455,7 @@ contract, not an OS sandbox).
 | =strip-width= | integer 10-60 | =20= | the vertical strip's width |
 | =theme= | =light=, =dark=, =system= | =system= | the chrome theme |
 | =interface= | =browser=, =emacs= | =browser= | the chrome's arrangement |
+| =context-menu= | =traditional=, =emacs= | =traditional= | the right click menu: a pointer menu that follows the mouse, or the Emacs + Vertico bottom prompt |
 | =ui-preset= | =custom=, =emacs=, =emacs-glass=, =emacs-vertical=, =chrome=, =chrome-glass=, =chrome-vertical=, =vi=, =vi-glass=, =vi-vertical=, =minimal= | =custom= | a bundle of chrome rows to start from; the file's own rows win |
 | =frosted-glass= | =#t= or =#f= | =#f= | translucent surfaces with a backdrop blur |
 | =blur= | integer 0-64 | =12= | the backdrop blur radius in pixels |
@@ -2312,16 +2324,22 @@ export not truncated, and a second page's tree to replace the first's; the
 =cef_capture= host check requires =view.command accessibility-tree= to carry the
 page's heading.
 
-Chromium's devtools row still answers =no=: =M-x devtools= refuses with
-=capability-missing= and =devtools= as the reason in the echo area.  An engine
-that does not answer a capability gets that refusal, never a silent no-op.
+Chromium's devtools works since =v1.1.11=: =open_devtools= calls CEF's
+=CefBrowserHost::ShowDevTools= for the view's browser and pumps CEF's external
+message loop until =HasDevTools= reports the window, which is a native DevTools
+window whose target is the page (ADR-086).  The probe requires the opened
+DevTools handle and =cef_capture= opens DevTools through =view.command devtools=
+and requires the empty successful answer; Section 3.6's devtools row is =yes= on
+both engines.
 
-That refusal is the documented behavior and not a missing command.  Section 3.6
-asks a row to be implemented or to fail with a reason and a test, and both
-commands have one at the host and in the core's suite.  A key that did nothing
-would leave a person unsure the key arrived.  When an adapter arrives the command
-keeps its name and starts answering with the inspector or the tree — which is what
-happened to =M-x devtools= on WebKit in =v0.44.0= and to
+An engine that does not answer a capability gets =capability-missing= with the
+capability's name as the reason in the echo area, never a silent no-op.  That
+refusal is the documented behavior and not a missing command.  Section 3.6 asks a
+row to be implemented or to fail with a reason and a test, and both commands have
+one at the host and in the core's suite.  A key that did nothing would leave a
+person unsure the key arrived.  When an adapter arrives the command keeps its
+name and starts answering with the inspector or the tree — which is what happened
+to =M-x devtools= on WebKit in =v0.44.0= and on Chromium in =v1.1.11=, and to
 =M-x accessibility-tree= on Chromium in =v1.1.8=.
 
 =M-x page-tree= is the other tree and it is the core's: it writes the browser's

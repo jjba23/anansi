@@ -112,10 +112,8 @@ pub fn answer(row: Section36) -> Answer {
         },
         Section36::Devtools => Answer {
             row,
-            support: Support::No {
-                reason: "the adapter opens no DevTools window and exposes no inspector endpoint",
-            },
-            evidence: "no devtools method exists; `M-x devtools` sends view.command devtools and the host answers capability-missing with devtools as the reason, tested by the_three_operations_this_engine_lacks_refuse_by_name and the core's capabilities suite",
+            support: Support::Yes,
+            evidence: "Engine::open_devtools calls CefBrowserHost::ShowDevTools and waits for CefBrowserHost::HasDevTools; the host's cef-capture command asks for devtools and requires the accepted answer, and the CEF probe opens DevTools for its loaded view",
         },
         Section36::AccessibilityTree => Answer {
             row,
@@ -150,9 +148,7 @@ pub fn engine_capabilities() -> EngineCapabilities {
         },
         EngineCapability::AccessibilityTree => Support::Yes,
         EngineCapability::Permissions => Support::Yes,
-        EngineCapability::Devtools => Support::No {
-            reason: "the adapter opens no DevTools window and exposes no inspector endpoint",
-        },
+        EngineCapability::Devtools => Support::Yes,
         EngineCapability::Proxy => Support::Yes,
         EngineCapability::Storage => Support::Yes,
     })
@@ -233,7 +229,7 @@ mod tests {
         permissions_is_implemented => Permissions, "yes";
         cookies_storage_proxy_is_implemented => CookiesStorageProxy, "yes";
         print_pdf_screenshot_is_implemented => PrintPdfScreenshot, "yes";
-        devtools_is_named => Devtools, "no";
+        devtools_is_named => Devtools, "yes";
         accessibility_tree_is_implemented => AccessibilityTree, "yes";
     }
 

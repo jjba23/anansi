@@ -127,3 +127,13 @@ points, selects the paragraph, runs the same probe, and requires the link addres
 and the selected words.  Host tests require the event to carry both fields and
 the probe to keep the page's input out of the engine's record; Scheme tests run
 the two rows and assert the new tab and the search URL.
+
+## Amendment: the menu presentation is configurable (ADR-085)
+
+The prompt stays the one menu, but its presentation now follows the
+`context-menu` setting.  `traditional` (the default) presents a right click as a
+pointer-anchored menu whose selection follows the mouse; `emacs` keeps the
+ordinary Vertico-style bottom prompt where typing narrows the rows.  `M-x
+context-menu` is always the ordinary prompt.  The host and window rules, the
+optional prompt `style` and frame `anchor`, and the `prompt.input` `hover` kind
+are in ADR-085.

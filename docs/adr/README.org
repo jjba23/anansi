@@ -56,6 +56,8 @@ cites =ADR-064= means the file whose name begins =064-=.
 | [[file:082-the-experimental-servo-adapter-is-opt-in-and-never-a-gate.md][ADR-082]] | the experimental Servo adapter is opt-in and never a release gate | accepted | 2026-12-17 | M12 (#21, pulled forward as an opt-in experiment) and M7 (the engine feature presets) |
 | [[file:083-the-editor-client-wire-projects-the-session.md][ADR-083]] | the editor client wire projects the session, and the Emacs client is its first caller | accepted | 2026-12-17 | M13 (#22, the first slice in v1.1.9; builds on ADR-049) |
 | [[file:084-the-window-consults-the-keymap-before-its-input-method.md][ADR-084]] | the window consults the core's claims before its input method, and pages render at the display's scale | accepted | 2026-12-17 | M7 (#11, M7-04 — settles the last open task in M7) |
+| [[file:085-the-context-menu-is-configurable-and-follows-the-pointer-by-default.md][ADR-085]] | the context menu is a pointer menu by default, or the Emacs + Vertico prompt | accepted | 2026-12-17 | M6-05 (the context menu; follows ADR-060) |
+| [[file:086-chromiums-devtools-are-cefs-native-showdevtools-window.md][ADR-086]] | Chromium's DevTools are CEF's native ShowDevTools window | accepted | 2026-12-17 | M6-01/Section 3.6 (the devtools row for Chromium) |
 
 * The numbers that have no file
 

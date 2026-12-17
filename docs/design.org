@@ -129,7 +129,7 @@ Hard constraints:
   PDF.  Every one of those either works or answers with the missing
   capability's name and a sentence.
 
-*What runs today (v1.1.10).*  The whole pipeline runs with a scripted engine
+*What runs today (v1.1.11).*  The whole pipeline runs with a scripted engine
 and no browser (=maak demo=), with real Chromium through CEF (=maak cef=,
 =maak window=, =maak browse=, =maak conformance-chromium=), with real
 WebKitGTK 6.0 (=maak webkit=, =maak webkit-probe=, =maak conformance-webkit=,
@@ -244,10 +244,10 @@ artifacts and an SBOM; and the tree installs from Guix and Nix.
 
 *The engine story is real, and honest.*  Chromium through CEF is the required
 engine on Linux and answers Section 3.6's matrix row by row with tests and
-evidence, including the one row that remains an honest gap on that adapter
-(devtools is a named refusal); its permission request path is =yes= since
-=v1.1.7= (M6-01c, #30) and its page accessibility tree is =yes= since =v1.1.8=
-(CEF's accessibility handler, ADR-081).  WebKitGTK 6.0 is the supported second engine on
+evidence; its only remaining named gap is document-start preloads, its devtools
+are =yes= since =v1.1.11= (CEF's =ShowDevTools= window, ADR-086), its permission
+request path is =yes= since =v1.1.7= (M6-01c, #30) and its page accessibility
+tree is =yes= since =v1.1.8= (CEF's accessibility handler, ADR-081).  WebKitGTK 6.0 is the supported second engine on
 Linux: an in-process GTK 4 view whose frames reach the window on the page surface
 (ADR-064) when there is no window, and a `WebKitWebView` in the chrome window's
 own page area when there is one (ADR-080); per-view sessions; and a Section 3.6

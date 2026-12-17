@@ -201,3 +201,95 @@ fn a_prompt_close_forgets_the_prompt_and_is_harmless_twice() {
         .expect("closing a closed prompt is a no-op");
     assert!(browser.prompt().is_none());
 }
+
+#[test]
+fn a_menu_prompt_keeps_its_style_and_anchor_and_needs_one() {
+    let mut browser = Browser::new();
+    let refusal = browser
+        .apply_event(
+            EventName::Prompt,
+            &json!({
+                "event": "prompt",
+                "title": "Context menu",
+                "input": "",
+                "selected": 0,
+                "style": "menu",
+                "rows": [{ "id": "context:reload", "title": "Reload" }]
+            }),
+        )
+        .expect_err("a menu prompt without an anchor cannot open at a point");
+    assert_eq!(refusal.kind, ErrorKind::Malformed, "got {refusal:?}");
+    assert_eq!(refusal.reason.as_deref(), Some("anchor"));
+    assert!(browser.prompt().is_none());
+
+    let stray_anchor = browser
+        .apply_event(
+            EventName::Prompt,
+            &json!({
+                "event": "prompt",
+                "title": "Open URL",
+                "input": "",
+                "selected": 0,
+                "anchor": { "x": 17, "y": 29 },
+                "rows": [{ "id": "open:url", "title": "Open" }]
+            }),
+        )
+        .expect_err("an ordinary prompt cannot carry a menu anchor");
+    assert_eq!(stray_anchor.kind, ErrorKind::Malformed);
+    assert_eq!(stray_anchor.reason.as_deref(), Some("anchor"));
+    let negative_anchor = browser
+        .apply_event(
+            EventName::Prompt,
+            &json!({
+                "event": "prompt",
+                "title": "Context menu",
+                "input": "",
+                "selected": 0,
+                "style": "menu",
+                "anchor": { "x": -1, "y": 4 },
+                "rows": [{ "id": "context:reload", "title": "Reload" }]
+            }),
+        )
+        .expect_err("a menu anchor must be a non-negative frame point");
+    assert_eq!(negative_anchor.kind, ErrorKind::Malformed);
+    assert_eq!(negative_anchor.reason.as_deref(), Some("anchor"));
+    assert_eq!(
+        browser
+            .apply_event(
+                EventName::Prompt,
+                &json!({
+                    "event": "prompt",
+                    "title": "Open URL",
+                    "input": "",
+                    "selected": 0,
+                    "style": "prompt",
+                    "anchor": { "x": 17, "y": 29 },
+                    "rows": [{ "id": "open:url", "title": "Open" }]
+                }),
+            )
+            .expect_err("a styled bottom prompt cannot carry an anchor either")
+            .reason
+            .as_deref(),
+        Some("anchor")
+    );
+    assert!(browser.prompt().is_none());
+
+    browser
+        .apply_event(
+            EventName::Prompt,
+            &json!({
+                "event": "prompt",
+                "title": "Context menu",
+                "input": "",
+                "selected": 0,
+                "style": "menu",
+                "anchor": { "x": 17, "y": 29 },
+                "rows": [{ "id": "context:reload", "title": "Reload" }]
+            }),
+        )
+        .expect("a menu prompt with an anchor is accepted");
+    let prompt = browser.prompt().expect("the menu is open");
+    assert!(prompt.is_menu());
+    let anchor = prompt.anchor().expect("the menu keeps its anchor");
+    assert_eq!((anchor.x(), anchor.y()), (17, 29));
+}

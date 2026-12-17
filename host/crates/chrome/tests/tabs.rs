@@ -25,7 +25,9 @@ use std::process::{Command, ExitCode, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use anansi_chrome::{ChromeBackend, ChromeState, NativeChrome, TabRow, TabStrip};
+use anansi_chrome::{
+    ChromeBackend, ChromeState, NativeChrome, Prompt, PromptAnchor, PromptRow, TabRow, TabStrip,
+};
 use anansi_view::LoadState;
 use gtk::prelude::*;
 use gtk4 as gtk;
@@ -68,7 +70,9 @@ fn main() -> ExitCode {
     }
     match run() {
         Ok(()) => {
-            println!("tab strip layout: the strip is above the page and the active row is visible");
+            println!(
+                "tab strip layout: the strip is above the page, the active row is visible, and the context menu opens at its anchor"
+            );
             ExitCode::SUCCESS
         }
         Err(Failure::Toolkit(reason)) if env::var_os(XVFB_MARKER).is_none() => {
@@ -207,6 +211,7 @@ fn run() -> Result<(), Failure> {
     // call `window.rs::build` makes, with only the page widget supplied here.
     let (mut bar, window) =
         NativeChrome::page_window(&page).map_err(|error| Failure::Toolkit(error.to_string()))?;
+    window.set_default_size(1280, 1080);
     window.present();
     let (body, strip_box) = window_parts(&window)?;
 
@@ -355,7 +360,127 @@ fn run() -> Result<(), Failure> {
         "strip {strip:?} above page {pane:?}; active row {row:?} for {:?}",
         active.text()
     );
+    // A traditional context-menu prompt opens at the frame anchor it names:
+    // the pointer's frame position plus the page area's placement of the frame.
+    // Rendering the same menu again with another selected row (what a hover
+    // republish does) must keep it at that point; GTK's measurement includes a
+    // widget's margins, so measuring before clearing the old margins would
+    // inflate the menu and clamp it away from the pointer.
+    let long_row =
+        "Open in new tab — https://example.org/docs/a/long/path/to/a/configuration/file.html";
+    let rows: Vec<PromptRow> = (0..13)
+        .map(|index| {
+            if index == 12 {
+                PromptRow::new(format!("row{index}"), long_row)
+            } else {
+                PromptRow::new(
+                    format!("row{index}"),
+                    format!("Row number {index} — some detail text here"),
+                )
+            }
+        })
+        .collect();
+    let anchor = PromptAnchor::new(430, 287);
+    let menu = Prompt::new("Context menu", "", 0, rows.clone()).with_menu(anchor);
+    let menu_state = state.clone().with_prompt(Some(menu));
+    bar.render(&menu_state)
+        .map_err(|error| format!("the context menu could not be rendered: {error}"))?;
+    bar.present()
+        .map_err(|error| format!("the context menu could not be presented: {error}"))?;
+    let menu_widget = find_class(window.upcast_ref(), "anansi-context-menu")
+        .ok_or_else(|| "the window draws no widget carrying the context-menu class".to_owned())?;
+    settle_widget(&menu_widget, &body);
+
+    let frame_width = 1280.0;
+    let frame_height = 800.0;
+    let origin_x = (pane.width() - frame_width).max(0.0) / 2.0;
+    let origin_y = (pane.height() - frame_height).max(0.0) / 2.0;
+    let expected_x = pane.x() + origin_x + anchor.x() as f32;
+    let expected_y = pane.y() + origin_y + anchor.y() as f32;
+    let placed = bounds(&menu_widget, &body, "the context menu")?;
+    if (placed.x() - expected_x).abs() > 1.0 || (placed.y() - expected_y).abs() > 1.0 {
+        return Err(Failure::Check(format!(
+            "the context menu did not open at its pointer anchor: menu {placed:?}, \
+             expected top-left ({expected_x}, {expected_y})"
+        )));
+    }
+
+    let republished = Prompt::new("Context menu", "", 1, rows.clone()).with_menu(anchor);
+    let republished_state = state.clone().with_prompt(Some(republished));
+    bar.render(&republished_state)
+        .map_err(|error| format!("the menu republish could not be rendered: {error}"))?;
+    bar.present()
+        .map_err(|error| format!("the menu republish could not be presented: {error}"))?;
+    settle_widget(&menu_widget, &body);
+    let kept = bounds(&menu_widget, &body, "the republished context menu")?;
+    if (kept.x() - expected_x).abs() > 1.0 || (kept.y() - expected_y).abs() > 1.0 {
+        return Err(Failure::Check(format!(
+            "republishing the menu after a hover moved it away from the pointer: \
+             {kept:?}, expected ({expected_x}, {expected_y})"
+        )));
+    }
+
+    // A menu anchored at the right and bottom edge moves left and up just
+    // enough to stay inside the page area rather than clipping off-screen.
+    let edge_anchor = PromptAnchor::new(1270, 790);
+    let edge_menu = Prompt::new("Context menu", "", 0, rows).with_menu(edge_anchor);
+    let edge_state = state.clone().with_prompt(Some(edge_menu));
+    bar.render(&edge_state)
+        .map_err(|error| format!("the edge menu could not be rendered: {error}"))?;
+    bar.present()
+        .map_err(|error| format!("the edge menu could not be presented: {error}"))?;
+    settle_widget(&menu_widget, &body);
+    let clamped = bounds(&menu_widget, &body, "the edge context menu")?;
+    let inset = 8.0;
+    if clamped.x() + clamped.width() > pane.x() + pane.width() - inset + 1.0
+        || clamped.y() + clamped.height() > pane.y() + pane.height() - inset + 1.0
+        || clamped.x() < pane.x() + inset - 1.0
+        || clamped.y() < pane.y() + inset - 1.0
+    {
+        return Err(Failure::Check(format!(
+            "the edge context menu left the page area: menu {clamped:?}, page {pane:?}"
+        )));
+    }
+
+    println!(
+        "context menu layout: the menu opens at its anchor ({expected_x}, {expected_y}), \
+         keeps its place on republish, and clamps at the page edge"
+    );
     Ok(())
+}
+
+/// Turn GTK's main loop until `widget` is mapped with a non-empty bound in `ancestor`.
+fn settle_widget(widget: &impl IsA<gtk::Widget>, ancestor: &impl IsA<gtk::Widget>) {
+    let deadline = Instant::now() + SETTLE_PATIENCE;
+    while Instant::now() < deadline {
+        if widget.is_mapped() && sized(widget, ancestor) {
+            return;
+        }
+        pump(Duration::from_millis(20));
+    }
+}
+
+/// Run GTK's main loop for `duration`.
+fn pump(duration: Duration) {
+    let main_loop = gtk::glib::MainLoop::new(None, false);
+    let quit = main_loop.clone();
+    gtk::glib::timeout_add_local_once(duration, move || quit.quit());
+    main_loop.run();
+}
+
+/// The first descendant of `widget` carrying a CSS class.
+fn find_class(widget: &gtk::Widget, class: &str) -> Option<gtk::Widget> {
+    if widget.has_css_class(class) {
+        return Some(widget.clone());
+    }
+    let mut child = widget.first_child();
+    while let Some(current) = child {
+        child = current.next_sibling();
+        if let Some(found) = find_class(&current, class) {
+            return Some(found);
+        }
+    }
+    None
 }
 
 /// Whether a row's drawn text carries the `*` after its indentation and pin.
@@ -380,19 +505,9 @@ fn window_parts(window: &gtk::Window) -> Result<(gtk::Box, gtk::Box), String> {
 
 /// The first descendant of `widget` that is a box carrying `anansi-tab-strip`.
 fn find_strip(widget: &gtk::Widget) -> Option<gtk::Box> {
-    if widget.has_css_class("anansi-tab-strip")
-        && let Ok(strip) = widget.clone().downcast::<gtk::Box>()
-    {
-        return Some(strip);
-    }
-    let mut child = widget.first_child();
-    while let Some(current) = child {
-        child = current.next_sibling();
-        if let Some(strip) = find_strip(&current) {
-            return Some(strip);
-        }
-    }
-    None
+    find_class(widget, "anansi-tab-strip")?
+        .downcast::<gtk::Box>()
+        .ok()
 }
 
 /// The bounds of `widget` in `parent`'s coordinate space.

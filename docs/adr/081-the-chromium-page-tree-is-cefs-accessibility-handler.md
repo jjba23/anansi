@@ -128,3 +128,12 @@ reached prints a named skip and passes; the in-process assertions still run.
 
 - `docs/architecture.org` Section 3.6's accessibility row for Chromium is `yes`;
   `capabilities.rs` carries the real-browser check as its evidence.
+
+## Amendment: devtools is no longer a refusal (ADR-086)
+
+When this ADR was written, Section 3.6's devtools row was still a named refusal,
+so the CDP route above could not rely on a DevTools endpoint.  Since ADR-086,
+Chromium's devtools row is `yes`: `open_devtools` calls CEF's
+`CefBrowserHost::ShowDevTools` and waits for the native DevTools window.  The
+accessibility decision stands: it reads CEF's accessibility handler, not a CDP
+endpoint, and no remote debugging port is opened.

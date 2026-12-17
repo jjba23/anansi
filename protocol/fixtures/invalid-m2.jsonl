@@ -5,3 +5,5 @@
 {"id":56,"method":"view.command","params":{"view":"v7","command":"find","arguments":{"forward":true}}}
 {"event":"view.find-changed","view":"v7","query":"x","matches":-1,"active":0,"final":true}
 {"event":"view.find-changed","view":"v7","query":"x","matches":1,"active":1}
+{"event":"prompt","title":"Context menu","input":"","selected":0,"style":"menu","rows":[{"id":"context:reload","title":"Reload"}]}
+{"event":"prompt","title":"Open URL","input":"","selected":0,"anchor":{"x":1,"y":2},"rows":[{"id":"open:url","title":"Open"}]}

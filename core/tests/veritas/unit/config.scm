@@ -107,7 +107,7 @@ thread, and the process id keeps two processes apart."
                                           tab-unload-idle open-new-tab-policy
                                           split-buffer search-engine
                                           strip-position strip-width theme
-                                          interface ui-preset frosted-glass blur
+                                          interface context-menu ui-preset frosted-glass blur
                                           chrome-opacity accent-color
                                           modes blocklist user-css repl client
                                           keepassxc-database keepassxc-key-file
@@ -138,6 +138,9 @@ thread, and the process id keeps two processes apart."
         (assert-equal #:expect 'system
           #:got (config-value defaults 'theme)
           #:name "the chrome follows the system theme")
+        (assert-equal #:expect 'traditional
+          #:got (config-value defaults 'context-menu)
+          #:name "a right click opens a traditional menu that follows the mouse")
         (assert-equal #:expect 'duckduckgo
           #:got (config-value defaults 'search-engine)
           #:name "plain text is searched on DuckDuckGo until a file says otherwise")

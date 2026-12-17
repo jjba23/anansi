@@ -1613,10 +1613,12 @@ This is `scripts/demo-gif.scm` as a task.  The script starts a private Xvfb at a
 fixed size and DPI, runs the real `maak window' on the core's own start page
 with `resources/demo/config.scm', drives the window with the chords a person
 would press -- the which-key panel under a held `C-x', `M-x' and its narrowing,
-the config page, the settings it resolves to in a child tab, a split, a zoom,
-the visit tree, find in page, and the config edited and reloaded under the
-running browser so the chrome flips from dark to light -- captures each settled
-state, and assembles the shots into `reports/demo-gif/anansi-demo.gif'.
+the config page, a traditional right-click menu at the pointer, the settings it
+resolves to in a child tab, a split, a zoom, the visit tree, find in page, the
+config edited and reloaded under the running browser so the chrome flips from
+dark to light, the strip moves left and the right-click menu becomes the Emacs +
+Vertico bottom prompt, and M-x devtools opening Chrome DevTools -- captures each
+settled state, and assembles the shots into `reports/demo-gif/anansi-demo.gif'.
 
 @env{ANANSI_ENGINE} picks the engine the film drives, the same variable `maak
 window' reads: `chromium' (the default) needs the pinned CEF distribution,

@@ -13,8 +13,10 @@
 ;; `switch-buffer-here' pointing a pane at another tab's buffer,
 ;; `open-url-new-buffer', a zoom, the visit tree, find in page, the config edited
 ;; and reloaded under the running browser -- the chrome's theme flips from dark
-;; to light and the strip moves left without the window disappearing -- and the
-;; second tab's independent panes kept across the switch.
+;; to light, the strip moves left and the right-click menu changes from a
+;; traditional pointer-anchored menu to the Emacs+Vertico bottom prompt -- and
+;; the second tab's independent panes kept across the switch, followed by Chrome
+;; DevTools opened with M-x devtools.
 ;;
 ;;   guile scripts/demo-gif.scm [--out FILE] [--work DIR] [--config FILE]
 ;;                              [--display DISPLAY] [--allow-shared-display]
@@ -763,6 +765,46 @@ failed scene still cleans up."
   (send-keys "Return")
   (require-marker %app-log "navigate " "the navigation"))
 
+;; A real secondary click with the pointer at (X, Y) in the chrome window.  The
+;; engine turns the click on the page into view.context-menu and the core opens
+;; the context menu at that point.
+(define (right-click x y)
+  (focus-chrome)
+  (xdotool "mousemove" "--window" %chrome-window
+           (number->string x) (number->string y))
+  (xdotool "click" "3"))
+
+;; Move the pointer over a context-menu row, which is how a traditional menu
+;; follows the mouse.  The popup opens at the pointer; its rows are about 20
+;; points high, so the third row (Reload) sits just below the click.
+(define (hover-pointer x y)
+  (xdotool "mousemove" "--window" %chrome-window
+           (number->string x) (number->string y)))
+
+;; The ids of the visible top-level windows on the film's display.
+(define (visible-windows)
+  (receive (status text error-text)
+           (capture-output (list "xdotool" "search" "--onlyvisible" "--name" "."))
+           (if (exit-ok? status) (string-tokenize text) '())))
+
+(define (window-title window)
+  (receive (status text error-text)
+           (capture-output (list "xdotool" "getwindowname" window))
+           (if (exit-ok? status) (string-trim text) "")))
+
+;; Wait for a new top-level window that was not open before a command ran.
+(define (await-new-window before what)
+  (let loop ((remaining %action-timeout-us))
+    (let* ((fresh (filter (lambda (window)
+                            (and (not (member window before))
+                              (not (equal? window %chrome-window))))
+                          (visible-windows))))
+      (cond
+        [(pair? fresh) (car fresh)]
+        [(<= remaining 0)
+         (die "~a opened no new window~%~a" what (log-tail %app-log 30))]
+        [else (usleep 100000) (loop (- remaining 100000))]))))
+
 ;; ====== The film ======
 
 (define %work #f)
@@ -807,19 +849,24 @@ failed scene still cleans up."
                    (substring text (+ at (string-length needle))))))
 
 (define (rewrite-theme config)
-  "Flip CONFIG's theme to light and move its tab strip to the left.
+  "Flip CONFIG's theme to light, move the tab strip left and switch the context menu
+to Emacs style.
 
 The film edits the file the browser is running from -- that is the point of the
-scene -- so both rows are rewritten in place rather than a second file swapped
-in.  The theme flip shows the face system restyling the chrome and the strip
-move shows the new layout event placing the same tabs beside the page."
+scene -- so all three rows are rewritten in place rather than a second file
+swapped in.  The theme flip shows the face system restyling the chrome, the
+strip move shows the new layout event placing the same tabs beside the page, and
+the context-menu change makes the next right click open the bottom Vertico prompt."
   (let* ((text (slurp config))
          (flipped (rewrite-value text "'theme 'dark" "'theme 'light"))
          (moved (rewrite-value flipped
                                "(anansi! 'strip-position 'horizontal)"
-                               "(anansi! 'strip-position 'left)")))
-    (write-file config moved)
-    moved))
+                               "(anansi! 'strip-position 'left)"))
+         (menu (rewrite-value moved
+                              "(anansi! 'context-menu 'traditional)"
+                              "(anansi! 'context-menu 'emacs)")))
+    (write-file config menu)
+    menu))
 
 (define (film session)
   (set! %chrome-window (car session))
@@ -871,6 +918,18 @@ move shows the new layout event placing the same tabs beside the page."
     (require-marker %app-log "\"anansi config.scm\"" "the config page's title")
     (settle)
     (capture-scene "the config file" 1.9)
+
+    ;; A traditional right-click menu: the default context-menu row opens the
+    ;; menu at the pointer over the page, and moving the mouse onto Reload
+    ;; moves the selection there.  Escape closes it without running a row.
+    (right-click 430 430)
+    (require-marker %app-log "prompt \"Context menu\"" "the traditional context menu")
+    (settle)
+    (hover-pointer 510 484)
+    (settle)
+    (capture-scene "right click: a traditional menu at the pointer" 1.9)
+    (send-keys "Escape")
+    (settle)
 
     ;; The resolved settings open in a child tab, by the command a person would
     ;; type.  `tab-new' takes a URL, and the policy the config sets makes the new
@@ -1011,13 +1070,45 @@ move shows the new layout event placing the same tabs beside the page."
     (settle)
     (capture-scene "the parent tab, reloaded in the new layout" 1.7)
 
+    ;; The reloaded config sets context-menu to emacs: the same right click now
+    ;; opens the Vertico-style bottom prompt instead of a pointer-anchored menu.
+    (right-click 700 520)
+    (require-marker %app-log "prompt \"Context menu\"" "the emacs-style context prompt")
+    (settle)
+    (capture-scene "right click, emacs style: the Vertico prompt" 1.9)
+    (send-keys "Escape")
+    (settle)
+
     ;; The second tab kept both of its independent panes, their buffers and their
     ;; pages across the switch and the reload: its frame was never thrown away.
     (send-keys "ctrl+x" "t" "o")
     (require-marker %app-log "command tab-next" "the return to the second tab")
     (require-marker %app-log "tab.strip revision" "the switched strip")
     (settle)
-    (capture-scene "the second tab's independent buffers, kept" 2.0)))
+    (capture-scene "the second tab's independent buffers, kept" 2.0)
+
+    ;; Chrome DevTools: M-x devtools opens CEF's native DevTools window for the
+    ;; focused page.  Film the palette with devtools typed, then bring the new
+    ;; DevTools window to the front and size it to the frame the GIF films.
+    (send-keys "alt+x")
+    (require-marker %app-log "prompt \"Execute command\"" "the palette for devtools")
+    (type-text "devtools")
+    (settle)
+    (capture-scene "M-x devtools" 1.4)
+    (let ((before (visible-windows)))
+      (send-keys "Return")
+      (require-marker %app-log "view.command" "the devtools request")
+      (let ((devtools (await-new-window before "M-x devtools")))
+        (log-info "devtools window ~a: ~a" devtools (window-title devtools))
+        (xdotool "windowsize" devtools
+                 (number->string %window-width)
+                 (number->string %window-height))
+        (xdotool "windowmove" devtools "0" "0")
+        (xdotool "windowraise" devtools)
+        (xdotool "windowfocus" devtools)
+        (usleep 2500000)
+        (settle)
+        (capture-scene "M-x devtools: Chrome DevTools for the page" 2.5)))))
 
 (define (run-ffmpeg . arguments)
   (let ((status (apply system* "ffmpeg"

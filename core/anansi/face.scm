@@ -420,7 +420,8 @@ sentence."
 ;; The faces whose surface is drawn over the page (or over another surface),
 ;; and so the ones `:backdrop-blur' and a translucent background belong to.
 (define %glass-surfaces
-  '(default tab-strip mode-line echo-area which-key tab-active prompt-selected))
+  '(default tab-strip mode-line echo-area which-key tab-active prompt-selected
+            context-menu))
 
 ;; The faces that carry the theme's accent: a link, the current tab, the URL in
 ;; the mode line and the prompt's title.
@@ -700,6 +701,15 @@ red in both themes."
                      (:padding . "4px 8px") (:box . "1px solid #c9d6e8"))
            #:dark '((:foreground . "#cccccc") (:background . "#20262e")
                     (:padding . "4px 8px") (:box . "1px solid #3a5f8a")))
+  (defface registry 'context-menu
+           "The traditional context menu that opens at the pointer over the page."
+           #:class "anansi-context-menu"
+           #:light '((:background . "#ffffff") (:foreground . "#333333")
+                     (:padding . "4px 0") (:box . "1px solid #c9d6e8")
+                     (:border-radius . "6px"))
+           #:dark '((:background . "#232830") (:foreground . "#e6e6e6")
+                    (:padding . "4px 0") (:box . "1px solid #3a5f8a")
+                    (:border-radius . "6px")))
   (defface registry 'prompt-row
            "One row of the prompt's list."
            #:class "anansi-prompt-row"

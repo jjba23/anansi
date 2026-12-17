@@ -592,9 +592,10 @@ This is the `context-menu` command.  A secondary click opens it through the host
 `view.context-menu` event; `M-x context-menu` opens it from the keyboard.  The
 rows are ordinary commands, so Back, Reload, Find in page, Reader mode and the
 rest run exactly as their keys do.  A LINK under the click and a SELECTION in the
-page become the first rows, because they act on what the person pointed at.  The
-menu is a prompt: typing narrows it, the arrows choose, Return runs, and ESC
-closes it.
+page become the first rows, because they act on what the person pointed at.
+With ANCHOR, an =(x . y)= frame point, the prompt is presented as a menu at
+that point; without one it is the ordinary prompt.  The menu rows can always be
+run with the arrows, Return and ESC.
 
 #+begin_example
 (context-menu session)
@@ -884,10 +885,11 @@ no modes is a fact worth stating, not an error.
 Open the focused page's inspector, or say why this engine has none.
 
 This is the `devtools` command.  The engine either opens its inspector or refuses
-by name: this build's Chromium opens none and exposes no inspector endpoint, so
-the host answers capability-missing with `devtools` as the reason and that
-sentence is this command's refusal.  A refusal a person can read is Section 3.6's
-rule; a key that does nothing would leave them unsure the key arrived.
+by name: Chromium opens CEF's native DevTools window with `ShowDevTools` and
+WebKit shows `WebKitWebInspector`; an adapter without the capability answers
+capability-missing with `devtools` as the reason and that sentence is this
+command's refusal.  A refusal a person can read is Section 3.6's rule; a key that
+does nothing would leave them unsure the key arrived.
 
 #+begin_example
 (devtools session)
@@ -3145,11 +3147,14 @@ Return the prompt this session has open, or #f when none is.
 Apply KIND and VALUE to SESSION's open prompt and answer SESSION.
 
 KIND is =text= to append VALUE to the prompt's input, =key= with
-VALUE one of =RET=, =ESC=, =BS=, =UP= or =DOWN=, or
-=row= with VALUE the id of a visible row.  =RET= runs the selected or
-marked rows and closes the prompt; =row= runs exactly the row a pointer
-clicked; =ESC= closes it; =BS= removes one character; the arrows move
-the selection.  A
+VALUE one of =RET=, =ESC=, =BS=, =UP= or =DOWN=,
+=row= with VALUE the id of a visible row, or =hover= with VALUE the
+id of a visible row of a menu prompt.  =RET= runs the selected or marked
+rows and closes the prompt; =row= runs exactly the row a pointer clicked;
+=hover= moves the selection to the row under the pointer without running
+it; =ESC= closes it; =BS= removes one character; the arrows move the
+selection.  A menu prompt ignores text and =BS=, so typing cannot filter a
+traditional menu away.  A
 session with no open prompt ignores the edit rather than refusing a keystroke that
 raced a close.  The refreshed prompt is published, so the host draws the new rows
 and input from the same value the core will act on.

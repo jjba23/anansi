@@ -6,8 +6,9 @@ newline-delimited JSON, one message per line, exactly as it would appear on the
 wire (README.org, Section 5.3), and every line is validated against
 =protocol/schema.json= by the tests in =host/crates/ipc/tests/=.  The M0 and M1
 files are complete conversations from handshake to quit; =valid-m2.jsonl= holds
-one prompt snapshot, three =prompt.input= edits (text, a key and a clicked row),
-a close, one =view.context-menu= event with a link and a selection, one
+an ordinary prompt snapshot, three =prompt.input= edits (text, a key and a
+clicked row), a =view.context-menu= event with a link and a selection, a menu
+prompt snapshot with its frame anchor and a =hover= input, a close, one
 =prompt.rank= request and answer, and the find request and the =view.find-changed=
 reports it
 causes, because the prompt events need no request and the ranking needs no open
@@ -23,7 +24,7 @@ one view and the direct route that clears it) and a site-data clear that answers
 its four counts.  =invalid-m5.jsonl= is those commands refused three ways: a
 proxy with no =kind=, a clear whose origin carries a path, and a clear with no
 origin.  =valid-m6.jsonl= is the save-page command in both formats, the two
-Section 3.6 operations this build refuses by name (=devtools= and
+Section 3.6 operations this build now answers (=devtools= and
 =accessibility-tree=), a permission decision applied to one origin, and the two
 permission events a page's request travels through: =view.permission-request=
 from the host to the core and =view.permission-decision= back, in both verdicts;
@@ -108,15 +109,21 @@ core's prompt is where text becomes one.
 
 * valid-m2.jsonl
 
-The M2 prompt corpus: one =prompt= snapshot with a title, input, selected index,
-a total count, a marked row with an annotation and an attribute, and a preview;
-three =prompt.input= edits carrying typed text, then =RET=, then the id of the
-row a pointer clicked; a =view.context-menu= with the link and selected text a
-right click found; and =prompt.close=.  The snapshot is what the core's
+The M2 prompt corpus: an ordinary =prompt= snapshot with a title, input,
+selected index, a total count, a marked row with an annotation and an attribute,
+and a preview; three =prompt.input= edits carrying typed text, then =RET=, then
+the id of the row a pointer clicked; a =view.context-menu= with the link and
+selected text a right click found; a traditional menu prompt with =style= =menu=
+and a frame =anchor=, then a =prompt.input= kind =hover= naming a row; and
+=prompt.close=.  The snapshot is what the core's
 `prompt-event' builds and the host's `prompt' handler reads, the inputs are the
 host's edits and each is followed by a fresh snapshot in a real session, and the
 close is how the area goes away.  An empty =rows= array is deliberately
-different from a close: it is an open prompt with no match.  The last pair is
+different from a close: it is an open prompt with no match.  The schema also
+admits an anchor only on a prompt with style =menu= (ADR-085); both a menu
+prompt without an anchor and an ordinary prompt with one are rejected by the
+invalid corpus, and the host's M2 tests cover the refusals and the hover
+handling.  The last pair is
 M2-02's =prompt.rank= request and its answer: the core sent two cursorily
 matching rows (a word-start and a mid-word match), and the host answered the
 best ids and the scores the ported scorer gives them without copying a row's
@@ -142,7 +149,7 @@ reliable, so unlike the view reports they may not be coalesced.
 
 * invalid-m2.jsonl
 
-Seven lines, each rejected for a different reason: a =prompt= with a negative
+Nine lines, each rejected for a different reason: a =prompt= with a negative
 =selected= index (the host's prompt deserializer must not receive a selection no
 row can satisfy); a =prompt.rank= with a zero =limit= (the method's range starts
 at one); a =prompt.rank= whose row =title= is a number, not text (the scorer
@@ -150,8 +157,10 @@ must not be handed a row it cannot read); a =prompt.input= whose =kind= is
 =key= but whose =value= =Backspace=, which is not one of the five canonical
 key names the core handles; a =view.command= =find= with no =query=, because
 the query is what the command is; a =view.find-changed= whose =matches= is
-negative, because a count is not; and a =view.find-changed= with no =final=
-flag, because a reader could not tell a partial count from a settled one.
+negative, because a count is not; a =view.find-changed= with no =final=
+flag, because a reader could not tell a partial count from a settled one; a
+menu prompt with no =anchor=, because it could not open at a point; and an
+ordinary prompt that carries an =anchor=, because it opens at the bottom.
 
 * valid-m4.jsonl
 

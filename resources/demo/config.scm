@@ -12,6 +12,7 @@
 (anansi! 'key-scheme 'emacs)          ; C-x prefixes, M-x, C-s
 (anansi! 'theme 'dark)                ; the chrome's stylesheet
 (anansi! 'interface 'browser)         ; tabs on top; try 'emacs for the other shape
+(anansi! 'context-menu 'traditional)  ; right click opens at the pointer; 'emacs uses the bottom prompt
 (anansi! 'frosted-glass #t)           ; translucent surfaces with a backdrop blur
 (anansi! 'blur 12)                    ; blur radius in pixels when glass is on
 (anansi! 'chrome-opacity 85)          ; surface opacity percentage when glass is on

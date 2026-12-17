@@ -1246,7 +1246,7 @@
         }
       },
       "prompt.input": {
-        "description": "A key, text or row the host routed into the core's open prompt. The prompt owns its input, selection and actions; the host only names what the person typed or clicked, so every edit goes through the prompt's own refresh and publish path. \"text\" appends the characters a text event carried, \"key\" names one navigation or editing key in the core's canonical spelling: RET runs the selected or marked rows and closes the prompt, ESC closes it, BS removes the last character, and UP/DOWN move the selection; the prompt has no cursor yet, so Delete is not one of the names and is consumed without an edit. \"row\" carries the id of a visible row and runs exactly that row, whatever is marked, because a pointer click names the row it chose and an id survives a refresh that moves it. Reliable and not coalescible: dropped text is a character the person typed and the core never received, a dropped row is a menu item that never ran, and a dropped RET is a command that never ran.",
+        "description": "A key, text or row the host routed into the core's open prompt. The prompt owns its input, selection and actions; the host only names what the person typed or clicked, so every edit goes through the prompt's own refresh and publish path. \"text\" appends the characters a text event carried, \"key\" names one navigation or editing key in the core's canonical spelling: RET runs the selected or marked rows and closes the prompt, ESC closes it, BS removes the last character, and UP/DOWN move the selection; the prompt has no cursor yet, so Delete is not one of the names and is consumed without an edit. \"row\" carries the id of a visible row and runs exactly that row, whatever is marked, because a pointer click names the row it chose and an id survives a refresh that moves it. \"hover\" names the visible row the pointer entered in a menu prompt and moves the selection there without running it, so a traditional menu follows the mouse while the keyboard stays on the same row. Reliable and not coalescible: dropped text is a character the person typed and the core never received, a dropped row is a menu item that never ran, and a dropped RET is a command that never ran.",
         "direction": "host-to-core",
         "coalescible": false,
         "type": "object",
@@ -1255,14 +1255,14 @@
           "event": { "const": "prompt.input" },
           "kind": {
             "type": "string",
-            "enum": ["text", "key", "row"],
-            "description": "Whether the value is typed text, one named key, or a prompt row's id."
+            "enum": ["text", "key", "row", "hover"],
+            "description": "Whether the value is typed text, one named key, a prompt row's id to run, or a menu row's id to select under the pointer."
           },
           "value": {
             "type": "string",
             "minLength": 1,
             "maxLength": 8192,
-            "description": "The text to append, one of RET, ESC, BS, UP and DOWN, or the id of a visible row."
+            "description": "The text to append, one of RET, ESC, BS, UP and DOWN, or the id of a visible row to run or hover."
           }
         },
         "allOf": [
@@ -1516,7 +1516,7 @@
         }
       },
       "view.context-menu": {
-        "description": "The person asked for a context menu. The host consumes the secondary click and reports the view, the point in the view's own coordinates, and what the page had there: the nearest link's absolute address and the selected text. Both target fields are optional because a click is usually on neither, and an engine that cannot evaluate still opens the ordinary menu. The core opens its context menu prompt for that view, puts a link row and a selection row first when the target has them, and keeps the page-level rows after them, so the menu's rows and actions are Lisp and a mode can be offered beside reload and back. Reliable, not coalescible: each request opens a menu.",
+        "description": "The person asked for a context menu. The host consumes the secondary click and reports the view, the point in the view's own coordinates, and what the page had there: the nearest link's absolute address and the selected text. Both target fields are optional because a click is usually on neither, and an engine that cannot evaluate still opens the ordinary menu. The core opens its context menu for that view, puts a link row and a selection row first when the target has them, and keeps the page-level rows after them, so the menu's rows and actions are Lisp and a mode can be offered beside reload and back. With the context-menu setting at its default traditional the click point anchors a menu at the pointer; with emacs the core opens the Vertico-style bottom prompt. Reliable, not coalescible: each request opens a menu.",
         "direction": "host-to-core",
         "coalescible": false,
         "type": "object",
@@ -1629,7 +1629,7 @@
         }
       },
       "prompt": {
-        "description": "The prompt as the core's prompt buffer currently draws it: its title, the text typed so far, the selected row, the total number of matches before the top-N limit, the rows a source offered (already filtered, ranked and limited to the top N by the core), and the selected row's preview. The core owns filtering, selection, marks and actions; the host draws this snapshot in its prompt area and never chooses a row. Filtering is orderless: each whitespace-separated word must match in any order, and the title outranks the detail, which outranks the annotation. An event with an empty rows list is an open prompt with no matching rows, not a close. Coalescible: the newest prompt is the only one a window can show (M2-01).",
+        "description": "The prompt as the core's prompt buffer currently draws it: its title, the text typed so far, the selected row, the total number of matches before the top-N limit, the rows a source offered (already filtered, ranked and limited to the top N by the core), and the selected row's preview. The core owns filtering, selection, marks and actions; the host draws this snapshot in its prompt area and never chooses a row. Filtering is orderless: each whitespace-separated word must match in any order, and the title outranks the detail, which outranks the annotation. An event with an empty rows list is an open prompt with no matching rows, not a close. style is optional and absent means prompt (the bottom prompt); menu asks the chrome to draw a traditional context menu at anchor, a frame point where the pointer opened it, and the menu's rows follow the pointer through prompt.input hover. Coalescible: the newest prompt is the only one a window can show (M2-01).",
         "direction": "core-to-host",
         "coalescible": true,
         "type": "object",
@@ -1687,8 +1687,38 @@
           "preview": {
             "type": "string",
             "description": "The selected row's preview, when the core has one. Absent means there is nothing to preview."
+          },
+          "style": {
+            "type": "string",
+            "enum": ["prompt", "menu"],
+            "description": "How the chrome presents the prompt: prompt is the bottom prompt and is the default when absent; menu is a traditional menu anchored at anchor."
+          },
+          "anchor": {
+            "type": "object",
+            "description": "Where a menu prompt opens, in the frame's logical points. Required when style is menu and absent for a bottom prompt.",
+            "required": ["x", "y"],
+            "properties": {
+              "x": { "type": "integer", "minimum": 0, "description": "The horizontal point in the frame." },
+              "y": { "type": "integer", "minimum": 0, "description": "The vertical point in the frame." }
+            }
           }
-        }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": { "style": { "const": "menu" } },
+              "required": ["style"]
+            },
+            "then": { "required": ["anchor"] }
+          },
+          {
+            "if": { "required": ["anchor"] },
+            "then": {
+              "required": ["style"],
+              "properties": { "style": { "const": "menu" } }
+            }
+          }
+        ]
       },
       "prompt.close": {
         "description": "The core has closed its prompt. The host hides its prompt area and forgets the rows; a later prompt event opens a new one. Coalescible: another close leaves the same state. The event carries no prompt id, because the core keeps at most one prompt open and sends prompt and close in order; a protocol that allowed overlapping prompts would need one (M2-01).",

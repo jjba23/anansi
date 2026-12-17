@@ -728,6 +728,23 @@ Servo job is =continue-on-error: true=, and =maak ci= links no libservo.
 the workspace: =anansi-store= moves to =rusqlite= 0.38 so =servo-net= and the
 index share one =libsqlite3-sys=.
 
+=v1.1.11= makes the right-click context menu configurable (ADR-085) and gives
+Chromium its DevTools window through CEF's =ShowDevTools= (ADR-086).  The new
+=context-menu= setting row (choices =traditional= and =emacs=, default
+=traditional=) is pinned in the config unit suite; prompt presentation, anchor
+validation, the traditional pointer menu's hover selection and ignored typing,
+the =emacs= bottom prompt's filtering and ignored hover, and =M-x context-menu='s
+ordinary prompt all have Veritas tests.  Host tests cover =prompt.input= kind
+=hover=, the refusal of a menu prompt without an anchor and of an anchor on an
+ordinary prompt, and the core's hover handling; the real-window layout test
+also checks that a menu opens at its frame anchor, stays there after a hover
+republish and clamps inside the page area, and the windowed input test sends a
+real pointer move and click to a menu row.  On Chromium the capability audit reports devtools =yes=, =cef-probe=
+opens DevTools after its accessibility check, and =cef_capture= requires
+=view.command devtools= to answer success.  The regenerated README demo GIF has
+24 scenes, including the traditional menu at the pointer, the Emacs + Vertico
+prompt after the config reload and the native DevTools window.
+
 =v1.1.10= is issue #48's measurement of the windowed WebKit session (ADR-080).
 `maak bench-webkit-native` builds `host/crates/chrome/examples/webkit_native_bench.rs`
 and `anansi-window` in release with `anansi-chrome/webkit-runtime`, opens the real

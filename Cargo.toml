@@ -21,6 +21,11 @@ members = ["host/crates/*"]
 # The version of this checkout, and the only one: the git tag says it too, and a
 # test compares the two rather than keeping a second copy.  The tree is still
 # experimenting, so every number here but 1.0.0 is an experimental snapshot --
+# 1.1.11 makes the right-click context menu configurable (`traditional`
+# pointer menu by default, `emacs` for the Vertico bottom prompt; ADR-085) and
+# adds Chromium's DevTools window through CEF's `ShowDevTools` (ADR-086); the
+# README demo GIF gains both menu styles and DevTools.
+#
 # 1.1.10 measures the windowed WebKit session (issue #48; ADR-080): `maak
 # bench-webkit-native` opens the real `anansi-window --engine webkit` over a
 # private Xvfb in release, reads pixels off the display, and writes first frame,
@@ -288,7 +293,7 @@ members = ["host/crates/*"]
 # view has its own request context and proxy, and block, upgrade and redirect
 # rules are applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-version = "1.1.10"
+version = "1.1.11"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

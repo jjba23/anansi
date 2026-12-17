@@ -2658,6 +2658,35 @@ impl Engine for ChromiumEngine {
         Ok(())
     }
 
+    /// Open Chromium's DevTools window for the view (ADR-086).
+    ///
+    /// DevTools always opens as its own browser window, even when the inspected
+    /// browser is windowless; the call succeeds only once CEF reports that the
+    /// DevTools browser exists.
+    fn open_devtools(&mut self, view: ViewId) -> Result<(), EngineError> {
+        let host = self.host(view)?;
+        // DevTools always opens as its own browser window, even when the inspected
+        // browser is windowless.  Passing no WindowInfo lets CEF create its default
+        // top-level window; a windowless WindowInfo would create a DevTools browser
+        // nobody paints.  Calling ShowDevTools when it is already open focuses it.
+        host.show_dev_tools(None, None, None, None);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if host.has_dev_tools() != 0 {
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                return Err(EngineError::Refused {
+                    reason: "CEF did not open a DevTools window for this view".to_owned(),
+                });
+            }
+            // CEF uses an external message pump, so the DevTools browser is created
+            // only while the embedder pumps work.
+            cef::do_message_loop_work();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     /// Export the page's accessibility tree as JSON (M7-03).
     ///
     /// The tree is Chromium's own: the windowless renderer sends its AX tree to

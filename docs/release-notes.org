@@ -1,3 +1,63 @@
+* v1.1.11 -- a configurable right-click context menu and Chrome DevTools through CEF
+
+This is =v1.1.11=.  It makes the right-click context menu configurable, adds
+Chromium's DevTools window, and regenerates the README demo GIF with both
+(ADR-085, ADR-086).
+
+** Context menu: traditional by default, or Emacs + Vertico
+
+The configuration gains a =context-menu= row with the choices =traditional= and
+=emacs=; a file that leaves it out gets =traditional=.  A right click now opens a
+traditional menu at the pointer by default: the menu is anchored at the click,
+the row under the mouse is selected as the pointer moves, and a click runs that
+row.  The arrows, Return and ESC still work, and typed text or Backspace does not
+change the selection.  With =(anansi! 'context-menu 'emacs)= a right click opens
+the existing Emacs + Vertico bottom prompt instead, where typing narrows the rows
+and hover input is ignored.  =M-x context-menu= is always the ordinary prompt.
+
+The prompt gains an optional =menu= presentation and frame anchor; the schema
+and host require an anchor for a menu prompt and refuse an anchor on an ordinary
+prompt.  The window places the overlay at the anchor (clamped inside the page
+area), keeps it there across hover republishes, and reports pointer motion as
+=prompt.input= kind =hover= for menu prompts only; the core selects that row.
+The =context-menu= face class styles the menu.
+Veritas tests cover the setting, prompt event, traditional pointer menu with
+hover and emacs mode; host tests cover the anchor rule and hover gating, schema
+fixtures pin valid anchored-menu and hover lines with both anchor refusals, and
+the real-window input test hovers and clicks a menu row.
+
+** Chrome DevTools through CEF
+
+Chromium's devtools row is no longer a refusal: the adapter reports =Devtools= as
+=yes=, and =open_devtools= calls =CefBrowserHost::ShowDevTools= for the view's
+browser and pumps CEF's external message loop until =HasDevTools= reports the
+native DevTools window.  =M-x devtools= now opens Chrome's DevTools for the
+focused page on Chromium as it already did WebKit's inspector.  =cef-probe=
+requires the capability and opens DevTools; =cef_capture= opens it through the
+host's =view.command devtools= and requires success.  Section 3.6's matrix,
+manual, design and quality notes now record =yes=.
+
+** The README demo GIF
+
+=resources/anansi-demo.gif= was regenerated with the real Chromium window: 24
+scenes, 42.3 seconds, 1,531,139 bytes (SHA-256
+=eb7a90533bdb59068a7263b3465b4cf9a0b26fe4602c09c62a9c0b81dec3e958=).  It adds scene 7 (a traditional
+right-click menu at the pointer with Reload selected), scene 21 (the same right
+click after the config flips =context-menu= to =emacs=, showing the Vertico
+bottom prompt) and scene 23–24 (=M-x devtools= opening and showing the native
+Chrome DevTools window).  The manifest and sha256 beside it are regenerated.
+
+** Checks
+
+=maak ci= passed in the pinned Guix shell: formatting, clippy, the docs gate
+(94 commands, 371 public exports), the docs-consistency gate (59 documents, 44
+ADR records), the Rust workspace tests, the core's Veritas suite (61 suites, 798
+tests, 3,707 assertions) and the sibling suites (106 checks).  The Emacs client
+byte-compiles and its 10 ERT tests pass, and =cef_capture= ran against the pinned
+CEF 158.0.6 under Xvfb: save-page wrote a PDF and a BMP, DevTools opened,
+accessibility carried the page's heading and the permission was accepted.
+
+
 * v1.1.10 -- the windowed WebKit session measured: first frame, input to paint and one call's round trip (#48)
 
 This is =v1.1.10=.  It settles issue #48, the follow-up ADR-080 left: the

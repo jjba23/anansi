@@ -3044,6 +3044,33 @@ impl Browser {
                 ),
             ));
         }
+        if prompt.is_menu() && prompt.anchor().is_none() {
+            return Err(refusal(
+                event,
+                "anchor",
+                "is missing for a menu prompt; a traditional menu needs the point it opens at",
+            ));
+        }
+        if !prompt.is_menu() && prompt.anchor().is_some() {
+            return Err(refusal(
+                event,
+                "anchor",
+                "belongs only to a menu prompt; an ordinary prompt has no anchor",
+            ));
+        }
+        if let Some(anchor) = prompt.anchor()
+            && (anchor.x() < 0 || anchor.y() < 0)
+        {
+            return Err(refusal(
+                event,
+                "anchor",
+                format!(
+                    "is ({}, {}), but a frame anchor is a non-negative point",
+                    anchor.x(),
+                    anchor.y()
+                ),
+            ));
+        }
         if self.prompt.as_ref() != Some(&prompt) {
             announce(&format!(
                 "prompt {:?} with {} rows",
@@ -3098,6 +3125,25 @@ impl Browser {
             return false;
         }
         self.send_prompt_input("row", id);
+        true
+    }
+
+    /// Move the open prompt's selection to the row the pointer entered, and
+    /// answer whether a prompt accepted the hover.
+    ///
+    /// Only a traditional menu follows the pointer: the bottom prompt keeps its
+    /// keyboard selection, and a row the prompt no longer offers is ignored for
+    /// the same race `prompt_row` guards against.  The core owns the selection,
+    /// so the window names the row and the host sends one reliable
+    /// @code{prompt.input} with kind @code{hover}.
+    pub fn prompt_hover(&mut self, id: &str) -> bool {
+        let Some(prompt) = self.prompt.as_ref() else {
+            return false;
+        };
+        if !prompt.is_menu() || !prompt.rows().iter().any(|row| row.id() == id) {
+            return false;
+        }
+        self.send_prompt_input("hover", id);
         true
     }
 
@@ -5544,6 +5590,63 @@ mod tests {
                     .any(|entry| matches!(entry, Received::Input { .. })),
             "an unconsumed release still reaches the page"
         );
+    }
+
+    #[test]
+    fn a_menu_prompt_follows_pointer_hover_and_an_ordinary_prompt_does_not() {
+        let mut browser = Browser::new();
+        let (commands, mut routed) = tokio::sync::mpsc::unbounded_channel();
+        browser.set_command_sink(commands);
+        browser
+            .apply_event(
+                EventName::Prompt,
+                &json!({
+                    "event": "prompt",
+                    "title": "Open URL",
+                    "input": "",
+                    "selected": 0,
+                    "rows": [
+                        { "id": "one", "title": "One" },
+                        { "id": "two", "title": "Two" }
+                    ]
+                }),
+            )
+            .expect("an ordinary prompt is accepted");
+        assert!(
+            !browser.prompt_hover("two"),
+            "the bottom prompt keeps its keyboard selection"
+        );
+        assert!(
+            routed.try_recv().is_err(),
+            "an ordinary prompt sends no hover input"
+        );
+
+        browser
+            .apply_event(
+                EventName::Prompt,
+                &json!({
+                    "event": "prompt",
+                    "title": "Context menu",
+                    "input": "",
+                    "selected": 0,
+                    "style": "menu",
+                    "anchor": { "x": 10, "y": 20 },
+                    "rows": [
+                        { "id": "one", "title": "One" },
+                        { "id": "two", "title": "Two" }
+                    ]
+                }),
+            )
+            .expect("a menu prompt is accepted");
+        assert!(browser.prompt_hover("two"), "a menu row accepts hover");
+        let hover = routed.try_recv().expect("the hover reached the core");
+        assert_eq!(hover.name, EventName::PromptInput);
+        assert_eq!(hover.payload, json!({ "kind": "hover", "value": "two" }));
+        assert!(
+            !browser.prompt_hover("gone"),
+            "a row the menu no longer offers sends nothing"
+        );
+        assert!(routed.try_recv().is_err());
     }
 
     #[test]

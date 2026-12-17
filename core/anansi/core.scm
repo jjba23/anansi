@@ -1144,12 +1144,18 @@
       ;; the echo area, not the end of the session.
       [(equal? name "view.context-menu")
        (let ((link (assoc-ref event "link"))
-             (selection (assoc-ref event "selection")))
+             (selection (assoc-ref event "selection"))
+             (x (assoc-ref event "x"))
+             (y (assoc-ref event "y")))
          (catch 'command-error
                 (lambda ()
                   (context-menu-for-view session view
                                          #:link link
-                                         #:selection selection))
+                                         #:selection selection
+                                         #:point (and (number? x)
+                                                   (number? y)
+                                                   (cons (inexact->exact (round x))
+                                                         (inexact->exact (round y))))))
                 (lambda (key procedure message arguments data)
                   (trace "view.context-menu ~a was refused: ~a"
                          view

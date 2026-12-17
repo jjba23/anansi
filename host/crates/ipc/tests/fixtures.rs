@@ -216,9 +216,10 @@ fn the_m2_invalid_corpus_keeps_its_documented_reasons() {
     let lines = fixture_lines(&file);
     assert_eq!(
         lines.len(),
-        7,
+        9,
         "{} must keep the prompt-selection, zero-limit, non-string-title, key-spelling, \
-         find-without-query, negative-find-count and find-without-final rejections",
+         find-without-query, negative-find-count, find-without-final, anchorless-menu \
+         and ordinary-prompt-with-anchor rejections",
         file.display()
     );
 
@@ -273,6 +274,23 @@ fn the_m2_invalid_corpus_keeps_its_documented_reasons() {
     assert!(
         no_final["final"].is_null(),
         "the seventh M2 rejection is still a find report with no final flag"
+    );
+
+    let anchorless_menu: Value =
+        serde_json::from_str(&lines[7].1).expect("the anchorless-menu line is JSON");
+    assert_eq!(anchorless_menu["style"], "menu");
+    assert!(
+        anchorless_menu["anchor"].is_null(),
+        "the eighth M2 rejection is still a menu prompt without an anchor"
+    );
+
+    let ordinary_anchor: Value =
+        serde_json::from_str(&lines[8].1).expect("the ordinary-prompt-with-anchor line is JSON");
+    assert_eq!(ordinary_anchor["event"], "prompt");
+    assert!(ordinary_anchor["style"].is_null());
+    assert_eq!(
+        ordinary_anchor["anchor"]["x"], 1,
+        "the ninth M2 rejection is still an ordinary prompt that carries an anchor"
     );
 }
 

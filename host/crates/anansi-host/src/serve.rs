@@ -546,6 +546,9 @@ async fn pump(
                     WindowInput::PromptRow(id) => {
                         browser.prompt_row(&id);
                     }
+                    WindowInput::PromptHover(id) => {
+                        browser.prompt_hover(&id);
+                    }
                     WindowInput::PromptOutside => {
                         browser.prompt_outside();
                     }

@@ -199,6 +199,19 @@ config module is what interprets these values; a row only states them."
     #:choices '(browser emacs)
     #:documentation
     "The chrome's arrangement: browser or emacs.")
+   ;; A right click opens the context menu either as a traditional menu at
+   ;; the pointer, whose highlight follows the mouse, or as the Vertico-style
+   ;; prompt the menu has always been.  The Emacs interface keeps its prompt;
+   ;; this row is the independent choice for the pointer's menu.
+   (make-key-spec
+    #:name 'context-menu
+    #:type 'closed-set
+    #:default 'traditional
+    #:choices '(traditional emacs)
+    #:documentation
+    (string-append
+     "How a right click opens the context menu: traditional (a menu at the "
+     "pointer that follows the mouse) or emacs (a Vertico-style prompt)."))
    ;; The preset row: a named bundle of the rows above and below it (the chrome's
    ;; UI work).  `custom' -- the default -- keeps the rows exactly as the file
    ;; writes them; a preset named here is a base layer under them, so a row the

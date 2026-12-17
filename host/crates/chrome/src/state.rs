@@ -611,6 +611,55 @@ impl PromptRow {
     }
 }
 
+/// How the chrome presents a prompt: the bottom prompt, or a traditional menu
+/// anchored at a frame point.  Absent is the prompt, so an older core and an
+/// ordinary prompt share one wire shape.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PromptStyle {
+    /// The bottom prompt: title, input, rows and preview.
+    #[default]
+    Prompt,
+    /// A traditional context menu drawn over the page at its anchor.
+    Menu,
+}
+
+impl PromptStyle {
+    /// Whether this is the ordinary bottom prompt, so the default stays out
+    /// of the serialized state.
+    #[must_use]
+    pub const fn is_prompt(&self) -> bool {
+        matches!(self, Self::Prompt)
+    }
+}
+
+/// Where a menu prompt opens, in the frame's logical points.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct PromptAnchor {
+    x: i32,
+    y: i32,
+}
+
+impl PromptAnchor {
+    /// The anchor at `(x, y)` in frame points.
+    #[must_use]
+    pub const fn new(x: i32, y: i32) -> Self {
+        Self { x, y }
+    }
+
+    /// The horizontal point.
+    #[must_use]
+    pub const fn x(&self) -> i32 {
+        self.x
+    }
+
+    /// The vertical point.
+    #[must_use]
+    pub const fn y(&self) -> i32 {
+        self.y
+    }
+}
+
 /// The prompt list: a title, the current input, the selected row index, the
 /// rows the core rendered (top-N), the total number of matches before that
 /// limit, and an optional preview.
@@ -636,6 +685,12 @@ pub struct Prompt {
     total: usize,
     #[serde(default)]
     preview: Option<String>,
+    /// The presentation the core asked for; absent is the bottom prompt.
+    #[serde(default, skip_serializing_if = "PromptStyle::is_prompt")]
+    style: PromptStyle,
+    /// Where a menu prompt opens, in frame points.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    anchor: Option<PromptAnchor>,
 }
 
 impl Prompt {
@@ -655,7 +710,35 @@ impl Prompt {
             rows,
             total: 0,
             preview: None,
+            style: PromptStyle::Prompt,
+            anchor: None,
         }
+    }
+
+    /// The prompt drawn as a traditional menu at `anchor`.
+    #[must_use]
+    pub const fn with_menu(mut self, anchor: PromptAnchor) -> Self {
+        self.style = PromptStyle::Menu;
+        self.anchor = Some(anchor);
+        self
+    }
+
+    /// The presentation the core asked for.
+    #[must_use]
+    pub const fn style(&self) -> PromptStyle {
+        self.style
+    }
+
+    /// Whether the core asked for the traditional menu presentation.
+    #[must_use]
+    pub const fn is_menu(&self) -> bool {
+        matches!(self.style, PromptStyle::Menu)
+    }
+
+    /// The point where a menu opens, or `None` for an anchored-off prompt.
+    #[must_use]
+    pub const fn anchor(&self) -> Option<PromptAnchor> {
+        self.anchor
     }
 
     /// The prompt with the total number of matches before its limit.

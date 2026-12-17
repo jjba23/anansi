@@ -115,7 +115,8 @@ use crate::engine_host::{EngineHost, EngineQueue};
 use crate::engine_wire::ENGINE_PREFIX;
 use crate::inbox::{Inbox, Message};
 use crate::input::{
-    DISPLAY_PREFIX, INPUT_PREFIX, Outbox, PROMPT_PREFIX, TAB_PREFIX, connect_controllers,
+    DISPLAY_PREFIX, INPUT_PREFIX, Outbox, PROMPT_HOVER_PREFIX, PROMPT_PREFIX, TAB_PREFIX,
+    connect_controllers,
 };
 use crate::native::{NativeChrome, PromptChoice, TabChoice, WHICH_KEY_INSET};
 use crate::page::{PageFrame, PageSurface};
@@ -150,6 +151,8 @@ pub enum WindowInput {
     Page(PageInput),
     /// The person clicked the prompt row with this id.
     PromptRow(String),
+    /// The pointer entered the prompt row with this id.
+    PromptHover(String),
     /// The person clicked the chrome outside every prompt row, so the prompt closes.
     PromptOutside,
     /// The window reported its display: the monitors, and the scale its surface draws
@@ -856,6 +859,12 @@ fn parse_line(line: &str) -> Option<WindowLine> {
                         }),
                 );
             }
+            if let Some(json) = line.strip_prefix(PROMPT_HOVER_PREFIX) {
+                return Some(match serde_json::from_str::<String>(json.trim()) {
+                    Ok(id) => WindowLine::Input(WindowInput::PromptHover(id)),
+                    Err(error) => WindowLine::Malformed(format!("{error}: prompt.hover {json}")),
+                });
+            }
             line.strip_prefix(PROMPT_PREFIX).map(|choice| {
                 let choice = choice.trim();
                 if choice == "outside" {
@@ -1290,6 +1299,7 @@ fn build(
     let row_outbox = Rc::clone(&outbox);
     bar.connect_prompt_click(move |choice| match choice {
         PromptChoice::Row(id) => row_outbox.prompt_row(&id),
+        PromptChoice::Hover(id) => row_outbox.prompt_hover(&id),
         PromptChoice::Outside => row_outbox.prompt_outside(),
     });
     // A tab-strip click is the same kind of chrome input: the label hit-tests itself
@@ -1847,6 +1857,12 @@ mod tests {
             ),
             "an outside click is its own choice"
         );
+        match parse_line("prompt.hover \"context:reload\"") {
+            Some(WindowLine::Input(WindowInput::PromptHover(id))) => {
+                assert_eq!(id, "context:reload", "a hover carries the row id");
+            }
+            other => panic!("the hover line was read as {other:?}"),
+        }
         assert!(
             matches!(parse_line("prompt three"), Some(WindowLine::Malformed(_))),
             "a prompt line without an id is reported, not dropped"

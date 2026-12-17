@@ -81,8 +81,8 @@ use anansi_view::Support;
 use crate::backend::{ChromeBackend, ChromeError};
 use crate::capabilities::{ChromeCapabilities, ChromeCapability};
 use crate::state::{
-    ChromeLayout, ChromeState, Echo, EchoKind, Faces, Prompt, PromptRow, Span, SpanRole,
-    StripPosition, TabLifecycle, TabRow, TabStrip, Theme, WhichKey,
+    ChromeLayout, ChromeState, Echo, EchoKind, Faces, Prompt, PromptAnchor, PromptRow, Span,
+    SpanRole, StripPosition, TabLifecycle, TabRow, TabStrip, Theme, WhichKey,
 };
 
 /// The backend's name, as [`ChromeBackend::name`] and a report spell it.
@@ -154,6 +154,24 @@ const PROMPT_ROW: &str = "anansi-prompt-row";
 
 /// The CSS class the selected prompt row carries.
 const PROMPT_SELECTED: &str = "anansi-prompt-selected";
+
+/// The CSS class a traditional context menu carries while it floats over the page.
+const CONTEXT_MENU: &str = "anansi-context-menu";
+
+/// The space between a context menu and the page area's edges, in points.
+const CONTEXT_MENU_INSET: i32 = 8;
+
+/// Clear the placement margins of the prompt box.
+///
+/// A menu is positioned with margins, and a prompt returned to the bottom bar
+/// must not keep them.  GTK's measurement includes margins, so a menu also
+/// clears them before it measures itself for a new anchor or a republish.
+fn reset_prompt_margins(prompt: &gtk::Box) {
+    prompt.set_margin_start(0);
+    prompt.set_margin_top(0);
+    prompt.set_margin_end(0);
+    prompt.set_margin_bottom(0);
+}
 
 /// The CSS class a prompt row's annotation carries.  The annotation is its own
 /// label, aligned to the row's end, so a long title cannot push Marginalia's
@@ -322,6 +340,21 @@ fn prompt_row_text(row: &PromptRow, selected: bool) -> String {
     text
 }
 
+/// The text one row of a traditional context menu draws.
+///
+/// A menu is not the keyboard list: the pointer selects a row, so there is no
+/// selection column to reserve and no multi-selection checkbox.  The title and
+/// its detail are the whole label; the selected row is shown by the theme's
+/// selected class, which works whether or not the theme colours it.
+fn context_menu_row_text(row: &PromptRow) -> String {
+    let mut text = row.title().to_owned();
+    if !row.detail().is_empty() {
+        text.push_str(" — ");
+        text.push_str(row.detail());
+    }
+    text
+}
+
 /// Give the tab strip its accessible role and name, once, when the bar is built.
 ///
 /// The strip is a tab list (M7-03): a screen reader reaches it as a list of tabs
@@ -476,6 +509,9 @@ pub enum PromptChoice {
     /// The row with this id, as the core stated it.  An id survives a refresh that
     /// moves the row, and a row that is gone is not run.
     Row(String),
+    /// The pointer moved over the row with this id.  A menu asks the core to
+    /// select it, so the keyboard and the pointer share one selection.
+    Hover(String),
     /// A chrome area outside every row: the title, the input, the preview, the tab
     /// strip, the mode line, the echo area -- or the page, which the host handles as
     /// page input.
@@ -554,6 +590,10 @@ pub struct NativeChrome {
     /// the widgets exist.  Every row's gesture holds this cell, so a row created by a
     /// later render sees a callback installed before it too.
     prompt_click: PromptClick,
+    /// Whether the prompt currently shown is a traditional menu.  A row's hover
+    /// controller checks it before writing `prompt.hover`, so an ordinary bottom
+    /// prompt sends no hover lines at all.
+    prompt_is_menu: Rc<Cell<bool>>,
     /// The callback a tab-label click runs, installed the same way and for the same
     /// reason: a label built by a later render shares this cell.
     tab_click: TabClick,
@@ -577,6 +617,9 @@ pub struct NativeChrome {
     main_column: Option<gtk::Box>,
     /// The page area's overlay in a browser window, or `None` for a standalone bar.
     page_layer: Option<gtk::Overlay>,
+    /// Whether the prompt widget currently lives as an overlay over the page
+    /// rather than in the bottom bar.
+    prompt_in_overlay: bool,
 }
 
 impl NativeChrome {
@@ -746,6 +789,7 @@ impl NativeChrome {
             tab_labels: Vec::new(),
             prompt_rows: Vec::new(),
             prompt_click,
+            prompt_is_menu: Rc::new(Cell::new(false)),
             tab_click,
             mode_labels: Vec::new(),
             presented: false,
@@ -756,6 +800,7 @@ impl NativeChrome {
             window_root: None,
             main_column: None,
             page_layer: None,
+            prompt_in_overlay: false,
         })
     }
 
@@ -1103,6 +1148,12 @@ impl NativeChrome {
     /// gesture names the row it was built for, and the shared callback carries that
     /// index to the window process.
     fn show_prompt(&mut self, prompt: Option<&Prompt>) {
+        let menu = matches!(
+            prompt,
+            Some(prompt) if prompt.is_menu() && prompt.anchor().is_some() && self.page_layer.is_some()
+        );
+        self.prompt_is_menu.set(menu);
+        self.present_prompt(menu);
         let Some(prompt) = prompt else {
             self.prompt.set_visible(false);
             return;
@@ -1112,7 +1163,9 @@ impl NativeChrome {
         self.prompt
             .update_property(&[gtk::accessible::Property::Label(&title)]);
         self.prompt_title.set_text(&title);
+        self.prompt_title.set_visible(!menu);
         self.prompt_input.set_text(&format!("> {}", prompt.input()));
+        self.prompt_input.set_visible(!menu);
         for (index, row) in prompt.rows().iter().enumerate() {
             let widgets = match self.prompt_rows.get(index).cloned() {
                 Some(widgets) => widgets,
@@ -1124,6 +1177,7 @@ impl NativeChrome {
                     text.set_xalign(0.0);
                     text.set_hexpand(true);
                     text.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                    text.set_max_width_chars(72);
                     text.add_css_class(PROMPT_ROW);
                     // The row's role is set before the label joins the realised
                     // container; the render only updates its states and relations.
@@ -1132,6 +1186,7 @@ impl NativeChrome {
                     annotation.set_xalign(1.0);
                     annotation.set_halign(gtk::Align::End);
                     annotation.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                    annotation.set_max_width_chars(24);
                     annotation.add_css_class(PROMPT_ROW);
                     annotation.add_css_class(PROMPT_ANNOTATION);
                     container.append(&text);
@@ -1152,6 +1207,26 @@ impl NativeChrome {
                         }
                     });
                     container.add_controller(click);
+                    // A menu follows the mouse: entering a row names it so the
+                    // core moves the selection there.  The host ignores a hover
+                    // when the prompt is not a menu, so the bottom prompt keeps
+                    // its keyboard selection.
+                    let hovered = Rc::clone(&self.prompt_click);
+                    let hovered_id = Rc::clone(&id);
+                    let hovered_is_menu = Rc::clone(&self.prompt_is_menu);
+                    let motion = gtk::EventControllerMotion::new();
+                    motion.connect_enter(move |_controller, _x, _y| {
+                        if !hovered_is_menu.get() {
+                            return;
+                        }
+                        if let Some(callback) = hovered.borrow().as_ref() {
+                            let id = hovered_id.borrow().clone();
+                            if !id.is_empty() {
+                                callback(PromptChoice::Hover(id));
+                            }
+                        }
+                    });
+                    container.add_controller(motion);
                     self.prompt_list.append(&container);
                     let widgets = PromptRowWidgets {
                         container,
@@ -1165,7 +1240,11 @@ impl NativeChrome {
             };
             widgets.id.replace(row.id().to_string());
             let selected = index == prompt.selected();
-            widgets.text.set_text(&prompt_row_text(row, selected));
+            widgets.text.set_text(&if menu {
+                context_menu_row_text(row)
+            } else {
+                prompt_row_text(row, selected)
+            });
             widgets.annotation.set_text(row.annotation());
             widgets.annotation.set_visible(!row.annotation().is_empty());
             widgets.container.set_visible(true);
@@ -1181,13 +1260,91 @@ impl NativeChrome {
         for widgets in self.prompt_rows.iter().skip(prompt.rows().len()) {
             widgets.container.set_visible(false);
         }
-        match prompt.preview() {
-            Some(preview) if !preview.is_empty() => {
-                self.prompt_preview.set_text(preview);
-                self.prompt_preview.set_visible(true);
+        if menu {
+            self.prompt_preview.set_visible(false);
+            self.place_context_menu(prompt);
+        } else {
+            reset_prompt_margins(&self.prompt);
+            match prompt.preview() {
+                Some(preview) if !preview.is_empty() => {
+                    self.prompt_preview.set_text(preview);
+                    self.prompt_preview.set_visible(true);
+                }
+                _ => self.prompt_preview.set_visible(false),
             }
-            _ => self.prompt_preview.set_visible(false),
         }
+    }
+
+    /// Put the prompt in the bottom bar or over the page as a traditional menu.
+    ///
+    /// The prompt box is one widget either way, so every row label, click
+    /// gesture and hover gesture survives a change between the two presentations.
+    /// The overlay child is added last, so the menu is above the page, its focus
+    /// rings and the which-key panel.
+    fn present_prompt(&mut self, menu: bool) {
+        if menu != self.prompt_in_overlay && menu {
+            if let Some(layer) = self.page_layer.clone() {
+                self.prompt.unparent();
+                layer.add_overlay(&self.prompt);
+                self.prompt_in_overlay = true;
+            }
+        } else if menu != self.prompt_in_overlay {
+            self.prompt.unparent();
+            self.column.prepend(&self.prompt);
+            self.prompt_in_overlay = false;
+        }
+        if menu && self.prompt_in_overlay {
+            self.prompt.add_css_class(CONTEXT_MENU);
+            self.prompt.set_halign(gtk::Align::Start);
+            self.prompt.set_valign(gtk::Align::Start);
+            self.prompt.set_hexpand(false);
+            self.prompt.set_vexpand(false);
+        } else {
+            self.prompt.remove_css_class(CONTEXT_MENU);
+            self.prompt.set_halign(gtk::Align::Fill);
+            self.prompt.set_valign(gtk::Align::Fill);
+            reset_prompt_margins(&self.prompt);
+        }
+    }
+
+    /// Place the menu near its anchor, kept inside the page area.
+    ///
+    /// The anchor is in the frame's points; the page area may centre the frame
+    /// or clip it, so [`crate::window::Placement`] gives the frame's origin in
+    /// the overlay's coordinates.  A menu that would run past the right or
+    /// bottom edge moves left or up just enough to stay inside, which is the
+    /// clamping every desktop menu does.
+    fn place_context_menu(&mut self, prompt: &Prompt) {
+        let Some(anchor) = prompt.anchor() else {
+            return;
+        };
+        let Some(layer) = self.page_layer.as_ref() else {
+            return;
+        };
+        let (area_width, area_height) = (layer.width(), layer.height());
+        if area_width <= 0 || area_height <= 0 {
+            return;
+        }
+        // GTK includes a widget's own margins in its measurement.  Reset them
+        // before measuring: a republished menu (a hover selecting another row)
+        // still carries the old placement margins, and measuring with them
+        // included would inflate the menu and clamp it away from the pointer.
+        reset_prompt_margins(&self.prompt);
+        let (_, natural_width, _, _) = self.prompt.measure(gtk::Orientation::Horizontal, -1);
+        let (_, natural_height, _, _) = self
+            .prompt
+            .measure(gtk::Orientation::Vertical, natural_width);
+        let (x, y) = context_menu_margins(
+            area_width,
+            area_height,
+            anchor,
+            natural_width,
+            natural_height,
+        );
+        self.prompt.set_margin_start(x);
+        self.prompt.set_margin_top(y);
+        self.prompt.set_margin_end(0);
+        self.prompt.set_margin_bottom(0);
     }
 
     /// Show the keys under a half-typed prefix, or hide the panel when no prefix
@@ -1419,6 +1576,33 @@ pub fn capability(capability: ChromeCapability) -> Support {
     }
 }
 
+/// The margins that place a context menu at its frame anchor, kept inside
+/// the page area.
+///
+/// ANCHOR is in the frame's points and the page area may centre or clip the
+/// frame, so the placement adds [`crate::window::Placement`]'s origin.  When
+/// the menu would run past the right or bottom edge, it moves left or up just
+/// enough to stay inside with a small inset.  The natural menu size is passed
+/// in so the arithmetic is pure and can be tested without GTK.
+fn context_menu_margins(
+    area_width: i32,
+    area_height: i32,
+    anchor: PromptAnchor,
+    menu_width: i32,
+    menu_height: i32,
+) -> (i32, i32) {
+    let (origin_x, origin_y) = crate::window::Placement::new(area_width, area_height).origin();
+    let max_x = (area_width - menu_width - CONTEXT_MENU_INSET).max(CONTEXT_MENU_INSET);
+    let max_y = (area_height - menu_height - CONTEXT_MENU_INSET).max(CONTEXT_MENU_INSET);
+    let x = (origin_x.round() as i32)
+        .saturating_add(anchor.x())
+        .clamp(CONTEXT_MENU_INSET, max_x);
+    let y = (origin_y.round() as i32)
+        .saturating_add(anchor.y())
+        .clamp(CONTEXT_MENU_INSET, max_y);
+    (x, y)
+}
+
 #[cfg(test)]
 mod tests {
     //! The row text, without a display: the active marker, the pin and the depth
@@ -1426,8 +1610,37 @@ mod tests {
     //! decided by the core's row.  The widget layout itself is checked where GTK
     //! and a display exist (`tests/native.rs`).
 
-    use super::{prompt_row_text, prompt_title_text, tab_row_text, which_key_text};
-    use crate::state::{Prompt, PromptRow, TabLifecycle, TabRow, WhichKey, WhichKeyRow};
+    use super::{
+        context_menu_margins, context_menu_row_text, prompt_row_text, prompt_title_text,
+        tab_row_text, which_key_text,
+    };
+    use crate::state::{
+        Prompt, PromptAnchor, PromptRow, TabLifecycle, TabRow, WhichKey, WhichKeyRow,
+    };
+
+    #[test]
+    fn a_menu_opens_at_its_anchor_and_clamps_inside_the_page_area() {
+        assert_eq!(
+            context_menu_margins(1280, 1034, PromptAnchor::new(430, 287), 427, 244),
+            (430, 404),
+            "an interior click opens at the pointer, after the frame's vertical placement"
+        );
+        assert_eq!(
+            context_menu_margins(1280, 1034, PromptAnchor::new(1200, 900), 427, 244),
+            (845, 782),
+            "a menu at the right or bottom edge moves left or up just enough"
+        );
+        assert_eq!(
+            context_menu_margins(400, 300, PromptAnchor::new(390, 290), 500, 500),
+            (8, 8),
+            "a menu larger than the page area stays at the inset instead of panicking"
+        );
+        assert_eq!(
+            context_menu_margins(1280, 1034, PromptAnchor::new(i32::MAX, -200), 427, 244),
+            (845, 8),
+            "an extreme anchor saturates and clamps instead of overflowing"
+        );
+    }
 
     #[test]
     fn the_active_row_starts_with_a_star() {
@@ -1455,6 +1668,13 @@ mod tests {
             prompt_row_text(&row.clone().with_marked(true), false),
             "  [x] Codeberg — a forge"
         );
+    }
+
+    #[test]
+    fn a_context_menu_row_has_no_selection_column() {
+        let row = PromptRow::new("1", "Reload").with_detail("load this page again");
+        assert_eq!(context_menu_row_text(&row), "Reload — load this page again");
+        assert_eq!(context_menu_row_text(&PromptRow::new("2", "Back")), "Back");
     }
 
     #[test]

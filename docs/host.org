@@ -162,8 +162,16 @@ executes policy) the policy bundle -- is [[file:port-contract.org][port-contract
   where it lands (=open-new-tab-policy=).  A secondary click is the host's: it
   consumes the press and release, so Chromium's own menu never opens, and sends
   =view.context-menu= with the click's point, the link under it and the page's
-  selected text when they exist; the core opens its context menu prompt for that
-  page and puts the link and selection rows first.  =tab-unload= and the idle policy both
+  selected text when they exist; the core opens its context menu for that page
+  and puts the link and selection rows first.  With the =context-menu= setting at
+=traditional= (the default) the core publishes the prompt with style =menu= and a
+  frame anchor for the click point; the window draws that prompt as a popup at the
+  anchor, reports mouse motion over its rows as =prompt.input= kind =hover=, and
+  the core selects that row.  With =emacs= the core publishes the ordinary bottom
+  prompt and the window sends no hover input.  The host refuses a menu prompt that
+  has no anchor and an ordinary prompt that carries one, and answers hover input
+  only for a menu prompt that names an open row; =M-x context-menu= is always the
+  ordinary prompt.  =tab-unload= and the idle policy both
   send =view.suspend=; activation sends =view.resume= for the handles the tab
   kept.  A click on a tab is the host's: the window's tab labels hit-test it and
   the host sends =tab.click= with the core's tab id and =activate= (a primary

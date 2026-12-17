@@ -324,8 +324,8 @@
            "anansi-echo" "anansi-message" "anansi-error"
            "anansi-tab-strip" "anansi-tab" "anansi-tab-active"
            "anansi-tab-pinned" "anansi-tab-unloaded"
-           "anansi-tab-crashed" "anansi-which-key" "anansi-prompt-row"
-           "anansi-prompt-title" "anansi-prompt-input"
+           "anansi-tab-crashed" "anansi-which-key" "anansi-context-menu"
+           "anansi-prompt-row" "anansi-prompt-title" "anansi-prompt-input"
            "anansi-prompt-selected" "anansi-prompt-preview"))
         (assert-equal #:expect (length classes)
           #:got (length (delete-duplicates classes))

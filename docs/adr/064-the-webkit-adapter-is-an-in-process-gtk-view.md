@@ -336,3 +336,10 @@ windowed session no longer pays is the snapshot, the resample, the page surface
 and the minimised window per view.  At v1.1.0 it also refused the accessibility
 export by name, whose walk needed a window of the view's own; #45 closed that by
 labelling each pane wrapper as the view's accessible group.
+
+## Update: Chromium's devtools (ADR-086)
+
+The refusal above described the tree when only WebKit had an inspector.  Since
+ADR-086, Chromium's devtools row is `yes`: `open_devtools` calls CEF's
+`CefBrowserHost::ShowDevTools` and pumps the message loop until `HasDevTools`
+reports the native DevTools window.  No remote debugging endpoint is opened.

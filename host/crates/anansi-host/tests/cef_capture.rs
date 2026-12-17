@@ -28,7 +28,7 @@ unsafe extern "C" {
 
 use anansi_engine_chromium_cef::{ChromiumEngine, bootstrap};
 use anansi_host::browser::{Browser, Engines};
-use anansi_ipc::{ErrorKind, EventName};
+use anansi_ipc::EventName;
 use anansi_view::Size;
 
 /// The page's text and its explicit white background: CEF's transparent OSR
@@ -254,37 +254,21 @@ fn check(engine: ChromiumEngine) -> Result<(), String> {
         ));
     }
 
-    // Section 3.6's row this build does not implement: the command exists and
-    // the real engine answers capability-missing with the capability's name, so
-    // the refusal is the same sentence the core shows and the report prints.
-    let mut refusals = Vec::new();
-    let error = browser
+    // Section 3.6: devtools opens CEF's own DevTools window for the view.  The
+    // real engine waits for CefBrowserHost::HasDevTools before it accepts.
+    let mut devtools_events = Vec::new();
+    let answer = browser
         .command(
             &serde_json::json!({
                 "view": view,
                 "command": "devtools",
                 "arguments": {}
             }),
-            &mut refusals,
+            &mut devtools_events,
         )
-        .expect_err("this build's Chromium does not implement devtools");
-    if error.kind != ErrorKind::CapabilityMissing {
-        return Err(format!(
-            "devtools answered {:?}, not capability-missing",
-            error.kind
-        ));
-    }
-    if error.reason.as_deref() != Some("devtools") {
-        return Err(format!(
-            "devtools answered with reason {:?}, not devtools",
-            error.reason
-        ));
-    }
-    if !error.message.contains("devtools") {
-        return Err(format!(
-            "devtools's sentence does not name devtools: {}",
-            error.message
-        ));
+        .map_err(|error| format!("devtools failed: {error:?}"))?;
+    if answer != serde_json::json!({}) {
+        return Err(format!("devtools answered {answer}, not an empty object"));
     }
 
     // M7-03 (#10): the page's accessibility tree reaches the core's command.
@@ -333,7 +317,7 @@ fn check(engine: ChromiumEngine) -> Result<(), String> {
         .destroy(&serde_json::json!({ "view": view }))
         .map_err(|error| format!("destroying {view}: {error:?}"))?;
     println!(
-        "view.command save-page wrote {} bytes of PDF and a {} by {} BMP, devtools refused by name, accessibility-tree carried the page's heading, and permission was accepted",
+        "view.command save-page wrote {} bytes of PDF and a {} by {} BMP, devtools opened, accessibility-tree carried the page's heading, and permission was accepted",
         pdf_bytes.len(),
         width,
         height

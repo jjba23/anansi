@@ -83,7 +83,7 @@ use std::time::{Duration, Instant};
 use anansi_chrome::window::WINDOW_TITLE;
 use anansi_chrome::{
     ChromeState, ChromeWindow, Faces, KeyClaims, PageEvent, PageFrame, PageInput, Pane, Prompt,
-    PromptRow, WhichKey, WhichKeyRow, WindowInput, WindowState,
+    PromptAnchor, PromptRow, WhichKey, WhichKeyRow, WindowInput, WindowState,
 };
 use anansi_view::{
     FrameSerial, ImeEvent, KeyState, LoadState, Modifiers, Point, PointerAction, PointerButton,
@@ -417,6 +417,7 @@ fn run() -> Result<(), String> {
             .store(SECOND_VIEW.get(), RIGHT_FRAME, &solid(0, 0, 255, 640, 800))
             .map_err(|error| format!("the right pane's page could not be written: {error}"))?;
         exercise_input(&window, &inputs, &screen)?;
+        exercise_menu_prompt(&window, &inputs)?;
         exercise_prompt(&window, &inputs)?;
         exercise_which_key(&window, &inputs, &screen)?;
         exercise_ime(&window, &inputs, &screen)?;
@@ -527,6 +528,74 @@ fn exercise_input(
 
     let events = collect(inputs, INPUT_QUIET)?;
     prove_input(&events)
+}
+
+/// Show a traditional context menu and drive it with real XTest motion and a click.
+///
+/// The menu is anchored at frame point (100, 100), so its rows lie near the top of
+/// the page area.  The proof scans a short column through the menu: moving over a
+/// row must write `prompt.hover` with that row's id, and a real primary click on
+/// the row must write `prompt.row` with the same id.  A click outside the rows
+/// reaches the page or the chrome and does not end the test process; it writes
+/// `prompt.outside`, which is why the scan stops only when a row is clicked.
+fn exercise_menu_prompt(
+    window: &ChromeWindow,
+    inputs: &Receiver<WindowInput>,
+) -> Result<(), String> {
+    let input = XTest::open(None)?;
+    let menu = Prompt::new(
+        "Context menu",
+        "",
+        0,
+        vec![
+            PromptRow::new("context:first", "First row"),
+            PromptRow::new("context:second", "Second row"),
+        ],
+    )
+    .with_menu(PromptAnchor::new(100, 100));
+    window.show(WindowState::new(
+        ChromeState::mode_line(
+            "https://example.org/",
+            "the menu paths",
+            LoadState::Finished,
+        )
+        .with_prompt(Some(menu)),
+        vec![Pane::new(VIEW, LEFT_RECT, true).showing(Some(THIRD))],
+    ));
+    sleep(Duration::from_millis(300));
+
+    let mut hovered = Vec::new();
+    let mut clicked = None;
+    for y in (110..=210).step_by(4) {
+        input.motion(140, y)?;
+        input.button(1, true)?;
+        input.button(1, false)?;
+        sleep(Duration::from_millis(40));
+        let events = collect_window(inputs, Duration::from_millis(40))?;
+        for event in events {
+            match event {
+                WindowInput::PromptHover(id) => hovered.push(id),
+                WindowInput::PromptRow(id) => clicked = Some((id, y)),
+                _ => {}
+            }
+        }
+        if clicked.is_some() {
+            break;
+        }
+    }
+    let (id, y) = clicked
+        .ok_or_else(|| "a real click never reached a row in the context-menu column".to_owned())?;
+    if id != "context:first" && id != "context:second" {
+        return Err(format!(
+            "a context-menu click ran the unexpected row {id:?}"
+        ));
+    }
+    if !hovered.iter().any(|hovered| hovered == &id) {
+        return Err(format!(
+            "the context-menu click at y={y} ran {id:?}, but pointer motion over its rows wrote {hovered:?}"
+        ));
+    }
+    Ok(())
 }
 
 /// Show a prompt, click one of its rows with a real XTest click, then click the
@@ -1284,6 +1353,7 @@ fn collect(inputs: &Receiver<WindowInput>, patience: Duration) -> Result<Vec<Pag
             // tab proofs collect their own choices through `collect_window`.
             Ok(
                 WindowInput::PromptRow(_)
+                | WindowInput::PromptHover(_)
                 | WindowInput::PromptOutside
                 | WindowInput::TabClick { .. }
                 | WindowInput::Display(_),

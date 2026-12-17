@@ -1736,10 +1736,11 @@ engine never keeps a callback nobody answers."
   "Open the focused page's inspector, or say why this engine has none.
 
 This is the `devtools` command.  The engine either opens its inspector or refuses
-by name: this build's Chromium opens none and exposes no inspector endpoint, so
-the host answers capability-missing with `devtools` as the reason and that
-sentence is this command's refusal.  A refusal a person can read is Section 3.6's
-rule; a key that does nothing would leave them unsure the key arrived.
+by name: Chromium opens CEF's native DevTools window with `ShowDevTools` and
+WebKit shows `WebKitWebInspector`; an adapter without the capability answers
+capability-missing with `devtools` as the reason and that sentence is this
+command's refusal.  A refusal a person can read is Section 3.6's rule; a key that
+does nothing would leave them unsure the key arrived.
 
 @example
 (devtools session)
@@ -2571,8 +2572,11 @@ engine to ask.
 ;; A prompt whose source is ROWS, a procedure of the query that answers the
 ;; rows for it.  Every command below uses this one path, so close, refresh and
 ;; publish cannot drift between commands.
-(define* (show-command-prompt! session title source rows #:key (limit 10))
+(define* (show-command-prompt! session title source rows #:key (limit 10)
+                               (presentation 'prompt) (anchor #f))
   (let ((prompt (make-prompt #:title title #:limit limit)))
+    (unless (eq? presentation 'prompt)
+      (prompt-set-presentation! prompt presentation anchor))
     (prompt-add-source! prompt source
                         (lambda (query deliver) (rows query)))
     (prompt-refresh! prompt)
@@ -2680,16 +2684,17 @@ the browser's composed pages (`anansi:...') have no address to open in a tab."
                                (call-interactively session 'execute-extended-command)))))
     (append target-rows fixed (if new-tab (list new-tab) '()) (list commands))))
 
-(define* (context-menu session #:key link selection)
+(define* (context-menu session #:key link selection anchor)
   "Open the context menu for SESSION's focused page.
 
 This is the `context-menu` command.  A secondary click opens it through the host's
 `view.context-menu` event; `M-x context-menu` opens it from the keyboard.  The
 rows are ordinary commands, so Back, Reload, Find in page, Reader mode and the
 rest run exactly as their keys do.  A LINK under the click and a SELECTION in the
-page become the first rows, because they act on what the person pointed at.  The
-menu is a prompt: typing narrows it, the arrows choose, Return runs, and ESC
-closes it.
+page become the first rows, because they act on what the person pointed at.
+With ANCHOR, an @code{(x . y)} frame point, the prompt is presented as a menu at
+that point; without one it is the ordinary prompt.  The menu rows can always be
+run with the arrows, Return and ESC.
 
 @example
 (context-menu session)
@@ -2697,22 +2702,37 @@ closes it.
   (show-command-prompt! session "Context menu" 'context-menu
                         (lambda (query)
                           (context-menu-actions session #:link link #:selection selection))
-                        #:limit 15))
+                        #:limit 15
+                        #:presentation (if anchor 'menu 'prompt)
+                        #:anchor anchor))
 
-(define* (context-menu-for-view session view #:key link selection)
+(define* (context-menu-for-view session view #:key link selection point)
   "Open SESSION's context menu for the buffer shown in VIEW.
 
 The host's @code{view.context-menu} event names the view the secondary click was in
 and, when the page has them there, the LINK under the point and the SELECTION it
 shows.  A split shows more than one page, so the buffer is focused first (its tab
 becomes active and its pane focused when they were not), then the ordinary
-`context-menu` opens the rows.  An unknown view falls back to the focused page
-rather than refusing the click: the view may have closed between the click and
-the event, and a menu for the page that is there beats no menu."
-  (let ((buffer (session-buffer-for-view session view)))
+`context-menu` opens the rows.  POINT, the click in the view's own coordinates,
+becomes the frame point where a traditional menu opens; with the `context-menu`
+row set to `emacs` the click opens the Vertico-style prompt instead.  An unknown
+view falls back to the focused page rather than refusing the click: the view may
+have closed between the click and the event, and a menu for the page that is
+there beats no menu."
+  (let* ((buffer (session-buffer-for-view session view))
+         (traditional?
+          (eq? (config-value (session-config session) 'context-menu)
+               'traditional))
+         (anchor
+          (and point traditional?
+            (let ((window (window-for-view session view)))
+              (and window
+                (let ((rect (window-rect session window)))
+                  (cons (+ (list-ref rect 0) (car point))
+                        (+ (list-ref rect 1) (cdr point)))))))))
     (when buffer
-      (switch-to-buffer session buffer)))
-  (context-menu session #:link link #:selection selection))
+      (switch-to-buffer session buffer))
+    (context-menu session #:link link #:selection selection #:anchor anchor)))
 
 (define* (session-submit-prompt! session #:key row-id)
   "Run a row of SESSION's open prompt, close it, and return the action's results.
@@ -2737,6 +2757,17 @@ failure."
         (session-close-prompt! session))
       results)))
 
+;; The visible-row index of the row with ID in PROMPT, or #f when it is not in
+;; the window the prompt currently publishes.  Pointer hover names a row by its
+;; core id, the same id a click uses, so a refresh that moved the row cannot
+;; select a different one.
+(define (prompt-visible-row-index prompt id)
+  (let loop ((rows (prompt-rows prompt)) (index 0))
+    (cond
+      [(null? rows) #f]
+      [(equal? id (prompt-row-id (car rows))) index]
+      [else (loop (cdr rows) (+ index 1))])))
+
 ;; Apply one prompt edit the host routed.  KIND is "text" or "key"; a text value
 ;; is appended to what the person has typed, and a key is one of RET, ESC, BS, UP
 ;; and DOWN.  An edit that arrives after the prompt closed is ignored: it lost a
@@ -2752,11 +2783,14 @@ failure."
   "Apply KIND and VALUE to SESSION's open prompt and answer SESSION.
 
 KIND is @code{text} to append VALUE to the prompt's input, @code{key} with
-VALUE one of @code{RET}, @code{ESC}, @code{BS}, @code{UP} or @code{DOWN}, or
-@code{row} with VALUE the id of a visible row.  @code{RET} runs the selected or
-marked rows and closes the prompt; @code{row} runs exactly the row a pointer
-clicked; @code{ESC} closes it; @code{BS} removes one character; the arrows move
-the selection.  A
+VALUE one of @code{RET}, @code{ESC}, @code{BS}, @code{UP} or @code{DOWN},
+@code{row} with VALUE the id of a visible row, or @code{hover} with VALUE the
+id of a visible row of a menu prompt.  @code{RET} runs the selected or marked
+rows and closes the prompt; @code{row} runs exactly the row a pointer clicked;
+@code{hover} moves the selection to the row under the pointer without running
+it; @code{ESC} closes it; @code{BS} removes one character; the arrows move the
+selection.  A menu prompt ignores text and @code{BS}, so typing cannot filter a
+traditional menu away.  A
 session with no open prompt ignores the edit rather than refusing a keystroke that
 raced a close.  The refreshed prompt is published, so the host draws the new rows
 and input from the same value the core will act on.
@@ -2779,8 +2813,9 @@ prompt is edited exactly as it was before M2-04."
         [(eq? prompt (%session-input-prompt session))
          (input-prompt-input! session prompt kind value)]
         [(equal? kind "text")
-         (prompt-set-input! prompt (string-append (prompt-input prompt) value))
-         (publish-prompt! session)]
+         (unless (eq? (prompt-presentation prompt) 'menu)
+           (prompt-set-input! prompt (string-append (prompt-input prompt) value))
+           (publish-prompt! session))]
         [(equal? kind "key")
          (cond
            [(equal? value "RET")
@@ -2800,11 +2835,12 @@ prompt is edited exactly as it was before M2-04."
                    (lambda (key . arguments) #f))]
            [(equal? value "ESC") (session-close-prompt! session)]
            [(equal? value "BS")
-            (let ((input (prompt-input prompt)))
-              (unless (string-null? input)
-                (prompt-set-input! prompt
-                                   (substring input 0 (- (string-length input) 1)))
-                (publish-prompt! session)))]
+            (unless (eq? (prompt-presentation prompt) 'menu)
+              (let ((input (prompt-input prompt)))
+                (unless (string-null? input)
+                  (prompt-set-input! prompt
+                                     (substring input 0 (- (string-length input) 1)))
+                  (publish-prompt! session))))]
            [(equal? value "UP")
             (prompt-previous! prompt)
             (publish-prompt! session)]
@@ -2812,6 +2848,12 @@ prompt is edited exactly as it was before M2-04."
             (prompt-next! prompt)
             (publish-prompt! session)]
            [else #f])]
+        [(equal? kind "hover")
+         (when (eq? (prompt-presentation prompt) 'menu)
+           (let ((index (prompt-visible-row-index prompt value)))
+             (when index
+               (prompt-select! prompt index)
+               (publish-prompt! session))))]
         [(equal? kind "row")
          (catch 'prompt-error
                 (lambda ()

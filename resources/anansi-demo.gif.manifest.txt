@@ -1,10 +1,10 @@
 anansi demo gif
 ================
 output: resources/anansi-demo.gif
-sha256: b070c47cbafa3a78902b1a15da05e06362287b90702d65224a81cb3789610579
-bytes: 1179708
-scenes: 20
-duration-seconds: 34.6
+sha256: eb7a90533bdb59068a7263b3465b4cf9a0b26fe4602c09c62a9c0b81dec3e958
+bytes: 1531139
+scenes: 24
+duration-seconds: 42.3
 film:
   scene 01  the start page (2.0s)
   scene 02  which-key: what C-x leads to (1.6s)
@@ -12,20 +12,24 @@ film:
   scene 04  M-x, every command (1.2s)
   scene 05  M-x, narrowed to the independent-buffer commands (1.6s)
   scene 06  the config file (1.9s)
-  scene 07  the settings, in a child tab (1.9s)
-  scene 08  a split: one buffer in two panes (1.5s)
-  scene 09  independent: navigating forked a new buffer (2.2s)
-  scene 10  C-x o: the other pane has the keyboard (1.4s)
-  scene 11  C-x 4 n: a fresh buffer in this pane (1.8s)
-  scene 12  C-x 4 b: choose any buffer for this pane (1.8s)
-  scene 13  a pane pointed at another tab's buffer (1.9s)
-  scene 14  open-url-new-buffer: a URL in a new buffer (1.9s)
-  scene 15  zoom, 160% (1.4s)
-  scene 16  the visit tree (1.5s)
-  scene 17  find in page (1.5s)
-  scene 18  the config reloaded: light theme, strip left (2.0s)
-  scene 19  the parent tab, reloaded in the new layout (1.7s)
-  scene 20  the second tab's independent buffers, kept (2.0s)
+  scene 07  right click: a traditional menu at the pointer (1.9s)
+  scene 08  the settings, in a child tab (1.9s)
+  scene 09  a split: one buffer in two panes (1.5s)
+  scene 10  independent: navigating forked a new buffer (2.2s)
+  scene 11  C-x o: the other pane has the keyboard (1.4s)
+  scene 12  C-x 4 n: a fresh buffer in this pane (1.8s)
+  scene 13  C-x 4 b: choose any buffer for this pane (1.8s)
+  scene 14  a pane pointed at another tab's buffer (1.9s)
+  scene 15  open-url-new-buffer: a URL in a new buffer (1.9s)
+  scene 16  zoom, 160% (1.4s)
+  scene 17  the visit tree (1.5s)
+  scene 18  find in page (1.5s)
+  scene 19  the config reloaded: light theme, strip left (2.0s)
+  scene 20  the parent tab, reloaded in the new layout (1.7s)
+  scene 21  right click, emacs style: the Vertico prompt (1.9s)
+  scene 22  the second tab's independent buffers, kept (2.0s)
+  scene 23  M-x devtools (1.4s)
+  scene 24  M-x devtools: Chrome DevTools for the page (2.5s)
   (frames are kept under reports/demo-gif)
 engine: chromium
 frame-rate: 12
@@ -33,10 +37,10 @@ gif-width: 960
 window: 1280x1080+0,0
 display: :160
 script: scripts/demo-gif.scm
-script-sha256: 440aeb063b4b6c66cd8eb2f503262db296091167951a5b58b15578c79880a0b1
+script-sha256: 72b0f56fd81e9a303007e0a11c851baacbd52a4cd414237358783f43241a396d
 config: reports/demo-gif/config.scm
-config-sha256: 589121573817c8b6d824a333b38788e21aaa4decff508758a45f18e0ed5d3f70
-git-commit: fa30bb48e04e2408c834baf4c14145a2c115bcd5
+config-sha256: 4ae7423f4adda0bac96a040af4fe2c6f130d20f91dd8e2fc7c0f84db9c545ecb
+git-commit: 321861f90a0b1d920158a913a4170258a650efc6
 
 git-status: dirty
 tools:
@@ -44,4 +48,4 @@ tools:
   maak: maak 1.6.8
   ffmpeg: ffmpeg version 6.1.6 Copyright (c) 2000-2026 the FFmpeg developers
   xdotool: xdotool version 4.20260303.1
-  xvfb: /gnu/store/n8azg5mz2k1zqmmf0m72xqryig3cl8zn-xorg-server-21.1.26/bin/Xvfb
+  xvfb: /gnu/store/799wfg857mllprz5zjnrjjm81dicy0cp-profile/bin/Xvfb
