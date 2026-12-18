@@ -4,7 +4,7 @@
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 //! What the composited backend does with the frames and rectangles it is given, asserted
-//! against the scripted double rather than against a browser (README.md, Section 9:
+//! against the scripted double rather than against a browser (README.md, the testing and CI chapter:
 //! engine tests assert semantics, not pixels).
 //!
 //! `view-native/tests/harness.rs` proves the pair; these are the claims that hold only on

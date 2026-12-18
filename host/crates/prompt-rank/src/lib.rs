@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! Fuzzy ranking for prompt rows (README.md, Section 7.3; task M2-02).
+//! Fuzzy ranking for prompt rows (README.md, compiled policy; task M2-02).
 //!
 //! The scorer is a port of `hittir`'s `src/fuzzy.rs` (MIT, same author), with
 //! its six tests.  It deliberately keeps that scorer's rules rather than

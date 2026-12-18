@@ -3,7 +3,7 @@
 - Status: accepted
 - Date: 2026-12-18
 - Milestone: documentation (the demo film; follows ADR-070)
-- Related: ADR-070 (the film drives either engine), ADR-026 (the release ritual), README.md Section 1 (the film is the first thing a reader sees)
+- Related: ADR-070 (the film drives either engine), ADR-026 (the release ritual), README.md the vision and design (the film is the first thing a reader sees)
 
 ## Context
 
@@ -123,6 +123,27 @@ which is what keeps it deterministic and reviewable.  The `<video>` is raw HTML
 in a `#+begin_html` block: a reader that keeps HTML plays it, one that does not
 ignores the block, so the figure links both files in plain Org markup underneath
 it as well.
+
+## Update 2026-12-18: the README's figure is the GIF, and it plays
+
+The decision above had the README's figure embed `resources/anansi-demo.mp4` in
+a raw `<video>` tag.  On GitHub that tag is stripped by the Markdown
+sanitizer: the rendered README showed the caption and the links and no film at
+all (seen in the front page on 2026-12-18), so the "one reader that plays it"
+in the consequences was the one reader the project's front page is not.
+
+The figure is now the animated GIF, in Markdown image syntax, linking the long
+film:
+
+```markdown
+[![anansi's window in motion: the short film](resources/anansi-demo.gif)](resources/anansi-demo.mp4)
+```
+
+An animated image is what every Markdown renderer plays inline -- a forge's
+sanitizer keeps `![]()`, and a checkout's viewer shows it too -- and clicking it
+opens the H.264 film with all forty scenes.  Both files stay published; the
+link line under the caption names the MP4, the GIF, a feature clip and the
+manual.  Nothing else in the two cuts or the `maak` tasks changes.
 
 ## Update 2026-12-18: live sites, motion, and a clip per feature
 

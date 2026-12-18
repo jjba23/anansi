@@ -34,10 +34,10 @@
 //!   that buffer).  [`Buffer`] is the type that makes the second half
 //!   impossible to forget, and `free` is declared here rather than pulled in
 //!   from the `libc` crate because it is the only C function this crate needs
-//!   (README.md, Section 16, rule 5).
+//!   (README.md, the guile-safe rules, rule 5).
 //! - *The exceptions.*  A libguile call that can raise is run through
 //!   `scm_internal_catch` by [`guarded`], so a Scheme exception becomes an
-//!   [`Error::Raised`] and never unwinds through Rust (README.md, Section 16,
+//!   [`Error::Raised`] and never unwinds through Rust (README.md, the guile-safe rules,
 //!   rule 3).
 //!
 //! # Why the raising calls are an enum and not a closure
@@ -56,7 +56,7 @@
 //! until it returns, holding values borrowed from a [`Root`](crate::Root) (or from
 //! a live stack local of the caller) for exactly that long.  The rule that
 //! nothing in anansi stores a Guile value in a Rust struct (README.md,
-//! Section 16, rule 2) is about values that outlive the call that produced them,
+//! The guile-safe rules, rule 2) is about values that outlive the call that produced them,
 //! and the guard in `runtime.rs` is the only type that does that.
 
 use std::ffi::{c_char, c_void};
@@ -86,7 +86,7 @@ impl Scm {
     ///
     /// Guile's own identity test (`scm_is_eq`) compares these words, which is
     /// how `#t`, `#f` and the empty list are recognised: by the word the
-    /// interpreter handed back, never by a C zero (README.md, Section 16,
+    /// interpreter handed back, never by a C zero (README.md, the guile-safe rules,
     /// rule 7).
     pub(crate) fn bits(self) -> usize {
         self.0 as usize
@@ -122,7 +122,7 @@ mod raw {
         // `LC_ALL=C`.  The string form is reached through
         // `scm_from_utf8_stringn`, which is the UTF-8 API with a length, so
         // evaluation is UTF-8 whatever the process's locale says (README.md,
-        // Section 16, rule 9).  The ABI test's Japanese case is what caught
+        // The guile-safe rules, rule 9).  The ABI test's Japanese case is what caught
         // this.
         pub(crate) fn scm_eval_string(source: Scm) -> Scm;
         pub(crate) fn scm_call_n(procedure: Scm, arguments: *mut Scm, count: usize) -> Scm;
@@ -231,7 +231,7 @@ pub(crate) fn collect() {
 /// that string.  Passing the bytes straight to libguile's own entry point would
 /// decode them in the process's locale, which is the wrong answer for a `&str`
 /// that is already UTF-8 by type; going through the string keeps evaluation
-/// locale-independent (README.md, Section 16, rule 9).
+/// locale-independent (README.md, the guile-safe rules, rule 9).
 pub(crate) fn eval(source: &str) -> Scm {
     let source = from_utf8(source);
 
@@ -271,7 +271,7 @@ pub(crate) fn public_ref(module: Scm, name: Scm) -> Scm {
 /// A public reference can answer a sentinel -- Guile's undefined value -- for a
 /// binding that has none, and passing that to `scm_call_n` would be a crash on
 /// whatever thread asked.  Checking with this instead of assuming the reference
-/// worked is README.md, Section 16, rule 4.
+/// worked is README.md, the guile-safe rules, rule 4.
 pub(crate) fn procedure_p(value: Scm) -> Scm {
     // SAFETY: `scm_procedure_p` inspects any value and has no side effects.
     unsafe { raw::scm_procedure_p(value) }
@@ -293,7 +293,7 @@ pub(crate) fn call_n(procedure: Scm, arguments: &mut [Scm]) -> Scm {
 ///
 /// Guile copies the bytes into a fresh Scheme string, so the borrow ends here
 /// and the copy belongs to Guile's collector.  The length is passed explicitly,
-/// so a string with an interior NUL survives (README.md, Section 16, rule 9).
+/// so a string with an interior NUL survives (README.md, the guile-safe rules, rule 9).
 pub(crate) fn from_utf8(text: &str) -> Scm {
     // SAFETY: `text`'s bytes are valid UTF-8 for `text.len()` bytes and outlive
     // the call; libguile copies them before returning.
@@ -354,7 +354,7 @@ impl Drop for Buffer {
 ///
 /// The caller checks that the value is a string first.  The UTF-8 API with an
 /// explicit length is used, never the locale API: a configuration file is
-/// UTF-8 whatever the process's locale says (README.md, Section 16, rule 9).
+/// UTF-8 whatever the process's locale says (README.md, the guile-safe rules, rule 9).
 pub(crate) fn text(value: Scm) -> Result<String, Error> {
     let mut length = 0usize;
 
@@ -689,7 +689,7 @@ fn describe_exception(describe: Scm, key: Scm, arguments: Scm) -> (String, Strin
 /// an [`Error::Raised`].
 ///
 /// `truth` is the interpreter's `#t`, which as a catch tag means "every
-/// exception" (README.md, Section 16, rule 3); `falsity` is its `#f`, which a
+/// exception" (README.md, the guile-safe rules, rule 3); `falsity` is its `#f`, which a
 /// handler has to answer with; `describe` is the procedure that turns a key and
 /// its arguments into text, or `None` while the runtime is still being built and
 /// that procedure does not exist yet.

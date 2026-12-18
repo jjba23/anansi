@@ -5,7 +5,7 @@
 
 ;; The spec of the value M0-07 asks for: a buffer as an id, a URL, a title, a
 ;; load state, an engine, its own variables and a reserved visit cursor
-;; (README.md, Section 4.2).
+;; (README.md, the object model).
 ;;
 ;; Every property here is about a value, so this file needs no socket, no thread
 ;; and no fixture: a buffer that cannot be built and looked at in three lines is
@@ -17,7 +17,7 @@
 ;;
 ;; M1-01 moved the engine view handle out of the buffer and onto the window: a
 ;; buffer may be shown in more than one window and each pane needs a view of its
-;; own (Section 4.6), so a buffer is content and nothing else.  The properties at
+;; own (the tabs), so a buffer is content and nothing else.  The properties at
 ;; the end say so in the only way a record can: the export list has no
 ;; `buffer-view' and no `set-buffer-view!' any more, and the spec of
 ;; `(anansi window)' is where the handle is proved.

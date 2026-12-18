@@ -3,7 +3,7 @@
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; URL-versus-search for the prompt commands (README.md, Section 4.5; task
+;; URL-versus-search for the prompt commands (README.md, the trees; task
 ;; M2-03).
 ;;
 ;; The sibling `lenkesamler' library owns this question for the browser as a
@@ -249,7 +249,7 @@ that did nothing and said it had.
 ;; M4-01 pins lenkesamler and M4-05/M4-06 consume its bookmark model, its
 ;; renderers and its importers.  The core's own representation is the DSL itself
 ;; -- `(dir "Name" child ...)' and `(url "link" #:name "..." #:added "..." #:tags
-;; (tag ...))' -- because that is the form Section 4.5 calls canonical: a datum
+;; (tag ...))' -- because that is the form the trees call canonical: a datum
 ;; that reads, writes and diffs, and that lenkesamler already parses.
 ;;
 ;; When the pinned sibling is on the load path every one of these procedures
@@ -345,7 +345,7 @@ export or render every output mode, and it says so by name instead of guessing.
     [(url-datum? value)
      ;; The tail is the keyword arguments `url' understands, and the three names
      ;; are the ones the file format has: a fourth would be an anansi-only key,
-     ;; which Section 18's rule 4 refuses.
+     ;; which the sibling rules' rule 4 refuses.
      (let loop ((rest (cddr value)))
        (unless (null? rest)
          (unless (and (keyword? (car rest)) (pair? (cdr rest)))
@@ -371,7 +371,7 @@ A bookmark is a folder, @code{(dir \"Name\" child ...)}, or a link,
 @code{(url \"link\" #:name \"...\" #:added \"...\" #:tags (tag ...))}.  The
 question is asked of a value the core built or read, and the three keyword names
 are the whole vocabulary: an anansi-only key would make the file no longer
-lenkesamler's (Section 18, rule 4)."
+lenkesamler's (the sibling rules, rule 4)."
   (and (or (dir-datum? value) (url-datum? value))
     (false-if-exception (validate-datum 'bookmark-datum? value))
     #t))

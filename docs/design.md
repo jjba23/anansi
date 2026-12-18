@@ -1,13 +1,13 @@
 # anansi — Vision and design: a Lisp machine for the web
 
-*Section 1 of the anansi spec*
+*The vision and design of the anansi spec*
 
-> This is part of the anansi spec, whose entry point is [the README](../README.md).  Section
-> numbers are stable and are what the source tree cites (a comment that says
-> "README.md, Section 5.3" means the IPC subsection, wherever it is); the
-> documentation map in the README says which file holds which section.
+> This is part of the anansi spec, whose entry point is [the README](../README.md).  The
+> documentation map in the README says which chapter holds what; when the source
+> names a chapter's heading -- "the IPC", "the object model" -- it means that
+> chapter, wherever it now lives.
 
-# 1. What we are building
+# What we are building
 
 anansi is a keyboard-driven browser for people who want to **operate** the web.
 A real engine renders the page — Chromium through CEF, WebKit through
@@ -27,7 +27,7 @@ person can read, copy and rewrite while the browser runs.  The engine is a
 replaceable component behind a contract; the browser's behaviour — its trees,
 its keys, its history, its data — belongs to the person using it.
 
-## 1.1 The engine portfolio (fixed for 1.0)
+## The engine portfolio (fixed for 1.0)
 
 | Engine | Embedding | Status | Milestone |
 | --- | --- | --- | --- |
@@ -73,7 +73,7 @@ Hard constraints:
   and the crawl.  Both are pinned by tag, reached only through
   `anansi/internal/*` wrappers, and never re-exported by `anansi/api`.
 
-## 1.2 A session, concretely
+## A session, concretely
 
 - You start `anansi`.  The launcher starts the host and the core as siblings,
   and the window appears without waiting for a page.
@@ -130,7 +130,7 @@ Hard constraints:
   while trackpad gestures and modified wheels keep the engine's own path
   (ADR-087).
 
-**What runs today (v1.1.16).**  The whole pipeline runs with a scripted engine
+**What runs today (v1.1.17).**  The whole pipeline runs with a scripted engine
 and no browser (`maak demo`), with real Chromium through CEF (`maak cef`,
 and, since M8-06 made the pinned distribution a package (ADR-088), from an
 installed `anansi` with no cache at all,
@@ -157,10 +157,10 @@ version, and `editors/emacs/` reading the session state and running commands by
 name, proved without a core by `maak emacs`.
 
 The rest of this chapter is the target the milestones hold us to, not a claim
-that every line of it exists yet.  What is missing is named in Section 1.5
-and in the issues, not left implicit.
+that every line of it exists yet.  What is missing is named in the section on
+where anansi stands and in the issues, not left implicit.
 
-## 1.3 Non-goals
+## Non-goals
 
 - Gecko support, and any design that would need it.
 - A compositor (nested or otherwise), or stock-system-browser-as-primary.
@@ -194,7 +194,7 @@ and in the issues, not left implicit.
 - Automatic tab grouping heuristics.  A mode may group; the browser does not
   rearrange a user's tabs by itself.
 
-## 1.4 Success criteria for 1.0
+## Success criteria for 1.0
 
 - Daily driving on Hacker News, GitHub, YouTube, Google Docs (view),
   Wikipedia, a bank and a webmail: video plays, forms submit, IME works,
@@ -231,7 +231,7 @@ and in the issues, not left implicit.
   and `anansi --doctor` from a package (Guix, Nix and a distribution
   repository package), with one version number checked across the tree.
 
-## 1.5 Where anansi stands at v1.1.0
+## Where anansi stands at v1.1.0
 
 **The spine works.**  The launcher starts a Guile 3 core and a Rust host as
 siblings (ADR-043); the core owns buffers, windows, frames, tabs, workspaces,
@@ -246,15 +246,15 @@ bundle; budgets gate the host seams; the release ritual produces reproducible
 artifacts and an SBOM; and the tree installs from Guix and Nix.
 
 **The engine story is real, and honest.**  Chromium through CEF is the required
-engine on Linux and answers Section 3.6's matrix row by row with tests and
+engine on Linux and answers the engine capability matrix row by row with tests and
 evidence; its only remaining named gap is document-start preloads, its devtools
 are `yes` since `v1.1.11` (CEF's `ShowDevTools` window, ADR-086), its permission
 request path is `yes` since `v1.1.7` (M6-01c, #30) and its page accessibility
 tree is `yes` since `v1.1.8` (CEF's accessibility handler, ADR-081).  WebKitGTK 6.0 is the supported second engine on
 Linux: an in-process GTK 4 view whose frames reach the window on the page surface
 (ADR-064) when there is no window, and a `WebKitWebView` in the chrome window's
-own page area when there is one (ADR-080); per-view sessions; and a Section 3.6
-audit of its own — devtools, permissions, document-start preloads, print (BMP
+own page area when there is one (ADR-080); per-view sessions; and a capability-
+matrix audit of its own — devtools, permissions, document-start preloads, print (BMP
 and headless PDF) and the page's accessibility tree (read from the session's
 AT-SPI bus, ADR-067) are `yes`; navigation and request rules are `negotiated`,
 the latter because only block is applied and it must name the host (ADR-068).  Both engines are driven by
@@ -302,7 +302,7 @@ implements it with `WebKitUserScript` at document start.
   presets land beside it: `chromium`, `webkit`, `servo` and `all-engines` pick
   what a build carries, and the default carries none.
 
-## 1.6 The next slices, in order
+## The next slices, in order
 
 The task list lives in GitHub issues, each with a scope and a "done when";
 this is the order the tree expects them to be taken.  One task is one branch

@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! The REPL's client (task M3-07, README.md, Section 4.8).
+//! The REPL's client (task M3-07, README.md, the REPL).
 //!
 //! The core's half is `(anansi repl)`: a Unix socket in the runtime directory,
 //! mode 0600, that answers one line of JSON per line of Scheme.  This module is the

@@ -4,7 +4,7 @@
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 ;; The prompt buffer: rows offered by named sources, filtered by what the user
-;; has typed, selected, marked and acted on (README.md, Section 4.2; task
+;; has typed, selected, marked and acted on (README.md, the object model; task
 ;; M2-01).
 ;;
 ;; A prompt is a value the core composes and the chrome draws.  It owns no

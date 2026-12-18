@@ -3,8 +3,8 @@
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; Faces: what the chrome's text looks like, as values (README.md, Section
-;; 3.4; the Emacs idea the manual borrows).
+;; Faces: what the chrome's text looks like, as values (README.md, the chrome state; the Emacs
+;; idea the manual borrows).
 ;;
 ;; A face is a name, a documentation paragraph, the CSS class a renderer draws
 ;; it with, and two attribute sets -- one for the light theme and one for the

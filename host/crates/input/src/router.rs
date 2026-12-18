@@ -1,11 +1,11 @@
-// anansi-input -- the routing table of README.md, Section 5.4.
+// anansi-input -- the routing table of README.md, the key routing.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 //! Where one key goes, and what the host remembers between two keys.
 //!
-//! Section 5.4's table, in full, is this module:
+//! The key routing's table, in full, is this module:
 //!
 //! | Focus / mode             | Key                     | Goes to            |
 //! | ------------------------ | ----------------------- | ------------------ |
@@ -46,13 +46,13 @@ use crate::snapshot::Snapshot;
 
 /// Which part of the window has the keyboard.
 ///
-/// Two, because Section 5.4 has two: the chrome (a prompt, the echo line, the tab
+/// Two, because the key routing has two: the chrome (a prompt, the echo line, the tab
 /// strip) and the engine.  A focus the host does not have is not a focus the table
 /// can route, and inventing a third row here would be inventing policy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Focus {
     /// A prompt, the echo line or the tab strip has the key.  It reaches the core
-    /// through the chrome, which is what Section 5.4's first row says.
+    /// through the chrome, which is what the key routing's first row says.
     Chrome,
     /// A page has the key.
     Engine,
@@ -77,7 +77,7 @@ impl std::fmt::Display for Focus {
 
 /// The engine-side mode a key arrives in.
 ///
-/// The three names are Section 5.4's and the core's `keymap-snapshot`': `insert` is a
+/// The three names are the key routing's and the core's `keymap-snapshot`': `insert` is a
 /// page the user is typing into, `normal` is the browser's grammar, and `passthrough`
 /// is a page the user has handed the keyboard to.  Which one a view is in is the
 /// engine's report, not this crate's opinion.
@@ -128,7 +128,7 @@ impl std::fmt::Display for EngineMode {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Route {
     /// The chrome or a prompt has the key, and the chrome turns it into a core
-    /// command (Section 5.4's first row).
+    /// command (the key routing's first row).
     Chrome,
     /// The core's grammar claimed the chord: send a command event naming `command`.
     Command {
@@ -180,7 +180,7 @@ impl std::fmt::Display for Route {
 /// The routing table, with the one piece of state the table needs.
 ///
 /// A router is built from a validated [`Snapshot`] and lives as long as the keymap it
-/// came from: the core pushes a new snapshot on every change (Section 5.4), so a new
+/// came from: the core pushes a new snapshot on every change (the key routing), so a new
 /// snapshot is a new router and the pending sequence it inherited is gone -- which is
 /// right, because a prefix half-typed against the old grammar has no meaning in the
 /// new one.
@@ -339,7 +339,7 @@ impl Router {
         claimed.into_iter().collect()
     }
 
-    /// Route a pointer or a wheel event: Section 5.4's last row, which is always the
+    /// Route a pointer or a wheel event: the key routing's last row, which is always the
     /// engine.
     ///
     /// It takes nothing and is a method so that the caller does not have to know that

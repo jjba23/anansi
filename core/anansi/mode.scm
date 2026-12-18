@@ -3,11 +3,11 @@
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; Modes: a file that adds behaviour to a buffer (README.md, Sections 4.2 and
+;; Modes: a file that adds behaviour to a buffer (README.md, the object model and
 ;; 4.9; task M3-01).
 ;;
 ;; A mode is what makes this browser programmable instead of configurable.  The
-;; design's one sentence about it (Section 4.2) describes a class with slots,
+;; design's one sentence about it (the object model) describes a class with slots,
 ;; =enable=/=disable= generics, a keymap, declared events and declared
 ;; capabilities, and says that "modes compose in priority order; =describe-mode=
 ;; reports conflicts".  This module keeps that shape without the class: a mode
@@ -29,13 +29,14 @@
 ;;                 registry, and declaring them is how M3-06's policy bundle can keep
 ;;                 forwarding only what somebody is listening to;
 ;;   capabilities  what the mode may ask the platform for (`network',
-;;                 `filesystem', `clipboard', ...; M3-06 and Section 9), declared
+;;                 `filesystem', `clipboard', ...; M3-06 and the testing and CI chapter),
+;; declared
 ;;                 so `describe-mode' can show them and `--dump-policy' can
 ;;                 account for them;
 ;;   intercept     the request rules the mode compiles into the policy bundle's
 ;;                 `intercept' section (M3-08): a blocklist entry, an upgrade from
 ;;                 http to https, or a header rewrite (M6-01b).  The host applies
-;;                 them; no request crosses into Lisp (Section 7.3);
+;;                 them; no request crosses into Lisp (compiled policy);
 ;;   content       the sheets and scripts the mode compiles into the bundle's
 ;;                 `content' section (M3-08): user CSS, the dark sheet, or a
 ;;                 script.  They are data for the same reason: a page's content
@@ -70,7 +71,7 @@
 ;; report says which one lost.
 ;;
 ;; *Why the composed keymap is rebuilt rather than patched.*  The host routes one
-;; snapshot (Section 5.4), and a snapshot with a prefix relation in it would make
+;; snapshot (the key routing), and a snapshot with a prefix relation in it would make
 ;; the host guess whether a keystroke is waiting or done.  So composition computes
 ;; the final binding list first -- dropping every lower binding a higher one
 ;; shadows, including the ones that only stand in a prefix relation -- and only
@@ -155,8 +156,9 @@
     (refuse procedure "a mode's ~a names something twice: ~s" slot value))
   value)
 
-;; The five capabilities a mode may declare (docs/quality.md Section 8; M7-06's
-;; R-3).  A closed vocabulary: a declaration is what the core prompts for and a
+;; The five capabilities a mode may declare (the security and privacy chapter
+;; in `docs/quality.md`; M7-06's R-3).  A closed vocabulary: a declaration is what the core
+;; prompts for and a
 ;; person grants, so a name nobody can grant -- a typo, or a word from a later
 ;; release -- would be a capability that is silently never asked about.  The list
 ;; is the one the security chapter and the mode docstrings already name, spelled
@@ -166,7 +168,7 @@
 (define (mode-capability-vocabulary)
   "Return the capabilities a mode may declare, as a list of symbols.
 
-It is the closed vocabulary of `docs/quality.md' Section 8 and
+It is the closed vocabulary of `docs/quality.md' the security and privacy chapter and
 `docs/security.md': @code{network}, @code{filesystem}, @code{clipboard},
 @code{page-write} and @code{process}.  `make-mode' refuses a capability outside
 it by name, and the grant a person gives is asked for by one of these words.
@@ -206,7 +208,7 @@ it by name, and the grant a person gives is asked for by one of these words.
 ;; A rule is an alist with string keys and string values, because it becomes one
 ;; JSON object in the policy bundle and the bundle is data the host executes.  A
 ;; symbol key would encode as a string the host never asked for, and a procedure
-;; in a rule would be Scheme on a request path -- the one thing Section 7.3
+;; in a rule would be Scheme on a request path -- the one thing compiled policy
 ;; forbids.
 ;;
 ;; The shapes are closed on purpose.  An action the host does not implement is a
@@ -403,7 +405,7 @@ it by name, and the grant a person gives is asked for by one of these words.
 
 ;; ====== The record ======
 
-;; One mode, with the slots Section 4.2 gives it.  The field getters carry a `%'
+;; One mode, with the slots the object model gives it.  The field getters carry a `%'
 ;; so that every export below is a documented procedure of this module's own, and
 ;; the callbacks are readers like every other slot: `enable-mode' calls them, a
 ;; mode's author writes them, and nothing else needs to run one behind the
@@ -447,7 +449,7 @@ builds one with `make-keymap' and `define-key', exactly as a user would.
 @var{priority} is a whole number, and the higher it is the later the mode's
 bindings are laid over the layers below it -- which is how two modes that claim
 one key resolve, and why @code{describe-modes} can say which one lost.
-@var{events} and @var{capabilities} are the declarations Section 4.2 gives a mode:
+@var{events} and @var{capabilities} are the declarations the object model gives a mode:
 the events it wants delivered and what it may ask the platform for.
 
 @var{intercept} and @var{content} are the rules the mode compiles into the
@@ -573,7 +575,8 @@ a mode touches."
   "Return the capabilities @var{mode} declares, as a list of symbols.
 
 They are what the mode may ask the platform for -- @code{network},
-@code{filesystem}, @code{clipboard} and the rest of Section 9's table -- and they
+@code{filesystem}, @code{clipboard} and the rest of the testing and CI chapter's table -- and
+they
 are declared rather than discovered so that a policy bundle (M3-06) and a user
 reading `describe-mode' can account for them."
   (%mode-capabilities mode))
@@ -770,7 +773,7 @@ list, so a caller may sort or filter it without changing the registry."
 
 ;; Whether LEFT is a strict prefix of RIGHT, both canonical strings: `"C-x"` is a
 ;; strict prefix of `"C-x C-f"`, and neither is of `"C-x C-f"` itself.  The host's
-;; prefix state machine reads exactly this relation (Section 5.4), which is why the
+;; prefix state machine reads exactly this relation (the key routing), which is why the
 ;; composed map may not hold both.
 (define (strict-prefix? left right)
   (let ((short (parse-key-sequence left))

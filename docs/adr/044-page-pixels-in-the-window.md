@@ -128,7 +128,7 @@ find:
 
 ## Where the texture backend now lives, and where it does not
 
-ADR-034 and README.md Section 3.3 name `anansi-view-texture` as the `texture`
+ADR-034 and README.md the display backends name `anansi-view-texture` as the `texture`
 backend, and that crate is still a recording seam whose TODO says the real body is
 unwritten. This decision does not implement `TextureBackend`, and it does not make the
 window use it: ADR-043 put the display in another process, and a `ViewBackend` is an

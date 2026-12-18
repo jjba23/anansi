@@ -4,20 +4,20 @@
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 //! Serve mode: the `anansi-host` program as the IPC server the core connects
-//! to (README.md, Section 5.3, and task M0-02 in Section 11).
+//! to (README.md, the IPC, and task M0-02 in the roadmap).
 //!
 //! The host owns the socket.  It binds it at the path the launcher put in
 //! `ANANSI_IPC_SOCKET`, it accepts exactly one core, it answers that core's
 //! requests, it applies the events that core sends, and it stops when the core says
 //! `quit` or goes away.  v0 has one connection, because one launcher starts one core
-//! and one host (Section 3.2).
+//! and one host (the processes).
 //!
 //! # Both directions, and which of them is answered
 //!
 //! A request is answered; an event is not.  The core states two things rather than
 //! asking for them -- where a view sits (`view.show`) and which view the keyboard
 //! belongs to (`view.focus`), because a frame's layout and its focused window are
-//! core state (README.md, Section 4.2, M1-01) -- and those arrive as events, carry
+//! core state (README.md, the object model, M1-01) -- and those arrive as events, carry
 //! no id, and are handed to [`Browser::apply_event`] (see [`crate::browser`]).  The
 //! connection keeps serving after one, so a session that stated a layout still has
 //! its requests answered.
@@ -108,7 +108,7 @@ use crate::store::Index;
 /// (`core/anansi/core.scm`): a peer that cannot agree on a protocol version
 /// in five seconds is not going to agree later, and a host that waits forever
 /// behind a window that will never appear is worse than one that reports the
-/// failure and lets the launcher decide what comes next (Section 6.5).
+/// failure and lets the launcher decide what comes next (the failure model).
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// How often a windowed session pumps the engine for a new page.
@@ -146,7 +146,7 @@ pub const WINDOW_VARIABLE: &str = "ANANSI_WINDOW";
 ///
 /// The value is compared and not interpreted: `1` is the only yes, because an
 /// environment this process half-understands is a launcher bug and not a request
-/// (Section 6.5).  Only `1` is accepted so that the host and the core, which reads the
+/// (the failure model).  Only `1` is accepted so that the host and the core, which reads the
 /// same variable with the same rule, always make the same decision.
 #[must_use]
 pub fn window_requested() -> bool {

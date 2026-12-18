@@ -46,7 +46,7 @@
 //! extension cannot be typed into; an interpreter that cannot load the core cannot run
 //! the palette; and a checkout whose window program is not built beside the launcher
 //! cannot open one.  Each prints one sentence naming what is missing and exits
-//! successfully, the rule README.md, Section 9 states.  A private display that starts
+//! successfully, the rule README.md, the testing and CI chapter states.  A private display that starts
 //! but never answers, or a session that never reaches its next line, is a failure: that
 //! is the code, not the machine.
 //!

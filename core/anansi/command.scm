@@ -4,16 +4,16 @@
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 ;; The command registry: every user-visible behaviour, named and documented
-;; (README.md, Sections 4.2 and 4.9).
+;; (README.md, the object model and the hackability contract).
 ;;
 ;; A command is four things -- a name, an argument spec, a docstring and an
 ;; implementation -- and one registry powers `M-x`, completion, `describe-*` and
-;; the generated manual (Section 4.2).  M0-07 needs the registry and two commands
+;; the generated manual (the object model).  M0-07 needs the registry and two commands
 ;; in it; `M-x` itself, interactive specs, `describe-command` and the docs gate
 ;; are M1-02, and nothing here guesses at what they will need beyond the four
 ;; slots every one of them reads.
 ;;
-;; *A command without a docstring is refused.*  Section 4.9's item 4 says a
+;; *A command without a docstring is refused.*  The hackability contract's item 4 says a
 ;; command without one fails the docs gate, and a gate is only as good as the
 ;; thing it filters: a registry that accepts an undocumented command is a
 ;; registry that will ship one, because the gate can only refuse what the
@@ -37,8 +37,8 @@
 ;;
 ;; *M1-02 adds a second list: the interactive spec.*  Where the argument spec is
 ;; what the implementation takes, the interactive spec is what a user is *asked*
-;; for when the command is reached from `M-x' or from a key binding (Section
-;; 5.4).  Its entries are kinds -- `url' for `open-url', `number' for `zoom' and
+;; for when the command is reached from `M-x' or from a key binding (the key routing).  Its
+;; entries are kinds -- `url' for `open-url', `number' for `zoom' and
 ;; `engine' for `switch-engine' -- and the two lists have the same length,
 ;; because the Nth kind is the question whose answer becomes the Nth argument.
 ;; A kind is a way to ask and a way to check an answer, and not a prompt: the
@@ -53,8 +53,8 @@
 ;; tell "not reachable interactively" from "reachable and asks nothing", and
 ;; report a command that takes arguments it never asks for.
 ;;
-;; *The docs gate is a procedure here, not a lint over source text.*  Section
-;; 4.9, item 4 wants a command without a docstring to fail the gate, and item 10
+;; *The docs gate is a procedure here, not a lint over source text.*  The hackability contract,
+;; item 4 wants a command without a docstring to fail the gate, and item 10
 ;; wants the docstrings to *be* the manual.  So the gate reads a live registry
 ;; (`command-documentation-findings'), which is the same data `M-x`,
 ;; `describe-command' and the generated manual read, and it fails on four things
@@ -104,7 +104,7 @@
 
 ;; A docstring has to say something.  The empty string and a line of spaces are
 ;; both "no docstring" written differently, and a registry that accepted them
-;; would be the registry Section 4.9 warns about with extra typing.  Checked
+;; would be the registry the hackability contract warns about with extra typing.  Checked
 ;; character by character rather than with a library call so that the predicate
 ;; has no import of its own to go stale.
 (define (documentation? value)
@@ -192,7 +192,7 @@ This is the check between the prompt and the command: what a prompt answers is a
 string somebody typed, and a command applied to an empty URL would fail a frame
 deeper, with a sentence about a URL instead of a sentence about the question.
 @code{url} is a non-empty string; canonicalisation and the
-scheme-versus-search decision are araneola's and Section 4.5's, not this
+scheme-versus-search decision are araneola's and the trees', not this
 predicate's.  @code{number} is a real number, or a string that `string->number'
 reads as one: a prompt returns text, and the command that asked for a number is
 where its range is checked.  @code{engine} is one of the names
@@ -255,7 +255,7 @@ running host can actually serve is a different question, answered by the host.
 
 ;; ====== The two records ======
 
-;; One command: the five slots Section 4.2 gives it.  The field getters carry a
+;; One command: the five slots the object model gives it.  The field getters carry a
 ;; `%' so that every export below is a documented procedure of this module's own.
 (define-record-type <command>
   (%make-command name arguments documentation interactive implementation)
@@ -317,7 +317,7 @@ names of the arguments the command takes, in the order it takes them, such as
 takes nothing.  @var{documentation} is the docstring, and it is *required*: an
 absent, empty or whitespace-only one is refused here, at definition time,
 because a command without a docstring is a command a user cannot discover
-(Section 4.9, item 4).  @var{implementation} is the procedure that runs it.
+(the hackability contract, item 4).  @var{implementation} is the procedure that runs it.
 
 @var{interactive} is the interactive spec, and it has three shapes.  @code{#f},
 the default, means the command has none: it is reachable from the REPL and from
@@ -387,7 +387,7 @@ answer (completion) or a refusal (`session-dispatch')."
 
 The order is the one the definitions happened in and not the order the alist
 keeps them (newest first): it is the order a human wrote them, which is what a
-generated manual reads (Section 4.4).  `M-x' sorts the commands it shows by
+generated manual reads (the configuration).  `M-x' sorts the commands it shows by
 name.  The result is a fresh list, so a caller may sort or filter it without
 changing the registry."
   (check-registry 'command-registry-commands registry)
@@ -398,7 +398,7 @@ changing the registry."
 
 This is the registry's prefix completion, and it answers *commands* rather than
 names so that a caller can show each one's docstring beside it -- the whole point
-of `M-x' being the same data as the manual (Section 4.2).  `M-x' itself filters
+of `M-x' being the same data as the manual (the object model).  `M-x' itself filters
 by substring over command names and sorts the matches.  The comparison here is a
 case-sensitive prefix on the printed name: fuzzy ranking over a hundred thousand
 rows is M2-02's business in Rust, and a completion here that guessed at it would
@@ -499,7 +499,7 @@ reports are the five ways a registry entry can be undiscoverable:
 - a first line that is not a complete sentence, for the same reason;
 - a first line longer than @code{79} characters, for the same reason;
 - a command that takes arguments and has no interactive spec, so `M-x' cannot ask
-  for them -- Section 4.9, item 4 asks that *every* command be in `M-x'.
+  for them -- the hackability contract, item 4 asks that *every* command be in `M-x'.
 
 Reporting is not refusing: the gate returns findings and its caller decides
 whether to fail (the `docs' task in `maak.scm') or to show them (a REPL).  That
@@ -528,7 +528,7 @@ asks for and that M-x reads the answer after its name, or that it is not
 reachable from `M-x'.  It is
 what `describe-command' shows and what a generated manual prints for one entry,
 so it reads like the command, not like the record: the record is what a program
-wants and this is what a user wants (Section 4.2).
+wants and this is what a user wants (the object model).
 
 An unknown name is refused, because `describe-command' is a lookup somebody asked
 for by name; completion asks `command-registry-ref' instead, where @code{#f} is a
@@ -611,7 +611,7 @@ checks a call against before making it."
   "Return @var{command}'s docstring.
 
 It is never absent: `define-command' refuses a command without one, so
-everything a registry holds can be described (Section 4.9, item 4).  It is one
+everything a registry holds can be described (the hackability contract, item 4).  It is one
 sentence a user reads in `M-x' and `describe-command', not the implementation's
 own manual entry -- though for the core's own commands the two say the same thing
 on purpose."

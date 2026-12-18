@@ -9,7 +9,7 @@
 
 ## Context
 
-Section 3.6's `print / PDF / screenshot` row answered `negotiated` for WebKit
+the engine capability matrix's `print / PDF / screenshot` row answered `negotiated` for WebKit
 since v0.43.0.  The Chromium adapter writes both: `print_pdf` through CEF's
 `print_to_pdf` and a screenshot from its frame.  WebKit's adapter wrote a 24-bit
 BMP from `webkit_web_view_get_snapshot` and refused a `.pdf` destination with a
@@ -69,7 +69,7 @@ The same operation's `finished` and `failed` signals say how it ended.
 
 ## Consequences
 
-- **Section 3.6's WebKit print row is a `yes`.**  `anansi --capabilities` prints
+- **the engine capability matrix's WebKit print row is a `yes`.**  `anansi --capabilities` prints
   the evidence; `browser-save-page` with `kind: pdf` writes a real PDF through
   the launcher, the host and the core instead of answering capability-missing.
 - **No dialog is ever opened.**  The minimized, undecorated window ADR-064

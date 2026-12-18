@@ -3,8 +3,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! What the `frame` backend does when there is no display server (README.md, Section
-//! 3.3; task M6-04's first slice, issue #4).
+//! What the `frame` backend does when there is no display server (README.md, the display backends; task M6-04's first slice, issue #4).
 //!
 //! `view-native/tests/harness.rs` proves the three backends through one trait object;
 //! these are the claims that hold only on this path -- it attaches and presents with no
@@ -50,7 +49,7 @@ fn backend() -> (
     (FrameBackend::new(surface.clone()), surface)
 }
 
-/// What this backend claims, as README.md, Section 3.3 documents the `frame` path.
+/// What this backend claims, as README.md, the display backends document the `frame` path.
 ///
 /// Five capabilities are absent or negotiated, all of them for the reason that this
 /// backend has no window: it is the serialised-screen path, and the table says so instead

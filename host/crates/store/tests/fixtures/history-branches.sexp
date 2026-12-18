@@ -1,6 +1,6 @@
 ;; anansi-store -- a canonical history file with the shapes a fixture has to carry.
 ;;
-;; `docs/core.md' Section 4.5 rule 4 asks for a round-trip fixture "with
+;; `docs/core.md' the trees rule 4 asks for a round-trip fixture "with
 ;; branches, duplicate URLs, quotes and non-ASCII titles", and this is that file in
 ;; miniature: two branches under one root, the same URL visited twice (ids 3 and 6,
 ;; which is what a sibling merge keys on and what the index must still store

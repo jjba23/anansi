@@ -9,7 +9,7 @@
 ;; test below; the rest are the properties that make it mean something.
 ;;
 ;; The tree is the session's, one per session, and this module is the layer that
-;; gives the generic tree (Section 4.5) the fields a visit has.  So the spec is
+;; gives the generic tree (the trees) the fields a visit has.  So the spec is
 ;; about the fields as much as the links: the URL is kept verbatim, the title may
 ;; be #f, the time is the moment the user asked, the engine is written as the
 ;; symbol a file carries, and `visits' is 1 because the merge that counts

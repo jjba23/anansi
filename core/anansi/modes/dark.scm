@@ -8,8 +8,8 @@
 ;; The mode compiles one content rule: a small stylesheet the host injects into
 ;; every document.  It is the second producer of the bundle's `content' section,
 ;; and it is deliberately a *value* -- text in a rule -- rather than a procedure the
-;; engine calls, because a sheet on the content path is exactly the place Section
-;; 7.3 does not allow Scheme.
+;; engine calls, because a sheet on the content path is exactly the place compiled policy does
+;; not allow Scheme.
 ;;
 ;; The sheet is small and uses the page's own vocabulary: `color-scheme' tells the
 ;; engine to render form controls and scrollbars dark, the two colours set the

@@ -19,7 +19,7 @@
 //! one that cannot.  So the test takes the interpreter from `ANANSI_GUILE`
 //! (set by whoever runs the suite; the tooling wires it in), checks that the
 //! interpreter can load the core module at all, and *skips with a named reason*
-//! when it cannot -- README.md, Section 9: "A test that cannot run on a runner
+//! when it cannot -- README.md, the testing and CI chapter: "A test that cannot run on a runner
 //! is skipped with a named reason, never silently passed."  A skip prints the
 //! reason, so a green run that skipped says so in its output.
 

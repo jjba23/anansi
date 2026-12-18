@@ -1,15 +1,15 @@
 # anansi — Performance, security, testing
 
-*Sections 7-9 of the anansi spec*
+*performance, security, testing and CI of the anansi spec*
 
-> This is part of the anansi spec, whose entry point is [the README](../README.md).  Section
-> numbers are stable and are what the source tree cites (a comment that says
-> "README.md, Section 5.3" means the IPC subsection, wherever this file is); the
-> documentation map in the README says which file holds which section.
+> This is part of the anansi spec, whose entry point is [the README](../README.md).  The
+> documentation map in the README says which chapter holds what; when the source
+> names a chapter's heading -- "the IPC", "the object model" -- it means that
+> chapter, wherever it now lives.
 
-# 7. Performance
+# Performance
 
-## 7.1 Budgets
+## Budgets
 
 | Metric | Budget | Measured by |
 | --- | --- | --- |
@@ -47,7 +47,7 @@ change that loses them is a red build rather than a paragraph nobody rereads.
 Budgets are per tier and per view backend; `native` and `texture` are never
 compared with each other.
 
-## 7.2 The three paths
+## The three paths
 
 Every event belongs to exactly one path.  Mixing them is how a browser
 becomes slow.
@@ -64,7 +64,7 @@ background operation without cancellation is a bug.  Crawls, link checks and
 imports are the background path at its heaviest: they run in their own
 process, report coalesced progress and are cancelled with a signal.
 
-## 7.3 Compiled policy, not interpreted policy
+## Compiled policy, not interpreted policy
 
 The core compiles `define-command`, `define-mode`, `define-hook`,
 `define-key`, prompt sources, intercept rules, chrome rows and content
@@ -87,7 +87,7 @@ cross into the core; everything else is handled in the host or the engine.
 that a mode with no host artifacts still works (its commands run in the
 core).
 
-## 7.4 The Scheme playbook
+## The Scheme playbook
 
 - **Compile ahead of time**: ship `.go` modules on the installed compiled path;
   user config is read as source with auto-compilation off (a stale cache is
@@ -111,7 +111,7 @@ Rule of thumb: if it must be fast it is Rust; if it must be changeable it is
 Scheme; if it must be both, compile Scheme into data and execute the data in
 Rust.
 
-## 7.5 Gates
+## Gates
 
 Benchmarks are scenarios, not microbenchmarks: cold/warm start, first paint,
 navigate, back/forward, reload, command dispatch, prompt at 100k and 1M rows,
@@ -396,7 +396,7 @@ Chromium pixel check — and the screen-reader run remains ADR-081’s.
 | M12 | Servo budgets reported separately, never promised |
 | M13 | the client socket delays nothing: a state publication to ten attached clients inside the chrome budget, and a client that stops reading provably free (no keypress, command or load waits on it) |
 
-# 8. Security and privacy
+# Security and privacy
 
 | Component | Trust | Can do | Cannot do |
 | --- | --- | --- | --- |
@@ -433,13 +433,13 @@ Rules:
   directory, written atomically, and never uploaded.  An outline from a crawl
   is data in the same directory, not a shared index.
 
-# 9. Testing and CI
+# Testing and CI
 
 | Layer | What is tested | Tooling |
 | --- | --- | --- |
 | unit (Scheme) | buffers, windows, modes, hooks, prompt, keymaps, config | veritas |
 | unit (Rust) | geometry, key routing, codec, storage, URL handling | cargo test |
-| docs consistency | links, ADR and Section numbers, tree paths, `maak` tasks, `ANANSI_*` variables, `anansi` CLI flags, layout completeness, manual settings/key tables, Section 3.6 matrix, ADR headers | guile + `scripts/docs-consistency.scm` |
+| docs consistency | links and images, ADR numbers, tree paths, `maak` tasks, `ANANSI_*` variables, `anansi` CLI flags, layout completeness, manual settings/key tables, the engine capability matrix, ADR headers | guile + `scripts/docs-consistency.scm` |
 | protocol | schema round-trip, versioning, malformed input | generated corpus + fuzz |
 | fake host | core behaviour under scripted engine events | test double over a socket |
 | policy bundle | Scheme -> bundle -> host: schema, diff, hot swap | golden tests |
@@ -502,9 +502,8 @@ CI: format and lint (rustfmt, clippy deny warnings, Scheme linter); the
 toolchain preflight; the docs gate (every command documented, reachable and
 named in the manual, every public export documented, `docs/api.md` compared
 with the live module); the docs consistency gate (`maak docs-consistency`: the
-documents against the tree -- links, ADR and Section numbers, paths, `maak`
-tasks, `ANANSI_*` variables, the manual's settings and key tables, the Section
-3.6 matrix and the ADR headers); unit
+documents against the tree -- links and images, ADR numbers, paths, `maak`
+tasks, `ANANSI_*` variables, the manual's settings and key tables, the engine capability matrix  and the ADR headers); unit
 tests; protocol fuzz smoke; `guile-safe` ABI checks; config round-trip
 (`--check-config`, `--dump-default-config`, `--print-config`); the tree round
 trip and index rebuild; the job fixture suite (crawl, robots, link check)
@@ -665,15 +664,15 @@ commands and 371 public exports.
 reads README.md, the docs chapters and the 48 ADR records against the live
 `(config key-specs)` and `(anansi keys)` modules and the tree -- file links (Org
 links then, Markdown links from `v1.1.15` and every document from `v1.1.16`),
-ADR numbers and numbering gaps, numbered Section refs, inline tree paths, the
+ADR numbers and numbering gaps, inline tree paths, the
 repository layout, `maak` tasks, `ANANSI_*` variables, the manual's settings and
-key tables, the Section 3.6 matrix cells against the adapters' audits, and ADR
+key tables, the engine capability matrix cells against the adapters' audits, and ADR
 headings, headers and index rows -- and runs as `maak docs-consistency` inside
 `maak ci`; `core/tests/veritas/unit/docs-consistency.scm` adds fixture tests for
 each finding kind, the clean pass and the usage error (22 tests, 43 assertions
 in the current tree, after the follow-up added cases for an omitted layout
 entry, a missing settings row and an unknown CLI flag).  The first run fixed the
-Section 3.6 cells to start with their answer, dropped a stale `host/cef/` layout
+engine capability matrix cells to start with their answer, dropped a stale `host/cef/` layout
 row, and updated the gate tables.  Separately,
 `host/crates/chrome/tests/golden.rs` is a display-backed check with its own
 `main`: it starts a private Xvfb, stages the real `anansi-window`, renders four
@@ -687,7 +686,7 @@ Xvfb or ImageMagick and when the pinned chrome font (`DejaVu Sans Mono`, 11pt)
 resolves to a different Fontconfig family or file than `font.txt` records.  A
 follow-up pins that font in the states' stylesheet, records the resolved family
 and file identity in `font.txt`, and `ANANSI_UPDATE_GOLDEN=1` regenerates the
-goldens and font record.  Section 9's table and the CI paragraph name both
+goldens and font record.  The testing and CI chapter's table and the CI paragraph name both
 checks.
 
 `v1.1.8` closes M7-03 (#10): Chromium's page accessibility tree and the
@@ -703,8 +702,7 @@ and capped at 1,200 nodes and depth 40 (ADR-081).  The `m7_03` real-browser
 check requires a heading, a link and a button by role and name and a second
 navigation to replace the first tree; the probe requires the local page's
 heading, and `cef_capture` now requires `view.command accessibility-tree` through
-the host to carry the page's heading instead of asserting the refusal.  Section
-3.6's accessibility row and `EngineCapability::AccessibilityTree` are `yes` for
+the host to carry the page's heading instead of asserting the refusal.  The engine capability matrix's accessibility row and `EngineCapability::AccessibilityTree` are `yes` for
 Chromium with that evidence.  The chrome's smoke test in
 `host/crates/chrome/tests/native.rs` now also runs the walk a real screen reader
 makes over the accessibility bus -- the `tab list` named `Tabs` with its two
@@ -722,7 +720,7 @@ The same release adds the experimental Servo engine and the engine build presets
 composition input, frames read back as premultiplied BGRA, and a 24-bit BMP
 screenshot; stop, find, preload, request rules, downloads, permissions, cookies/
 storage/proxy, devtools, accessibility and inject CSS are named refusals with
-their reasons in Section 3.6's Servo column (checked against the adapter's audit
+their reasons in the engine capability matrix's Servo column (checked against the adapter's audit
 by `maak docs-consistency`).  `maak servo-probe` is the evidence: it passes
 attach, load events, title, URL, evaluate, zoom, a multi-colour frame, a typed
 key, committed text, a click, a screenshot BMP and the stop/preload refusals
@@ -789,6 +787,18 @@ gains a broken image case and edits Markdown links, backticked table cells and
 an index row.  `maak docs-consistency` read 64 documents and 48 ADR records;
 `maak ci` stays browserless.
 
+`v1.1.17` unnumbers the chapters and cites them by name (ADR-092): the 46
+numbered headings of `design.md`, `architecture.md`, `core.md`, `host.md`,
+`quality.md` and `repository.md` are unnumbered, every "Section N.M" citation
+in the tree is the heading's name, and `scripts/docs-consistency.scm` loses its
+numbered-heading reader and the "Section N.M has no numbered heading" finding
+(its fixture tests drop the matching case; the capability-matrix findings say
+"the capability matrix row").  The README's figure is the animated GIF linking
+the long MP4 now -- GitHub's Markdown sanitizer strips a raw `<video>` tag
+(ADR-089's update) -- and the comments the longer names overran were re-flowed
+to the 96-column limit.  `maak docs-consistency` read 65 documents and 49 ADR
+records; `maak ci` stays browserless.
+
 `v1.1.11` makes the right-click context menu configurable (ADR-085) and gives
 Chromium its DevTools window through CEF's `ShowDevTools` (ADR-086).  The new
 `context-menu` setting row (choices `traditional` and `emacs`, default
@@ -814,7 +824,7 @@ window over a private Xvfb and measures first frame, input to paint and one
 `reports/bench/webkit-native.json`; the release run measured p95 251.3 ms, 32.4 ms
 and 6.4 ms, and `config/budgets.scm` gains `webkit-native-scenarios` with ceilings
 1000/160/40 ms that `scripts/budget-gate.scm --webkit-native` (seeded by `maak
-budget-seed` too) enforces.  The full table is in Section 7.5.
+budget-seed` too) enforces.  The full table is in the gates.
 
 `v1.1.9` pulls forward the first slice of the Emacs client (M13, #22, ADR-049,
 ADR-083).  The core serves an opt-in editor client endpoint on `client.sock` beside
@@ -850,7 +860,7 @@ checks: `host/crates/chrome/tests/windowed.rs` (X11/XTest dead key),
 `host/crates/chrome/tests/native_engine.rs` (a pane-hosted IME commit),
 `host/crates/engine-webkit/src/bin/webkit-probe.rs` (pre-edit pixels, a crisp
 one-pixel line at scale 1.25, the bidi fixture and its RTL commit), and the
-matrix in Section 7.5 above.
+matrix in the gates above.
 
 `v1.1.7` closes M6-01c (#30): Chromium's `PermissionHandler` holds CEF's prompt
 and media callbacks, reports `view.permission-request` to the core and resolves
@@ -859,7 +869,7 @@ privacy store or opens the duration prompt, and closing or replacing a pending
 prompt sends a deny.  The `m6_01` real-browser check denies then grants
 geolocation on the same origin, the new `cef_permission` process-tree check seeds
 `privacy.scm` with an `always` denial and proves two real visits get it with no
-prompt, and Section 3.6's permissions row is `yes` with the capabilities audit
+prompt, and the engine capability matrix's permissions row is `yes` with the capabilities audit
 and a CLI assertion naming the evidence.
 
 `v1.1.6` closes ADR-080's last named gap (#45).  A pane-hosted WebKit view's
@@ -871,7 +881,7 @@ windowed session and a split's two views export their own pages.
 headings in one window and requires each export to carry its own and not the
 other's (a named skip when the session has no accessibility bus;
 `dbus-run-session` is enough), and ADR-080's limitation paragraph, ADR-064 and
-ADR-067 updates, the Section 3.6 row, manual and other chapters describe it.
+ADR-067 updates, the engine capability matrix row, manual and other chapters describe it.
 
 `v1.1.3` adds the `C-x 8` character and emoji pickers.  A new internal module
 `(anansi characters)` owns two curated tables -- 327 characters across accents,
@@ -917,7 +927,7 @@ either.  Every document was scanned against the tree it describes -- links, ADR
 references, paths, `maak` tasks, issue numbers, numbered sections, the manual's
 settings table against the configuration inventory, its key tables against the
 compiled schemes, the environment variables and the CLI flags -- and the findings
-are fixed: Section 3.6's matrix rows for Chromium (preload, permissions, devtools,
+are fixed: the engine capability matrix rows for Chromium (preload, permissions, devtools,
 accessibility) and the navigation row of both engines now read what =anansi
 --capabilities= answers, `docs/adr/README.md` indexes the 38 records and explains
 the numbering gaps, `docs/repository.md`'s layout and `docs/architecture.md`'s

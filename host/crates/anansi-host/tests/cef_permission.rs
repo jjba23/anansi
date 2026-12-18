@@ -21,7 +21,7 @@
 //!
 //! Run directly without `ANANSI_CEF`, or from a build without the
 //! `cef-runtime` feature, this binary prints the named reason and exits
-//! successfully, as README.md, Section 9 asks.  `maak conformance-chromium`
+//! successfully, as README.md, the testing and CI chapter asks.  `maak conformance-chromium`
 //! runs it with the pinned distribution named.
 //!
 //! # Why `harness = false`

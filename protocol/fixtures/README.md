@@ -2,7 +2,7 @@
 
 The conformance corpus of the anansi IPC contract.  Each file is UTF-8
 newline-delimited JSON, one message per line, exactly as it would appear on the
-wire (README.md, Section 5.3), and every line is validated against
+wire (README.md, the IPC), and every line is validated against
 `protocol/schema.json` by the tests in `host/crates/ipc/tests/`.  The M0 and M1
 files are complete conversations from handshake to quit; `valid-m2.jsonl` holds
 an ordinary prompt snapshot, four `prompt.input` edits (text, two keys -- `RET`
@@ -24,7 +24,7 @@ one view and the direct route that clears it) and a site-data clear that answers
 its four counts.  `invalid-m5.jsonl` is those commands refused three ways: a
 proxy with no `kind`, a clear whose origin carries a path, and a clear with no
 origin.  `valid-m6.jsonl` is the save-page command in both formats, the two
-Section 3.6 operations this build now answers (`devtools` and
+the engine capability matrix operations this build now answers (`devtools` and
 `accessibility-tree`), a permission decision applied to one origin, and the two
 permission events a page's request travels through: `view.permission-request`
 from the host to the core and `view.permission-decision` back, in both verdicts;
@@ -63,7 +63,7 @@ ignored, which is what keeps a newer peer loadable.  Do not remove them; the
 unknown-field test fails without them.
 
 The values are the ones README.md's own transcript uses -- view `v7`, buffer
-`b7`, the `example.org` URLs -- so that the file and Section 5.3 can be read
+`b7`, the `example.org` URLs -- so that the file and the IPC can be read
 side by side.
 
 # valid-m1.jsonl
@@ -239,7 +239,7 @@ of those names is picked up with no test change.
 # keys-emacs.json
 
 Not a transcript: one line of JSON, and the compiled keymap snapshot the core
-hands the host (README.md, Sections 5.4 and 7.3; task M1-03).  It is here because
+hands the host (README.md, the key routing and compiled policy; task M1-03).  It is here because
 it is the same kind of artefact as the corpus above -- a value that crosses the
 seam between the two processes -- and because it has two readers that must agree:
 
@@ -258,18 +258,18 @@ seam between the two processes -- and because it has two readers that must agree
   prove the two languages agree on what a key is called, and routes `C-x C-f` to
   the command the core bound it to.
 
-The six fields are Section 5.4's: `which-key` (the optional `enabled` and
+The six fields are the key routing's: `which-key` (the optional `enabled` and
 `delay-ms` presentation object), `mode` (which engine mode the bindings apply
 in), `bindings` (canonical sequence to command name), `prefixes` (the sequences
 that are half-typed grammar), `passthrough` (the chords the page keeps) and
 `leader` (the one chord the core receives in every engine mode).  Unknown fields
-are ignored by the decoder, which is Section 5.3's envelope rule applied to the
+are ignored by the decoder, which is the IPC's envelope rule applied to the
 same kind of value: a newer core stays loadable in an older host.
 
 # policy.json
 
 Not a transcript either: one line of JSON, and the whole **policy bundle** the core
-compiles for the host to execute (README.md, Section 7.3; task M3-06).  It is
+compiles for the host to execute (README.md, compiled policy; task M3-06).  It is
 the larger sibling of `keys-emacs.json` -- the keys section is that same snapshot
 -- with the other six sections beside it: `events`, `prompt`, `intercept`,
 `chrome`, `content` and `capabilities`.
@@ -294,7 +294,7 @@ It has the same two readers, for the same reason:
   and a URL.  `anansi --dump-policy` prints the file's own bytes after that decoder
   has accepted them, so a person never reads a bundle the host could not run.
 
-A section is an object field, so Section 5.3's envelope rule applies: an unknown
+A section is an object field, so the IPC's envelope rule applies: an unknown
 section is ignored and kept for a dump, which is what lets a newer core stay
 loadable in an older host.  An absent **prompt** is `false`, not `null`, because
 the core's absent value is Scheme's `#f` and `(json)` writes it as `false`; the

@@ -4,9 +4,9 @@
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 //! The four directories anansi keeps, resolved the way the XDG base-directory
-//! rules describe them (README.md, Sections 3.5, 4.4 and 5.3; task M0-04).
+//! rules describe them (README.md, the platform model and tiers, the configuration and the IPC; task M0-04).
 //!
-//! Paths are a *capability*, not a guess (README.md, Section 4.4).  Neither the
+//! Paths are a *capability*, not a guess (README.md, the configuration).  Neither the
 //! core nor the host contains a `/usr/share` literal or a home-directory rule of
 //! its own: they are handed directories by this module, which is the only place in
 //! the tree where "where does this OS put a config file" is asked and answered.
@@ -55,20 +55,20 @@
 //!
 //! [`Paths::create`] makes the four directories.  The config and runtime
 //! directories are made private (mode 0700): the runtime directory is where the
-//! IPC socket and the core's REPL socket live (Section 5.3, Section 4.8), and the
+//! IPC socket and the core's REPL socket live (the IPC, the REPL), and the
 //! config directory holds what the user's policy *is*.  The data and cache
 //! directories are created with the mode the umask gives them -- the data
-//! directory's *files* are the private thing (Section 8: history and bookmark
+//! directory's *files* are the private thing (the security and privacy chapter: history and bookmark
 //! files are created 0600), and a cache directory is disposable, so neither
 //! directory asks for a mode of its own.
 //!
 //! Nothing else is created.  [`Paths::socket`], [`Paths::bookmarks`],
 //! [`Paths::history`] and [`Paths::session`] are path arithmetic: the socket is
 //! bound by the host that owns it, and the tree files are the core's to write, in
-//! their own formats, with their own atomic-write rule (Section 4.5).  They are
+//! their own formats, with their own atomic-write rule (the trees).  They are
 //! here because a path *is* a platform question -- two crates inventing two names
 //! for the same file is a bug with a delay on it -- and the SQLite index is
-//! deliberately absent: it is derived (Section 4.7) and its path belongs to the
+//! deliberately absent: it is derived (the persistence) and its path belongs to the
 //! store that rebuilds it.
 
 use std::ffi::OsString;
@@ -76,8 +76,7 @@ use std::path::{Path, PathBuf};
 
 // The one OS-specific import in this crate: a directory mode is a POSIX call, and
 // `std` only offers it per platform.  It is used by `Paths::create` and by nothing
-// else, so no caller of this crate ever names a Unix type (README.md, Section
-// 5.1: a platform module must not leak OS types upward).
+// else, so no caller of this crate ever names a Unix type (README.md, the modules: a platform module must not leak OS types upward).
 use std::os::unix::fs::PermissionsExt as _;
 
 /// The directory name anansi appends to every XDG base directory.
@@ -130,7 +129,7 @@ pub const PRIVATE_DIR_MODE: u32 = 0o700;
 
 /// The mode of a socket that only this user may connect to.
 ///
-/// Owner read and write.  It is the second gate of Section 5.3: a peer that can
+/// Owner read and write.  It is the second gate of the IPC: a peer that can
 /// open the socket still has to pass the handshake, and a peer that cannot open
 /// it never gets that far.
 pub const PRIVATE_SOCKET_MODE: u32 = 0o600;

@@ -1,5 +1,5 @@
 ;; anansi -- the docs consistency gate, spec for `scripts/docs-consistency.scm'
-;; (README.md, Section 11; issue #46)
+;; (README.md, the roadmap; issue #46)
 ;;
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -174,7 +174,7 @@
           (append-to-file!
            (docs-file fixture "release-notes.md")
            (string-append
-            "\n[the old file](no-such-old-file.md) ADR-999 Section 99.9 "
+            "\n[the old file](no-such-old-file.md) ADR-999 "
             "maak no-such-task ANANSI_NO_SUCH_VARIABLE "
             "`host/crates/no-such/src/lib.rs'\n")))
         (lambda (result)
@@ -238,20 +238,6 @@
             "and is not one of the documented gaps")
            "the finding names the ADR number"))))
 
-    (test "a Section reference with no numbered heading is refused"
-      (with-gate-fixture
-        (lambda (fixture)
-          (append-to-file! (docs-file fixture "design.md") "\nSee Section 99.9.\n"))
-        (lambda (result)
-          (assert-equal #:expect 1 #:got (car result)
-            #:name "a dangling Section reference fails the gate")
-          (assert-mentions
-           (cdr result)
-           (string-append
-            "docs/design.md: Section 99.9 has no numbered heading "
-            "anywhere in docs/")
-           "the finding names the section number"))))
-
     (test "an inline tree path that is not in the tree is refused"
       (with-gate-fixture
         (lambda (fixture)
@@ -284,6 +270,16 @@
             "docs/repository.md: the layout names stale-top-level, "
             "which is not in the tree")
            "the finding names the stale directory"))))
+
+    (test "a generated layout entry needs no directory on disk"
+      (with-gate-fixture
+        (lambda (fixture)
+          (system* "rm" "-f" (string-append fixture "/reports")))
+        (lambda (result)
+          (assert-equal #:expect 0 #:got (car result)
+            #:name "a fresh clone with no reports/ directory still passes")
+          (assert-mentions (cdr result) "found nothing to report"
+                           "the pass skips the layout's generated entry"))))
 
     (test "a top-level entry omitted from the repository layout is refused"
       (with-gate-fixture
@@ -410,7 +406,7 @@
           (assert-mentions (cdr result) "the key table says reload has no emacs binding"
                            "the finding names the command and the scheme"))))
 
-    (test "a Section 3.6 cell that disagrees with the adapter audit is refused"
+    (test "a capability-matrix cell that disagrees with the adapter audit is refused"
       (with-gate-fixture
         (lambda (fixture)
           (replace-in-file!
@@ -431,11 +427,11 @@
           (assert-mentions
            (cdr result)
            (string-append
-            "Section 3.6 row `find with match count': the WebKit column "
+            "the capability matrix row `find with match count': the WebKit column "
             "says `no', but the WebKit adapter answers `yes'")
            "the finding names the row, the column and the adapter's answer"))))
 
-    (test "a Section 3.6 row missing from the matrix is refused"
+    (test "a capability-matrix row missing from the matrix is refused"
       (with-gate-fixture
         (lambda (fixture)
           (replace-in-file!
@@ -449,7 +445,7 @@
           (assert-equal #:expect 1 #:got (car result)
             #:name "a missing row fails the gate")
           (assert-mentions (cdr result)
-                           "Section 3.6 has no row for `inject CSS'"
+                           "the capability matrix has no row for `inject CSS'"
                            "the finding names the missing row"))))
 
     (test "an ADR missing from the index is refused"

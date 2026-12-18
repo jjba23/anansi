@@ -4,7 +4,7 @@
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 ;; A job's state in the core: what the host reported, in a shape the *Jobs* buffer
-;; and the echo area can draw (README.md, Sections 4.3 and 5.2; task M3-09).
+;; and the echo area can draw (README.md, the event loop and the concurrency; task M3-09).
 ;;
 ;; The *work* is not here.  A job is a child process the host spawns, signals and
 ;; bounds; the core asks for one (`job.start`), cancels one (`job.cancel`) and is

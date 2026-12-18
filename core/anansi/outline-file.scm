@@ -4,10 +4,10 @@
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 ;; One site's outline as one file: the tree a crawl produced, written atomically
-;; and read with its digest checked (README.md, Sections 4.5 and 11, task
+;; and read with its digest checked (README.md, the trees and the roadmap, task
 ;; M6-06).
 ;;
-;; Section 4.5's rule 1 says the canonical form of a tree is a versioned
+;; The trees' rule 1 says the canonical form of a tree is a versioned
 ;; adjacency list, and rule 3 says the core is its one writer.  This module is
 ;; that writer and reader for the outline kind, and nothing else: `(anansi tree)'
 ;; owns the links, `(anansi crawl)' owns what a node means, and here a tree
@@ -82,7 +82,7 @@
   "Return the outline file version this module writes and reads.
 
 The number is in the envelope and in every report; version 1 is the adjacency
-list Section 4.5 documents, and a file with another number is refused by name
+list the trees document, and a file with another number is refused by name
 because this build cannot know what it holds.
 
 @example

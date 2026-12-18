@@ -2,7 +2,7 @@
 
 *M7-05's review of the protocol, the core, the engine and the files*
 
-> This is the review docs/quality.md Section 8 asks M7-05 for.  It names what
+> This is the review docs/quality.md the security and privacy chapter asks M7-05 for.  It names what
 > anansi holds, who can reach it, what crosses each boundary, and the findings the
 > review has left open, ordered by severity.  A finding that can be tested says
 > where the test is; a finding that cannot says what would test it.
@@ -47,7 +47,7 @@ Severity is about who has to act to reach the asset:
 ## Page to engine (untrusted to sandboxed)
 
 The page is untrusted content.  The engine's sandbox and site isolation are
-never disabled (quality.md Section 8), and the conformance suite asserts the
+never disabled (quality.md the security and privacy chapter), and the conformance suite asserts the
 sandbox flags it launches with: `host/crates/engine-chromium-cef/tests/conformance.rs`
 checks that a zygote process exists with `--type=zygote`, no
 `--no-zygote-sandbox` is passed, and no children appear outside the expected
@@ -310,7 +310,7 @@ not a gate, and there was no prompt and no grant store.
 **What is true now (v0.54.0, ADR-079):**
 
 - **A closed vocabulary.**  `mode-capability-vocabulary` is the five of
-  `docs/quality.md` Section 8 (`network`, `filesystem`, `clipboard`,
+  `docs/quality.md` the security and privacy chapter (`network`, `filesystem`, `clipboard`,
   `page-write`, `process`) and `make-mode` refuses a declaration outside it,
   naming the five.  A word nobody can grant is refused where the mode is defined
   instead of becoming a capability that is silently never asked about.
@@ -333,7 +333,7 @@ not a gate, and there was no prompt and no grant store.
 the core cannot take away what the language gives it.  The grant is a record of
 consent -- asked for, remembered and shown -- and not an OS sandbox.  A mode that
 can do something the language allows still can; the capability list is what it
-declared and what a person allowed, which is what `docs/quality.md` Section 8
+declared and what a person allowed, which is what `docs/quality.md` the security and privacy chapter
 asks for, and the module-level enforcement it also mentions is a later decision.
 
 **Tests:** `core/tests/veritas/unit/mode.scm` (a capability outside the five is
@@ -399,7 +399,7 @@ one.
 - The password backends' own security (`pass`, `keepassxc`): anansi shells out
   to them and never stores a secret in a browser file; their contract is theirs.
 - The CEF distribution's own CVEs: a Chromium CVE is a release blocker
-  (quality.md Section 8) and the CEF bump is release work, not this review.
+  (quality.md the security and privacy chapter) and the CEF bump is release work, not this review.
 
 # Review log
 

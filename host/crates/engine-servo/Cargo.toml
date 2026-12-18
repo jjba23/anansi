@@ -15,8 +15,7 @@ description.workspace = true
 publish = false
 
 [features]
-# Servo is an experimental engine and never a release gate (README.md, Section
-# 1.1; ADR-082).  libservo is a large dependency tree, so the feature is off by
+# Servo is an experimental engine and never a release gate (README.md, the engine portfolio; ADR-082).  libservo is a large dependency tree, so the feature is off by
 # default: `maak ci` and a distribution package compile this crate's always-built
 # half only (the capability audit and the named absence).
 default = []

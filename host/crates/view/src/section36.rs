@@ -1,9 +1,9 @@
-// anansi-view -- the rows of README.md Section 3.6's capability matrix.
+// anansi-view -- the rows of the engine capability matrix in `docs/architecture.md`.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! Section 3.6's engine capability matrix, as rows a report can name.
+//! The engine capability matrix, as rows a report can name.
 //!
 //! The table in `docs/architecture.md` groups several engine calls into one row
 //! (`navigate/reload/stop/back/forward`, for example).  A report that printed one
@@ -19,7 +19,7 @@
 
 use std::fmt;
 
-/// One row of Section 3.6's engine capability matrix.
+/// One row of the engine capability matrix.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Section36 {
     /// Attach a view to an engine and destroy it again.
@@ -92,7 +92,7 @@ impl Section36 {
         }
     }
 
-    /// The row's wording in `docs/architecture.md` Section 3.6.
+    /// The row's wording in the engine capability matrix of `docs/architecture.md`.
     ///
     /// The report prints this beside [`Section36::name`] so a person can find the
     /// row in the table without translating a kebab-case name back to prose.
@@ -145,6 +145,10 @@ mod tests {
             names.push(row.name());
             rows.push(row.table());
         }
-        assert_eq!(names.len(), 14, "Section 3.6 has fourteen rows");
+        assert_eq!(
+            names.len(),
+            14,
+            "the engine capability matrix has fourteen rows"
+        );
     }
 }

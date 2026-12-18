@@ -7,7 +7,7 @@
 //! behind.
 //!
 //! The double's page is its title -- it has no body, no DOM and no HTML parser (README.md,
-//! Section 9) -- so a count here is the number of occurrences of the query in the title its
+//! The testing and CI chapter) -- so a count here is the number of occurrences of the query in the title its
 //! script gave the URL.  That is why every case below is a title and a query and nothing
 //! else: a test that expected a count from a page body would be expecting a parser this
 //! crate must never grow.

@@ -2,14 +2,14 @@
 
 - Status: accepted
 - Date: 2026-12-15
-- Milestone: M9 (#35, M9-06; settles Section 3.6's accessibility row for WebKit)
+- Milestone: M9 (#35, M9-06; settles the engine capability matrix's accessibility row for WebKit)
 - Related: ADR-064 (the WebKit adapter is an in-process GTK view), ADR-065
   (document-start preloads), ADR-066 (the headless PDF writer), #10 (M7-03, the
   screen-reader run)
 
 ## Context
 
-Section 3.6's `accessibility tree` row has answered `no` for WebKit since
+the engine capability matrix's `accessibility tree` row has answered `no` for WebKit since
 v0.43.0, with one sentence: "this adapter does not export the page's accessibility
 tree yet".  The host's command already existed and is engine-neutral — the core's
 `accessibility-tree` sends `view.command accessibility-tree`, the host asks
@@ -107,7 +107,7 @@ different answer beside the one assistive technology reads.
   application for this process, no window with this view's title, or no node in
   WebKit's namespace — each names itself.  An empty export is never the answer.
 - **The capability table is `yes`.**  `EngineCapability::AccessibilityTree` joins
-  the supported set, and Section 3.6's `accessibility tree` row for WebKit is
+  the supported set, and the engine capability matrix's `accessibility tree` row for WebKit is
   `yes` with the walk and the probe check as its evidence.
 - **The probe is the proof.**  `webkit-probe` adds "a page's accessibility tree
   carries the heading, the link and the button": it loads a real page, asks the

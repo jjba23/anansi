@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! The host's answer to `prompt.rank` (README.md, Sections 5.3 and 7.3; task
+//! The host's answer to `prompt.rank` (README.md, the IPC and compiled policy; task
 //! M2-02).
 //!
 //! The core owns prompt *sources* and *actions*.  When a source is too large to

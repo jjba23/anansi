@@ -4,7 +4,7 @@
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 ;; The spec of M1-08's tree layer.  The visit tree, the bookmark tree and a site's
-;; outline are all this shape (README.md, Section 4.5), so what is asserted here
+;; outline are all this shape (README.md, the trees), so what is asserted here
 ;; is the shape itself: ids are minted and kept, parents link nodes that exist,
 ;; children come back in insertion order, and the canonical s-expression is a
 ;; round trip that loses neither a node nor a field nor an id.

@@ -3,16 +3,16 @@
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; One window: a pane showing one buffer (README.md, Section 4.2).
+;; One window: a pane showing one buffer (README.md, the object model).
 ;;
-;; Section 4.2 gives the window three things -- the buffer it shows, its focus
+;; The object model gives the window three things -- the buffer it shows, its focus
 ;; and its scroll anchor -- and M1-01 adds a fourth: the engine view the pane is
 ;; drawn in.  That is deliberately less than a window manager: the split tree that
 ;; arranges several windows in one tab is a *frame* (`(anansi frame)'), and
 ;; this module is what a frame arranges.
 ;;
 ;; *Why the view handle is here and not on the buffer (M1-01).*  A buffer may be
-;; shown in more than one window (Section 4.6), and each pane needs its own engine
+;; shown in more than one window (the tabs), and each pane needs its own engine
 ;; view -- one view cannot be drawn in two rectangles at once.  So the handle
 ;; `view.create' answers with belongs to the pane, the command that shows a pane
 ;; asks for it, and a buffer lives until its last window closes.  Until M1-01 the
@@ -105,7 +105,7 @@ position it was told, not a stream of wheel events.
 @var{view} is the engine view handle @code{view.create} answered with, or
 @code{#f} before the host has answered.  It belongs to the pane and not to the
 buffer, because one buffer may be shown in several windows and each pane needs a
-view of its own (Section 4.6).
+view of its own (the tabs).
 
 @example
 (make-window #:buffer (make-buffer #:id \"b1\"))
@@ -126,7 +126,7 @@ caller handed over."
 (define (window-buffer window)
   "Return the buffer @var{window} shows, or @code{#f} when it shows none.
 
-One buffer may be shown in more than one window (Section 4.6), so this is a
+One buffer may be shown in more than one window (the tabs), so this is a
 reference to the buffer itself and not a copy: closing the window leaves the
 buffer alone, and the buffer lives until its last window closes."
   (%window-buffer window))
@@ -152,13 +152,13 @@ live scroll offset: the wheel goes to the engine and never through here."
 
 @code{#f} means the host has not answered @code{view.create} for this pane yet.
 The handle belongs to the pane and not to the buffer it shows: a buffer may be
-shown in more than one window (Section 4.6) and each pane needs a view of its own,
+shown in more than one window (the tabs) and each pane needs a view of its own,
 so two windows on one buffer hold two different handles, and a window that is
 pointed at another buffer needs a view for that one.
 
 The handle is opaque: the core stores it and repeats it in every message about
 that view, and never interprets it.  A view the host loses in an engine crash is
-replaced without the pane or its buffer noticing (Section 6.5)."
+replaced without the pane or its buffer noticing (the failure model)."
   (%window-view window))
 
 (define (set-window-buffer! window buffer)
@@ -166,7 +166,7 @@ replaced without the pane or its buffer noticing (Section 6.5)."
 
 This is the core saying what a pane shows, not the host reporting it: a switch
 that destroys nothing -- the old buffer keeps its state and its other windows
-(Section 4.6) -- is a matter of pointing the pane elsewhere."
+(the tabs) -- is a matter of pointing the pane elsewhere."
   (unless (or (not buffer) (buffer? buffer))
     (refuse 'set-window-buffer! "a window shows a buffer or nothing, not ~s" buffer))
   (%set-window-buffer! window buffer)
@@ -177,7 +177,7 @@ that destroys nothing -- the old buffer keeps its state and its other windows
 
 @var{focus} is a boolean.  Moving focus deliberately unfocuses another window
 first: the core owns the frame's focus, the host only shows what it is told
-(Section 5.4)."
+(the key routing)."
   (unless (boolean? focus)
     (refuse 'set-window-focus! "focus is #t or #f, not ~s" focus))
   (%set-window-focus! window focus)
@@ -197,7 +197,7 @@ the core's record of the position it wants to keep."
   "Set the engine view handle of @var{window} to @var{view} and return the window.
 
 @var{view} is what a successful @code{view.create} answered with, or @code{#f} to
-say the pane has no view again -- an engine crash, an unloaded tab (Section 4.6).
+say the pane has no view again -- an engine crash, an unloaded tab (the tabs).
 It is a non-empty handle or @code{#f}, never an empty string, for the reason
 `make-window' gives.
 

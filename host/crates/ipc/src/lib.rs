@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! The IPC contract of anansi (README.md, Section 5.3).
+//! The IPC contract of anansi (README.md, the IPC).
 //!
 //! The Guile core and the Rust host are two processes that speak one language:
 //! UTF-8 newline-delimited JSON, one message per line.  That language is
@@ -60,7 +60,7 @@
 //!   it belongs to the sender, which is the side that knows an event is stale.
 //! - *Restart policy.*  Serving one connection and returning is the whole
 //!   policy-relevant fact here; the launcher decides what happens next
-//!   (README.md, Section 6.5).
+//!   (README.md, the failure model).
 //! - *The Guile side.*  `core/anansi/ipc.scm` is the core's own reader and
 //!   writer of this same contract, and it is that task's file, not this one's.
 
@@ -104,7 +104,7 @@ pub const PROTOCOL_VERSION: u32 = 1;
 
 /// Every method a request may name, in the order the schema lists them.
 ///
-/// The list is closed on purpose (README.md, Section 5.3): an unknown *field*
+/// The list is closed on purpose (README.md, the IPC): an unknown *field*
 /// is ignored so that a newer peer stays loadable, but an unknown *method* is an
 /// error, because a peer that quietly accepts a call it cannot answer is harder
 /// to diagnose than one that says `unknown-method` and stops.  Adding a method
@@ -181,7 +181,7 @@ pub const EVENTS: &[&str] = &[
 /// The list is short because a core has to handle each one differently and a
 /// vocabulary nobody switches on is decoration.  An engine that cannot do what
 /// was asked answers `capability-missing` with the capability's name in the
-/// reason, never a silent no-op and never a crash (README.md, Section 3.6), and
+/// reason, never a silent no-op and never a crash (README.md, the engine capability matrix), and
 /// the derived index answers `store-failed` with the store's own sentence when it
 /// cannot open, read or rebuild itself (M4-03): a stored index that failed quietly
 /// would answer every later question from rows nobody should trust.

@@ -5,7 +5,7 @@
 
 ;; M3-06's readable half of `--dump-policy'.
 ;;
-;; Section 7.3 says the core compiles commands, modes, hooks, keymaps, prompt
+;; Compiled policy says the core compiles commands, modes, hooks, keymaps, prompt
 ;; sources, intercept rules, chrome rows and content scripts into one versioned
 ;; bundle, that the host executes the data, and that `anansi --dump-policy`
 ;; prints it.  This program prints the same value from a checkout:
@@ -18,7 +18,7 @@
 ;; standard error and the exit status is 1.
 ;;
 ;; The output is the JSON the bundle's alist becomes: the version first, then the
-;; seven sections in Section 7.3's order, with both stylesheets as text.  A human
+;; seven sections in compiled policy's order, with both stylesheets as text.  A human
 ;; who wants counts rather than every character runs `M-x describe-policy' in a
 ;; session instead, and the two read the same bundle.
 ;; `protocol/fixtures/policy.json' is this program's output for the default

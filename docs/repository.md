@@ -1,13 +1,13 @@
 # anansi — Repository layout and tooling
 
-*Section 10 of the anansi spec*
+*The repository layout of the anansi spec*
 
-> This is part of the anansi spec, whose entry point is [the README](../README.md).  Section
-> numbers are stable and are what the source tree cites (a comment that says
-> "README.md, Section 5.3" means the IPC subsection, wherever this file is); the
-> documentation map in the README says which file holds which section.
+> This is part of the anansi spec, whose entry point is [the README](../README.md).  The
+> documentation map in the README says which chapter holds what; when the source
+> names a chapter's heading -- "the IPC", "the object model" -- it means that
+> chapter, wherever it now lives.
 
-# 10. Repository layout
+# Repository layout
 
 ```
 README.md                  this entry point
@@ -17,7 +17,7 @@ docs/
   adr/                      the decision records, one file each (docs/adr/README.md indexes them)
   design.md                what we are building, the engine portfolio, non-goals, success criteria
   architecture.md          the invariants, the planes, the processes, display backends,
-                            chrome, tiers, the Section 3.6 capability matrix
+                            chrome, tiers, the engine capability matrix
   core.md                  the Guile core: object model, event loop, config, trees, tabs, REPL
   host.md                  the Rust host, the IPC, key routing and the engine layer
   manual.md                the user manual
@@ -70,7 +70,7 @@ host/                       Rust workspace (anansi-host)
                             backends, the window process (anansi-window) and the
                             engine-control wire (ADR-080)
     view/                   the =ViewBackend= contract, geometry, capabilities, events,
-                            a recording surface (the seam of Section 3.3)
+                            a recording surface (the seam of the display backends)
     view-native/ view-texture/ view-frame/    the three display backends
     engine-mock/            the in-process scripted double (test only)
     engine-chromium-cef/    the Chromium adapter (the 1.0 engine), behind cef-runtime
@@ -106,8 +106,8 @@ editors/                    the editor clients, one directory per editor (M13, A
   emacs/                    the Emacs Lisp client: the wire and the projections
     anansi-client.el anansi.el   the transport/state helpers and the commands
     test/                   the ERT suite and its in-Emacs protocol double (maak emacs)
-resources/                  the demo film -- the short GIF the README links and the long
-                            MP4 it embeds, each with its manifest and checksum (ADR-089) --
+resources/                  the demo film -- the short GIF the README shows and the long
+                            MP4 it links, each with its manifest and checksum (ADR-089) --
                             the images and badges the README shows, anansi.desktop
   docs/                     one GIF per feature for the manual, with manifests and
                             checksums (maak doc-gifs, ADR-090)
@@ -157,8 +157,8 @@ CycloneDX SBOM, the notes and their manifest twice and requires identical bytes,
 `release` creates the tag and the notes, and `release-publish` pushes and
 creates the GitHub release; `maak api-docs` regenerates `docs/api.md` from the
 live module; `maak docs-consistency` reads the documents against the tree they
-describe -- links, ADR and Section numbers, paths, tasks, variables, CLI flags,
-lost layout entries, the manual's tables, the Section 3.6 matrix and the ADR
+describe -- links and images, ADR numbers, paths, tasks, variables, CLI flags,
+lost layout entries, the manual's tables, the engine capability matrix and the ADR
 headers -- and refuses a record the tree no longer supports.  `maak siblings`
 prints the pinned `lenkesamler` and `araneola` tags and fails when `manifest.scm`,
 `guix.scm`, `flake.nix` and `siblings/` disagree).

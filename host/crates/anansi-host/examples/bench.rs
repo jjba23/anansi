@@ -5,7 +5,7 @@
 
 //! The walking skeleton's numbers, measured rather than assumed.
 //!
-//! README.md Section 7.1 names budgets and Section 11's M0-10 asks for a
+//! README.md the budgets name budgets and the roadmap's M0-10 asks for a
 //! harness that records them, so this program measures four things the tree can
 //! honestly measure today and writes them as JSON to `reports/bench/`:
 //!
@@ -75,7 +75,7 @@ const PROMPT_SAMPLES: usize = 60;
 /// How many chrome states the frame scenario renders.
 const CHROME_RENDERS: usize = 300;
 
-/// The p95 budget README.md Section 7.1 sets for prompt ranking at 100k rows.
+/// The p95 budget README.md the budgets set for prompt ranking at 100k rows.
 const PROMPT_BUDGET_MS: f64 = 16.0;
 
 /// The most rows `prompt.rank` accepts inline, which is also the handler sample.

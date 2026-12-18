@@ -2,12 +2,12 @@
 
 - Status: accepted
 - Date: 2026-12-17
-- Milestone: M6-01/Section 3.6 (the devtools row for Chromium)
+- Milestone: M6-01/the engine capability matrix (the devtools row for Chromium)
 - Related: ADR-064 (the WebKit adapter and its inspector), ADR-081 (Chromium's accessibility tree from CEF's handler)
 
 ## Context
 
-Chromium's Section 3.6 devtools row was a named refusal from M6-01 onward:
+Chromium's the engine capability matrix devtools row was a named refusal from M6-01 onward:
 `open_devtools` answered =capability-missing= with =devtools= as the reason, and
 the probe checked that refusal.  The adapter is a windowless CEF view, but CEF
 already ships and owns the DevTools front end and exposes it on the browser
@@ -32,7 +32,7 @@ inside CEF.
 **The existing command and contract do not change shape.**  =Engine::open_devtools=
 and =view.command devtools= keep their names and answer; =M-x devtools= forwards
 the focused view's request as before.  The adapter's capability audit, the
-CLI's Section 3.6 matrix evidence and the manual now say =yes= for Chromium.
+CLI's the engine capability matrix evidence and the manual now say =yes= for Chromium.
 The CEF probe requires the capability and opens DevTools after its
 accessibility check; the host's =cef_capture= test sends =view.command devtools=
 through the real host and requires the empty successful answer.  The demo film's

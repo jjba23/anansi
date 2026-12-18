@@ -3,7 +3,7 @@
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; The thing `maak release' runs.  Section 10's tooling note says the release is
+;; The thing `maak release' runs.  The repository layout's tooling note says the release is
 ;; "version source, version copies, changelog, gate, tag, push, forge release";
 ;; until now that ritual was done by hand, so a patch release could forget a copy
 ;; or a note.  This script is the ritual, in four named steps:

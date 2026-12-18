@@ -8,7 +8,7 @@
 //! It is a binary, not a `#[test]`: CEF must own the thread that initialised it,
 //! and libtest runs tests on worker threads.  `maak cef` runs it when
 //! `ANANSI_CEF` names a distribution, and says so when it does not, which is
-//! README.md Section 9's "skipped with a named reason".  A direct run of this
+//! README.md the testing and CI chapter's "skipped with a named reason".  A direct run of this
 //! binary still needs the distribution's shared libraries, so the skip-safe
 //! entry point is `cef-stop-probe`: plain `std`, it checks `ANANSI_CEF` before
 //! loading CEF and then runs this binary with `--stop-only`.
@@ -33,7 +33,7 @@ use anansi_view::{
 fn main() {
     // The same gate `maak cef` applies, repeated here for a direct run.  It is
     // before bootstrap because a machine without a distribution has nothing to
-    // initialise; the line is the named skip README.md, Section 9 asks for.
+    // initialise; the line is the named skip README.md, the testing and CI chapter asks for.
     if std::env::var_os("ANANSI_CEF").is_none() {
         println!(
             "skipped: ANANSI_CEF is not set, so this machine has no pinned CEF distribution to drive (ADR-041; the CEF-runtime probe is not on this run's menu)"
@@ -233,7 +233,7 @@ fn run(stop_only: bool) -> i32 {
         wait_for_a11y(&mut engine, view, "heading", "anansi"),
     );
 
-    // Section 3.6: DevTools opens as its own window, associated with this
+    // The engine capability matrix: DevTools opens as its own window, associated with this
     // windowless view, and CEF reports it while the embedder pumps work.
     report.check(
         "devtools opens for the loaded view",
@@ -427,7 +427,7 @@ fn run(stop_only: bool) -> i32 {
     // Video: the page's own decoder, driven through the same engine.
     match video_page() {
         None => println!(
-            "skipped: ANANSI_VIDEO names no readable WebM, so playback is not on this run's menu (README.md, Section 9)"
+            "skipped: ANANSI_VIDEO names no readable WebM, so playback is not on this run's menu (README.md, the testing and CI chapter)"
         ),
         Some(page) => {
             report.check(

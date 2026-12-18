@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! The three trees of `docs/core.md` Section 4.5, as one closed name.
+//! The three trees of `docs/core.md` the trees, as one closed name.
 //!
 //! The protocol speaks about a tree by name -- `"visit"`, `"bookmark"`,
 //! `"outline"` -- and the index keys its tables by the same three names.  The
@@ -15,7 +15,7 @@ use std::fmt;
 
 /// One of the browser's trees.
 ///
-/// The order is the order of `docs/core.md` Section 4.5 and of the protocol's
+/// The order is the order of `docs/core.md` the trees and of the protocol's
 /// `tree` enum, so a reader can compare the three lists side by side.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Tree {

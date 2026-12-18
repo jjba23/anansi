@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! The composited capability profile, pinned (README.md, Section 9: *"every adapter has a
-//! capability-profile test"*, and Section 3.3 for the set itself).
+//! The composited capability profile, pinned (README.md, the testing and CI chapter: *"every adapter has a
+//! capability-profile test"*, and the display backends for the set itself).
 //!
 //! The harness in `view-native/tests/harness.rs` asserts how the two backends differ; this
 //! file asserts what *this* backend says on its own.  It is the file that would fail first
@@ -13,7 +13,7 @@
 use anansi_view::{Capability, RecordingSurface, ViewBackend};
 use anansi_view_texture::{TextureBackend, capabilities, capability};
 
-/// What a composited view claims, as README.md, Section 3.3 documents it.
+/// What a composited view claims, as README.md, the display backends document it.
 const DOCUMENTED: [(Capability, &str); 8] = [
     (Capability::GpuImport, "yes"),
     (Capability::Overlays, "negotiated"),

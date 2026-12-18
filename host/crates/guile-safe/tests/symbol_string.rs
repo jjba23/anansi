@@ -11,14 +11,14 @@
 //! language pickier than Scheme; a boundary that accepted *anything* would let a
 //! number become a name.  So [`Runtime::name`] takes a symbol or a string and
 //! answers a `String`, and anything else is an error that says what it found
-//! (README.md, Section 16, rule 8).
+//! (README.md, the guile-safe rules, rule 8).
 //!
 //! The other half is rule 7: `#f` is not a name, not an absence and not a zero.
 //! It is reported as the boolean `#f`, which is only possible because the
 //! boundary holds the interpreter's own `#f` and compares its word.
 //!
 //! Guile is global and thread-affine, so this binary has its own `main` and does
-//! everything on one thread (README.md, Section 16, rule 1).
+//! everything on one thread (README.md, the guile-safe rules, rule 1).
 
 mod harness;
 
@@ -191,7 +191,7 @@ fn main() {
     cases.case("a name may contain any character, including a NUL", || {
         // Names cross as Scheme symbols and strings, which carry a length, so
         // there is no C-string rule to break here: a name with an interior NUL
-        // is a name, and the boundary carries it (README.md, Section 16,
+        // is a name, and the boundary carries it (README.md, the guile-safe rules,
         // rule 9).
         let name = "a\0b";
 

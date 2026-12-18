@@ -254,7 +254,7 @@ fn check(engine: ChromiumEngine) -> Result<(), String> {
         ));
     }
 
-    // Section 3.6: devtools opens CEF's own DevTools window for the view.  The
+    // The engine capability matrix: devtools opens CEF's own DevTools window for the view.  The
     // real engine waits for CefBrowserHost::HasDevTools before it accepts.
     let mut devtools_events = Vec::new();
     let answer = browser

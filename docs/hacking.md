@@ -50,7 +50,7 @@ of its own, so you can run one while iterating.
 | 2 | `maak lint` | clippy warnings, sift warnings/errors, an OS conditional outside `platform/`, `view/` or an engine adapter |
 | 3 | `maak siblings` | a pinned sibling whose three toolchain files disagree |
 | 4 | `maak docs` | a command without a docstring, a command not reachable by name, a public export without one, a command the manual never names, a stale `docs/api.md`; checkdoc rules on the **live** registry (`maak api-docs` rewrites the reference) |
-| 5 | `maak docs-consistency` | a document that disagrees with the tree: a broken link, an ADR or Section with no record, a path, `maak` task, `ANANSI_*` variable or `anansi` CLI flag the tree does not have, a layout entry missing from `docs/repository.md`, a settings or key table row that disagrees with `config/key-specs.scm` or `core/anansi/keys.scm`, a Section 3.6 cell that disagrees with the adapter's audit, or an ADR missing its standard header or its index row |
+| 5 | `maak docs-consistency` | a document that disagrees with the tree: a broken link or image, an ADR with no record, a path, `maak` task, `ANANSI_*` variable or `anansi` CLI flag the tree does not have, a layout entry missing from `docs/repository.md`, a settings or key table row that disagrees with `config/key-specs.scm` or `core/anansi/keys.scm`, a capability-matrix cell that disagrees with the adapter's audit, or an ADR missing its standard header or its index row |
 | 6 | `maak build` | a lockfile that does not match the manifests (`--locked`) |
 | 7 | `maak tiers` | a host that stops compiling against either of the two stub platform crates (`--no-default-features --features platform-macos` / `platform-windows`, `--lib --bins`) |
 | 8 | `maak unit` | the Rust suite and the Veritas suite |
@@ -206,8 +206,9 @@ milestones.
 # Re-record the film when a viewer would see your change
 
 The demo film and the manual's clips are generated artifacts that live in the
-tree: `resources/anansi-demo.mp4` (the long video the README embeds),
-`resources/anansi-demo.gif` (its short cut) and `resources/docs/<feature>.gif`
+tree: `resources/anansi-demo.mp4` (the long film the README links),
+`resources/anansi-demo.gif` (the short film the README shows) and
+`resources/docs/<feature>.gif`
 (the clips `docs/manual.md` embeds), each with its manifest and SHA-256
 (ADR-089, ADR-090).  They are not part of `maak ci` — a film needs a display, a
 browser and the network — so nothing in the gate will tell you they are stale.

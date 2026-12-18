@@ -4,7 +4,7 @@
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 //! Supervision for the work a browser does *about* pages rather than to them: a
-//! crawl, a link check, a history import (README.md, Sections 4.3 and 5.2).
+//! crawl, a link check, a history import (README.md, the event loop and the concurrency).
 //!
 //! # What this crate is
 //!
@@ -50,7 +50,7 @@
 //!   is a message and nothing else.
 //!
 //! The crate is portable Rust but its tests spawn `sh`, so they are POSIX tests;
-//! the milestone's platforms are Linux first (README.md, Section 11).
+//! the milestone's platforms are Linux first (README.md, the roadmap).
 
 #![deny(missing_docs)]
 #![deny(unsafe_op_in_unsafe_fn)]

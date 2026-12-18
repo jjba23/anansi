@@ -3,8 +3,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! The `anansi` program: the only process a user starts (README.md, Section
-//! 3.2, and task M0-02 in Section 11).
+//! The `anansi` program: the only process a user starts (README.md, the processes, and task M0-02 in the roadmap).
 //!
 //! It is four lines of `main` on purpose.  Everything it does -- the runtime
 //! directory, the token, the two children, the supervision loop, the socket it

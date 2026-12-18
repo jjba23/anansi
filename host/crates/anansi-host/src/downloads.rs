@@ -10,7 +10,7 @@
 //! directory, that holds the record while the download runs, and that can open or
 //! reveal the result on the desktop.  The core never resolves a path and never spawns
 //! a program; it names a download by the id this table minted and reads
-//! `download.progress` and `download.finished` events (README.md, Section 4.7).
+//! `download.progress` and `download.finished` events (README.md, the persistence).
 //!
 //! # One row per download, two events
 //!

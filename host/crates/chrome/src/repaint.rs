@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! Repaint on change, and only on change (README.md, Section 3.4; task M0-08).
+//! Repaint on change, and only on change (README.md, the chrome state; task M0-08).
 //!
 //! M0-08's first acceptance criterion is *"it repaints only on state change (counter in
 //! the test)"*.  A counter in a test only means something if the thing it counts is the
@@ -25,8 +25,7 @@
 //!
 //! [`Chrome::render_count`] counts calls that reached the backend, and
 //! [`Chrome::repainted`] is whether the *last* [`Chrome::update`] reached it.  They are
-//! the milestone's evidence, not a performance metric: the budget in README.md, Section
-//! 7.1 ("chrome update, prompt at 10k items, p95 <= 16 ms") is measured by the benchmark
+//! the milestone's evidence, not a performance metric: the budget in README.md, the budgets ("chrome update, prompt at 10k items, p95 <= 16 ms") is measured by the benchmark
 //! M0-10 adds, and these numbers say nothing about how long a render took.
 //!
 //! # The first update always draws
@@ -62,9 +61,8 @@ pub struct Chrome<B: ChromeBackend> {
 
 /// The chrome with its backend erased, which is what the host holds.
 ///
-/// README.md, Section 3.4 gives the chrome three backends for one state, and the host
-/// must not know which it has any more than it knows which view backend it has (Section
-/// 3.3).  A test uses this type with [`HeadlessChrome`](crate::HeadlessChrome) inside it
+/// README.md, the chrome state gives the chrome three backends for one state, and the host
+/// must not know which it has any more than it knows which view backend it has (the display backends).  A test uses this type with [`HeadlessChrome`](crate::HeadlessChrome) inside it
 /// and the host uses it with [`NativeChrome`](crate::NativeChrome), and the repaint rule
 /// in between is the same code.
 pub type BoxedChrome = Chrome<Box<dyn ChromeBackend>>;

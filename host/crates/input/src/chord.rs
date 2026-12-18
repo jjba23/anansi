@@ -14,7 +14,7 @@
 //! It is a *second* implementation of one grammar, and that is deliberate rather
 //! than an oversight: the core compiles the map and the host reads it, so both need
 //! to know what `"C-x"` means, and the language boundary is the point of the design
-//! (Section 3.2).  What keeps the two honest is not a promise but a test:
+//! (the processes).  What keeps the two honest is not a promise but a test:
 //! `tests/snapshot.rs` re-spells every sequence in `protocol/fixtures/keys-emacs.json`
 //! and fails if this side would key its lookup with anything else.
 

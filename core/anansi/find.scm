@@ -4,7 +4,7 @@
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 ;; The page search: the query a buffer asked for, the options it asked with, and
-;; the count the engine answered (README.md, Section 3.6; task M2-04).
+;; the count the engine answered (README.md, the engine capability matrix; task M2-04).
 ;;
 ;; A find is three facts and an answer.  The facts are what a person set: the text
 ;; they typed, whether upper and lower case are told apart, and whether the text is
@@ -18,8 +18,8 @@
 ;; *Why the count is the engine's and never the core's.*  A page is a document the
 ;; engine has laid out: only it knows whether a match falls in a hidden element, a
 ;; shadow root or a text node that has not been painted yet.  So the protocol's
-;; `view.find-changed' carries the count from the engine to the core (Section
-;; 5.3), and `find-apply-report' is the *one* place a count is written here.  A
+;; `view.find-changed' carries the count from the engine to the core (the IPC), and
+;; `find-apply-report' is the *one* place a count is written here.  A
 ;; core that counted matches itself would be a second answer to a question the
 ;; engine already answers, and the two would disagree on the first page with a
 ;; `<script>` in it.
@@ -44,7 +44,7 @@
 ;; path and no environment variable, it opens no socket and it reads no clock.  It
 ;; is not on a frame path or an input path (invariant 2): a keystroke is routed by
 ;; the host, and a search is a request the session makes, not something this file
-;; does.  It has no engine branch (Section 3.2) and no notion of which view or
+;; does.  It has no engine branch (the processes) and no notion of which view or
 ;; buffer a search belongs to -- those are the session's.  Every sentence a person
 ;; reads is derived from the value, so two runs of the same search say the same
 ;; thing.

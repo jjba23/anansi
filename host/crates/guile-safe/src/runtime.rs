@@ -8,7 +8,7 @@
 //! A [`Runtime`] is the only thing in anansi that may talk to Guile.  It is
 //! created once, by [`init`], on the thread that will own the interpreter for
 //! the rest of the process's life, and every method on it checks that it is
-//! still on that thread before it calls anything (README.md, Section 16,
+//! still on that thread before it calls anything (README.md, the guile-safe rules,
 //! rule 1).  A value that must outlive a call is held in a [`Root`], which
 //! protects it with `scm_gc_protect_object` and unprotects it exactly once when
 //! it is dropped (rule 2).  Everything else is converted to owned Rust data
@@ -22,7 +22,7 @@
 //! browser owns its loop -- the window, the engine and the event source are the
 //! host's -- so the host calls `scm_init_guile`, which starts the interpreter on
 //! the calling thread and returns, leaving the loop where it belongs
-//! (README.md, Section 16, rule 10).  Picking one style and never mixing is the
+//! (README.md, the guile-safe rules, rule 10).  Picking one style and never mixing is the
 //! rule; this crate picks this one and says so once.
 //!
 //! # What happens on a second call, and from another thread
@@ -80,7 +80,7 @@ pub fn is_initialized() -> bool {
 /// Call this once, from the thread that will own the interpreter.  Everything
 /// after it goes through the returned [`Runtime`], which is not `Send`: the
 /// interpreter's lifetime is the process's, its thread is this one, and there is
-/// no second chance (README.md, Section 16, rules 1, 10 and 11).
+/// no second chance (README.md, the guile-safe rules, rules 1, 10 and 11).
 ///
 /// Dropping the returned runtime unprotects the values it cached.  It does not
 /// shut Guile down -- libguile has no supported way to do that, and a process
@@ -112,7 +112,7 @@ pub fn init() -> Result<Runtime, Error> {
 /// This is the only type in anansi that holds a Guile value, and the only way
 /// to get one is to be handed it by the boundary: there is no public
 /// constructor, no `Clone`, and no accessor that answers a raw value
-/// (README.md, Section 16, rule 2).  It protects the value in Guile's root set
+/// (README.md, the guile-safe rules, rule 2).  It protects the value in Guile's root set
 /// when it is made and unprotects it in `Drop` -- exactly once, because `Drop`
 /// runs exactly once -- so the collector cannot free it while it is held, and
 /// the root set cannot grow by accident.
@@ -168,7 +168,7 @@ pub struct Runtime {
     /// Held as a root, not as a `bool`, so that "the same value Scheme means by
     /// `#t`" is a fact this crate can compare instead of assume: `#f` is
     /// recognised by comparing the word the interpreter gave us, never by
-    /// comparing a C integer to zero (README.md, Section 16, rule 7).
+    /// comparing a C integer to zero (README.md, the guile-safe rules, rule 7).
     truth: Root,
     /// The interpreter's `#f`.
     falsity: Root,
@@ -316,7 +316,7 @@ impl Runtime {
     /// Whether `value` is anything but the interpreter's `#f`.
     ///
     /// This is Scheme's own rule: only `#f` is false, so a predicate's answer is
-    /// read by comparing its word (README.md, Section 16, rule 7).
+    /// read by comparing its word (README.md, the guile-safe rules, rule 7).
     pub(crate) fn is_true(&self, value: Scm) -> bool {
         !self.is_false(value)
     }
@@ -344,7 +344,7 @@ impl Runtime {
     ///
     /// The source is evaluated in the interpreter's current module.  A raise is
     /// an [`Error::Raised`] naming this form, never a panic and never an unwind
-    /// (README.md, Section 16, rule 3).
+    /// (README.md, the guile-safe rules, rule 3).
     pub fn eval(&self, source: &str) -> Result<Value, Error> {
         let value = self.eval_rooted(source)?;
 
@@ -360,7 +360,7 @@ impl Runtime {
     /// The source is UTF-8 because it is a `&str`, and it stays UTF-8 through
     /// the interpreter's reader whatever the process's locale is: the source is
     /// turned into a Scheme string with the UTF-8 API before it is read
-    /// (README.md, Section 16, rule 9).
+    /// (README.md, the guile-safe rules, rule 9).
     pub fn eval_rooted(&self, source: &str) -> Result<Root, Error> {
         self.ensure_thread()?;
 
@@ -375,7 +375,7 @@ impl Runtime {
     /// The whole conversion is bounded: at most [`MAX_ELEMENTS`] elements per
     /// list, alist or vector, at most [`MAX_DEPTH`] levels of nesting, and a
     /// structure that points back at itself is refused instead of walked
-    /// (README.md, Section 16, rule 6).
+    /// (README.md, the guile-safe rules, rule 6).
     pub fn to_value(&self, value: &Root) -> Result<Value, Error> {
         self.ensure_thread()?;
 
@@ -386,7 +386,7 @@ impl Runtime {
     ///
     /// This is the Rust-to-Scheme direction: every string is copied into
     /// Guile's heap (`scm_from_utf8_stringn`), so the Rust value stays the
-    /// caller's and Guile's copy is the collector's (README.md, Section 16,
+    /// caller's and Guile's copy is the collector's (README.md, the guile-safe rules,
     /// rules 5 and 9).
     pub fn to_scheme(&self, value: &Value) -> Result<Root, Error> {
         self.ensure_thread()?;
@@ -425,7 +425,7 @@ impl Runtime {
     ///
     /// Configuration spells names both ways -- `'mode` and `"mode"` -- and the
     /// boundary normalises both to the same `String`, so nothing downstream has
-    /// to know which one the file used (README.md, Section 16, rule 8).  Any
+    /// to know which one the file used (README.md, the guile-safe rules, rule 8).  Any
     /// other value is an [`Error::NotOfShape`] that says what it found.
     pub fn name(&self, value: &Root) -> Result<String, Error> {
         self.ensure_thread()?;

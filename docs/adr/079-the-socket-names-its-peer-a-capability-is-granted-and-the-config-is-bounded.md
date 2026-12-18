@@ -47,7 +47,7 @@ two sessions' sockets, not a same-user attacker.
 ### R-3 — a mode's capabilities are a closed vocabulary, a prompt on first enable and a session grant
 
 - *The vocabulary.*  `mode-capability-vocabulary` is the five of
-  `docs/quality.md` Section 8 -- `network`, `filesystem`, `clipboard`,
+  `docs/quality.md` the security and privacy chapter -- `network`, `filesystem`, `clipboard`,
   `page-write`, `process` -- and `make-mode` refuses a declaration outside it,
   naming the five.  A word nobody can grant is refused where the mode is defined
   rather than becoming a capability that is silently never asked about.

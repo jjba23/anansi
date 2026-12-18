@@ -18,7 +18,7 @@
 //! ([`Browser::with_engine`]) rather than read from `ANANSI_ENGINE`: a shared test
 //! process may not set the variable, and a test that read it would pass or fail depending
 //! on who ran it.  Naming the engine is also what lets these tests read the engine's own
-//! record of what it was asked (README.md, Section 9: assert the contract, not the
+//! record of what it was asked (README.md, the testing and CI chapter: assert the contract, not the
 //! implementation).
 
 use anansi_chrome::{PageEvent, PageInput};
@@ -299,7 +299,7 @@ fn an_engine_that_cannot_find_is_searched_with_the_content_script() {
 
 #[test]
 fn a_regex_find_goes_through_the_content_script_even_when_the_engine_can_find() {
-    // No engine's native find takes a regular expression (README.md, Section 3.6), so
+    // No engine's native find takes a regular expression (README.md, the engine capability matrix), so
     // the engine's own find is not asked even though this one claims it.
     let pattern = "E.*e";
     let script = content_script(pattern, true, false, true);

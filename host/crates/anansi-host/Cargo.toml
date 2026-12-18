@@ -20,7 +20,7 @@ path = "src/lib.rs"
 
 # Two programs, one crate: `anansi-host` is the peer the core is pointed at,
 # and `anansi` is the launcher that starts it beside the core (README.md,
-# Section 3.2).  They share the same manifest because the launcher's whole job
+# The processes).  They share the same manifest because the launcher's whole job
 # in v0 is to set up the host's environment and supervise the two children, and
 # a second crate for that would only separate two halves of one contract.
 #
@@ -186,7 +186,7 @@ all-engines = ["chromium", "webkit", "servo"]
 # what makes the whole pipeline -- launcher, host, core, engine -- runnable before
 # an adapter exists (M0-06 brings Chromium, ADR-041).  It is never the default: a
 # host that opened a page nothing renders without being asked would be the silent
-# approximation this project refuses (README.md, Section 3.6).
+# approximation this project refuses (README.md, the engine capability matrix).
 anansi-engine-mock = { path = "../engine-mock" }
 # The required engine (M0-06).  Without the `cef-runtime` feature this is the
 # adapter's `Unavailable` half, which answers every question with a reason, so the
@@ -205,7 +205,7 @@ anansi-engine-servo = { path = "../engine-servo" }
 # it is the host that builds the state; the crate draws it and nothing more.
 anansi-chrome = { path = "../chrome" }
 # The compiled keymap's routing table.  The core compiles the grammar and the host
-# applies it without Scheme on the key path (README.md, Sections 5.1 and 5.4).
+# applies it without Scheme on the key path (README.md, the modules and the key routing).
 anansi-input = { path = "../input" }
 anansi-ipc = { path = "../ipc" }
 # The CLI's report is composed from these rather than restated: the platform
@@ -249,7 +249,7 @@ serde_json.workspace = true
 # (`std::process::Child::wait` blocks, and blocking the runtime that is also
 # watching for signals is a deadlock with a slower name), and `signal`, because
 # "SIGINT or SIGTERM means stop both children and exit 0" is a promise a launcher
-# cannot keep without one (README.md, Section 6.5).  Both are named by the
+# cannot keep without one (README.md, the failure model).  Both are named by the
 # workspace dependency, so this crate picks no features of its own.
 tokio.workspace = true
 

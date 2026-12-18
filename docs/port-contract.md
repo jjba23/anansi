@@ -3,9 +3,9 @@
 *the policy bundle and the chrome state, frozen for macOS and Windows*
 
 > This is the document M8-03 asks for: the two values a port has to speak so it can
-> be written without reading the core (README.md, Section 5; task M8-03).  It is
+> be written without reading the core (README.md, the host; task M8-03).  It is
 > the companion of `protocol/schema.json` (the host/core socket) and of the engine
-> contract in `docs/architecture.md` Section 3.6.
+> contract in the engine capability matrix of `docs/architecture.md`.
 
 # What a port implements
 
@@ -29,11 +29,11 @@ WebKitGTK adapter is, since `v1.1.0`, ADR-080) and then drives it over the
 that hosts no engine is never sent one; a port that is given a name it cannot
 host refuses the session on open with an `error` line, naming what it can host.
 
-The **engine** adapter is a separate contract (`docs/architecture.md` Section 3.6
+The **engine** adapter is a separate contract (the engine capability matrix in `docs/architecture.md`
 and the `anansi-view` crate); the **core** is not reimplemented by a port.
 
 The policy bundle is the third value a port may read: the core compiles its
-policy into it and the host executes it (README.md, Section 7.3).  A port that
+policy into it and the host executes it (README.md, compiled policy).  A port that
 draws the chrome only needs the window state line; a port that also executes
 policy (for example one that hosts the keymap itself) reads
 [the policy bundle](#the-policy-bundle).
@@ -59,7 +59,7 @@ The rules are the same for each:
   it was not written for.
 - **An unknown field is ignored.**  A newer peer may add a field within a
   version's shape and an older peer keeps working (the socket's envelope rule,
-  Section 5.3, applied to the other two contracts).  The state line's fixture
+  the IPC, applied to the other two contracts).  The state line's fixture
   test and the socket's corpus both prove this.
 - **A missing required field is a malformed refusal naming the field.**  An
   optional field has a documented default and a peer that predates it is not
@@ -344,7 +344,7 @@ A port's own test suite can parse `protocol/fixtures/window-state.jsonl` and
 - **The window's shape.**  Resizing, placement and the window manager are the
   port's (ADR-050's rule is the Linux window's: draw the frame one point per
   point, centred or clipped, never rescaled).
-- **The engine.**  The engine adapter contract is Section 3.6 and the
+- **The engine.**  The engine adapter contract is the engine capability matrix and the
   `anansi-view` crate's; a port that embeds a platform engine implements that
   trait and still speaks only the contracts above to the host.
 - **The socket.**  `protocol/schema.json` is the host/core wire and keeps its own

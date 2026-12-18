@@ -3,7 +3,7 @@
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; One careful write, for every file the core owns (README.md, Section 4.5,
+;; One careful write, for every file the core owns (README.md, the trees,
 ;; rules 1 and 3; tasks M4-02, M4-05 and M4-08).
 ;;
 ;; The visit tree, the bookmarks and the session are three files with one rule:

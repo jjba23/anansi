@@ -1,13 +1,13 @@
 # anansi — Architecture and invariants
 
-*Sections 2-3 of the anansi spec*
+*the invariants and the architecture of the anansi spec*
 
-> This is part of the anansi spec, whose entry point is [the README](../README.md).  Section
-> numbers are stable and are what the source tree cites (a comment that says
-> "README.md, Section 5.3" means the IPC subsection, wherever this file is); the
-> documentation map in the README says which file holds which section.
+> This is part of the anansi spec, whose entry point is [the README](../README.md).  The
+> documentation map in the README says which chapter holds what; when the source
+> names a chapter's heading -- "the IPC", "the object model" -- it means that
+> chapter, wherever it now lives.
 
-# 2. Invariants
+# Invariants
 
 Violating one of these is a design bug, not a style issue.
 
@@ -53,9 +53,9 @@ Violating one of these is a design bug, not a style issue.
     It never drives an engine view, never shares the profile's cookies, never
     blocks the core loop and never touches the frame path.
 
-# 3. Architecture
+# Architecture
 
-## 3.1 The three planes
+## The three planes
 
 | Plane | Owner | Carries | Never carries |
 | --- | --- | --- | --- |
@@ -65,7 +65,7 @@ Violating one of these is a design bug, not a style issue.
 
 Each plane can fail, restart or be replaced without taking the others down.
 
-## 3.2 Processes
+## Processes
 
 ```
 anansi                launcher: paths, env, engine probe, restart policy
@@ -151,7 +151,7 @@ tree, and its pipe cannot block: a slow or wedged client is a stale client, neve
 a slow browser.  That is why the Emacs Lisp client (M13) costs an endpoint and a
 directory of Elisp, and not a renderer.
 
-## 3.3 Display backends
+## Display backends
 
 | Backend | Where | How | Performance |
 | --- | --- | --- | --- |
@@ -190,7 +190,7 @@ click nor a keystroke is a core request, which is what keeps the input plane fre
 Lisp; the engine's events go the other way on the same clock, so the mode line
 follows a page whose title changes under the person's fingers.
 
-## 3.4 Chrome: one state, three renderers
+## Chrome: one state, three renderers
 
 In M0 the walking skeleton's mode line was composed in the chrome crate from the
 facts the host already has (the URL, the title and the load state the view
@@ -247,7 +247,7 @@ the strip is never the only way to do it.  The strip is exposed to
 accessibility as a tab list with selected and expanded state, never as a
 canvas.
 
-## 3.5 Platform model and tiers
+## Platform model and tiers
 
 - `platform-linux`, `platform-macos`, `platform-windows` implement one
   trait: paths, clipboard, IME, notifications, menus, URL scheme, single
@@ -324,9 +324,13 @@ recorded; and `README.md` replaces `README.org`, with the docs-consistency gate
 reading its Markdown links.  `v1.1.16` converts every document in the tree to
 Markdown (ADR-091) -- the chapters, the ADR index, the generated API reference
 and the fixture and golden notes -- and a link's text is the document's title
-rather than its file name.
+rather than its file name.  `v1.1.17` unnumbers the chapters and cites them by
+name (ADR-092): the headings lose their `1.` / `3.6` prefixes and every
+citation in the tree names the heading; the README's figure is the animated GIF
+linking the long film, because a forge strips a raw `<video>` (ADR-089's
+update).
 
-## 3.6 Engine capability matrix
+## Engine capability matrix
 
 | Capability | Chromium (CEF) | WebKit | Servo |
 | --- | --- | --- | --- |
@@ -386,9 +390,9 @@ and a caller negotiates.  It has fifteen names since `v0.44.0`, in the order a
 report prints them: navigate, reload, stop, zoom, evaluate, **preload**, find,
 forwarded-input, frames, video, accessibility-tree, permissions, devtools, proxy,
 storage.  `preload` is the new one (ADR-065): "the engine can run a script in a
-document before the document starts".  A Section 3.6 row may bundle more than one
-capability with behaviour that is not a capability at all, which is why the table
-and the set are not the same list.
+document before the document starts".  A capability-matrix row may bundle more
+than one capability with behaviour that is not a capability at all, which is why
+the table and the set are not the same list.
 
 WebKit's answers are in its own column, and its gaps are named in them rather
 than in a footnote.  Since `v0.44.0` the
@@ -437,8 +441,7 @@ the column is `yes` on the adapter's own evidence.
 
 The navigation row is `negotiated`, and the condition is the design; both
 adapters answer it the same way.  `back` and
-`forward` are the session's visit tree, not the engine's history list (Section
-4.5): the core moves the buffer's cursor and navigates every pane to that
+`forward` are the session's visit tree, not the engine's history list (the trees): the core moves the buffer's cursor and navigates every pane to that
 visit's URL, so the adapter has no back or forward call and needs none.  An
 engine history kept beside Guile's tree would be a second writer of the same
 state, which invariant 2 forbids.  The two rows that bundle a working half with a

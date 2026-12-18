@@ -4,9 +4,9 @@
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 ;; The generic node tree: ids, parents, ordering and the canonical s-expression
-;; (README.md, Section 4.5; task M1-08).
+;; (README.md, the trees; task M1-08).
 ;;
-;; Section 4.5 says one model covers three stored instances -- the visit tree,
+;; The trees says one model covers three stored instances -- the visit tree,
 ;; the bookmark tree and a site's outline -- plus the live tab forest, and that
 ;; the *canonical form* of every one of them is a versioned adjacency list: nodes
 ;; with explicit ids and parents, in insertion order.  This module is that model
@@ -14,14 +14,14 @@
 ;; node carries an id, a parent id or `#f' for a root, and an alist of fields the
 ;; module above decides the meaning of.  `(anansi history)' is the first
 ;; reader; the bookmark tree is the `lenkesamler' shape and keeps its own writer
-;; (Section 4.5, rule 1), and a crawl's outline is the second plain user.
+;; (the trees, rule 1), and a crawl's outline is the second plain user.
 ;;
 ;; *Why an adjacency list and not nested children.*  The tree is read, diffed,
 ;; searched and loaded into the host's index one node at a time.  Nested
 ;; s-expressions would put a node's children inside it, so appending a navigation
 ;; would rewrite every ancestor's text and a search would have to walk the shape
 ;; to find a parent.  With explicit `(id N) (parent P)' pairs the file is a table
-;; whose edges are named, which is what Section 4.5 asks for and what the SQLite
+;; whose edges are named, which is what the trees ask for and what the SQLite
 ;; index of M4-03 will read without a special parser.
 ;;
 ;; *Ids, ordering and the counter.*  Ids are positive whole numbers minted by the
@@ -420,7 +420,7 @@ would hide it."
 
 The result starts with a root and ends with the node, so its length is the
 depth plus one and its last element is the node the id named.  It is the \"path
-back to the root\" a report shows (Section 4.5) and the anchor a branch shares
+back to the root\" a report shows (the trees) and the anchor a branch shares
 with its siblings."
   (check-tree 'tree-path tree)
   (let loop ((node (require-node 'tree-path tree id)) (path '()) (steps 0))
@@ -472,7 +472,7 @@ indent."
 (define (tree->sexp tree)
   "Return @var{tree} as its canonical s-expression, a datum.
 
-The shape is Section 4.5's adjacency list:
+The shape is the trees' adjacency list:
 
 @example
 (anansi-history

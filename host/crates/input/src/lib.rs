@@ -3,14 +3,14 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! Where a key goes, decided without asking the core (README.md, Sections 5.1, 5.4
+//! Where a key goes, decided without asking the core (README.md, the modules and the key routing
 //! and 7.3; task M1-03).
 //!
 //! The core owns the keyboard *grammar* -- which chord means what, in which mode --
 //! and compiles it into a value it hands over once: the snapshot the module
 //! [`snapshot`] decodes, whose `bindings`, `prefixes`, `passthrough`, `mode` and
-//! `leader` are exactly the fields README.md, Section 5.4 gives it.  This crate
-//! answers Section 5.4's six-row routing table from that value, one chord at a
+//! `leader` are exactly the fields README.md, the key routing gives it.  This crate
+//! answers the key routing's six-row routing table from that value, one chord at a
 //! time, and never evaluates Scheme: a keystroke's whole path is
 //! [`Router::route`], which is a `match` over three enums and a hash lookup.
 //!
@@ -21,17 +21,17 @@
 //! - *Invariant 2* says no Lisp on the input path.  A rule that is a trait object in
 //!   the host could be replaced by a call into the core; a crate whose only
 //!   dependency is `serde` cannot.
-//! - *Section 5.1* gives `input` its own row in the module table: "pointer, key,
+//! - *the modules* gives `input` its own row in the module table: "pointer, key,
 //!   wheel and IME routing, compiled keymap, mode-aware focus", and it "must never
 //!   call the core per frame".  One row, one crate.
 //! - The routing table is a *table*, and a table is tested as one.  `tests/routing.rs`
-//!   walks Section 5.4's six rows and asserts each, so a change to the answer is a
+//!   walks the key routing's six rows and asserts each, so a change to the answer is a
 //!   change to a test a reviewer reads, not a diff buried in a window message.
 //!
 //! # The three answers
 //!
 //! [`Route::Chrome`] -- the chrome or a prompt has the key, and the chrome is what
-//! turns it into a core command (Section 5.4's first row: "chrome -> core").
+//! turns it into a core command (the key routing's first row: "chrome -> core").
 //! [`Route::Command`] -- the core's grammar claimed the chord, so the host sends a
 //! command event and the core runs the command [`Route::Command::command`] names.
 //! [`Route::Prefix`] -- the chord began a sequence that is not finished, so the host

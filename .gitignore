@@ -8,8 +8,7 @@
 
 # Guile leaves a compiled copy of every module it reads in its own cache
 # directory, keyed by the source path, and a checkout keeps none of them: they
-# are a cache, and a stale one is worse than a compile (README.md, Section
-# 7.4).  The pattern is here for the one mode that still writes a `.go' beside
+# are a cache, and a stale one is worse than a compile (README.md, the Scheme playbook).  The pattern is here for the one mode that still writes a `.go' beside
 # its source.
 *.go
 /ccache/

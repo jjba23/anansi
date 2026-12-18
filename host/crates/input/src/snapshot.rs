@@ -31,7 +31,7 @@
 //!    leader is one chord;
 //! 6. the which-key delay is no more than the five seconds the core's row allows.
 //!
-//! Unknown *fields* are ignored rather than refused: Section 5.3's rule for the
+//! Unknown *fields* are ignored rather than refused: the IPC's rule for the
 //! envelope -- "unknown fields are ignored, unknown methods are errors" -- is the
 //! rule that keeps a newer core loadable in an older host, and a snapshot is the
 //! same kind of value.
@@ -43,7 +43,7 @@ use serde::Deserialize;
 use crate::chord::{Chord, ChordError};
 use crate::router::EngineMode;
 
-/// One compiled keymap: exactly the six fields README.md, Section 5.4 names.
+/// One compiled keymap: exactly the six fields README.md, the key routing names.
 ///
 /// The bindings are a [`BTreeMap`] rather than a `HashMap` so that a report, a diff
 /// and this crate's own tests read in one order; the routing lookup is a lookup

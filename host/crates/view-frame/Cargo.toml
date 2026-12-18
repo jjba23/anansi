@@ -11,7 +11,7 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-description = "The serialised-screen display backend: no window and no display server, one line per presented frame (README.md, Section 3.3)"
+description = "The serialised-screen display backend: no window and no display server, one line per presented frame (README.md, the display backends)"
 publish = false
 
 [lib]
@@ -26,6 +26,6 @@ anansi-view = { path = "../view" }
 
 # The mock, for this crate's own tests: the frame path and the input forwarding are
 # asserted against the scripted double rather than against a browser (README.md,
-# Section 9: "Engine tests assert semantics ..., not pixels").
+# The testing and CI chapter: "Engine tests assert semantics ..., not pixels").
 [dev-dependencies]
 anansi-engine-mock = { path = "../engine-mock" }

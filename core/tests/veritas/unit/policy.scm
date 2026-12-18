@@ -86,7 +86,7 @@
           #:name "the bundle's version is 1")
         (assert-equal #:expect '(keys events prompt intercept chrome content capabilities)
           #:got (policy-sections)
-          #:name "the sections are Section 7.3's table, in its order")
+          #:name "the sections are compiled policy's table, in its order")
         (assert-equal
           #:expect '("version" "keys" "events" "prompt" "intercept" "chrome"
                      "content" "capabilities")

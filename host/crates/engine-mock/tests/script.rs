@@ -8,7 +8,7 @@
 //! These tests use the mock the way an engine adapter's own tests will be written -- one
 //! call at a time, against a script -- so that the harness in `view-native/tests/` can
 //! trust it as an engine rather than as a convenience.  Nothing here asserts a pixel: the
-//! double has none to assert (README.md, Section 9: engine tests assert semantics, not
+//! double has none to assert (README.md, the testing and CI chapter: engine tests assert semantics, not
 //! pixels).
 
 use anansi_engine_mock::{

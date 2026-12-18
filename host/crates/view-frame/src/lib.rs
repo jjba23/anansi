@@ -4,9 +4,9 @@
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 //! The `frame` display backend: anansi where there is no display server (README.md,
-//! Section 3.3; task M6-04, issue #4).
+//! The display backends; task M6-04, issue #4).
 //!
-//! README.md, Section 3.3 gives the third display path one row -- *"headless engine, CDP
+//! README.md, the display backends give the third display path one row -- *"headless engine, CDP
 //! screencast or screenshots"* -- one performance word -- *"functional only"* -- and one
 //! purpose: CI, SSH and the fallback.  It is the backend that runs where there is no
 //! compositor to own a window and no GPU surface to import: a build machine, a remote
@@ -46,7 +46,7 @@
 //!   presented, and never in a second path.
 //! - *input*: send each event through the engine's serialised input protocol (`Input.
 //!   dispatchMouseEvent` and its siblings).  There is no platform event loop here to take
-//!   a native event from, which is why this backend is the one Section 3.3 and ADR-034 name
+//!   a native event from, which is why this backend is the one the display backends and ADR-034 name
 //!   as the backend that speaks the protocol.  The event still goes to the engine and
 //!   nowhere else, so invariant 3 (input has a fast path) holds on this path too.
 //!
@@ -97,7 +97,7 @@
 //!
 //! # What is never in this crate
 //!
-//! No browser policy and no knowledge of modes (Section 5.1: `view-frame` "must never be
+//! No browser policy and no knowledge of modes (the modules: `view-frame` "must never be
 //! the normal path", and it knows nothing to be normal about), so no buffer, tab, mode,
 //! command or current-view notion; no HTML, CSS or pixel handling (invariant 1); no
 //! screenshot encoding, which the engine does; no display server, toolkit or engine
@@ -279,7 +279,7 @@ impl<S: Surface> ViewBackend for FrameBackend<S> {
     }
 }
 
-/// The frame backend's capability set, as README.md, Section 3.3 defines it.
+/// The frame backend's capability set, as README.md, the display backends define it.
 #[must_use]
 pub fn capabilities() -> BackendCapabilities {
     BackendCapabilities::declare(capability)
@@ -321,7 +321,7 @@ const OVERLAYS: &str = concat!(
     "an overlay is something drawn above the page in the same window, and this backend ",
     "has no window: its whole surface is a stream of presentation lines, so an overlay ",
     "would need a second stream and a second meaning for the same frame -- the overlay ",
-    "path belongs to the backends that own a window (README.md, Section 3.3)"
+    "path belongs to the backends that own a window (README.md, the display backends)"
 );
 
 /// Why a serialised screen cannot present video.
@@ -360,7 +360,7 @@ pub const INPUT_PROTOCOL: &str = concat!(
     "serialised input protocol -- a pointer, wheel, key, text, IME or scroll message from ",
     "the client on the other end of the stream -- and this backend's six input methods are ",
     "that protocol, handed to the engine unchanged so that the engine's hit testing stays ",
-    "authoritative (invariant 3).  It is the answer README.md, Section 3.3 and ADR-034 ",
+    "authoritative (invariant 3).  It is the answer README.md, the display backends and ADR-034 ",
     "give: the serialised input protocol is this backend's way in, and the CDP `Input.*` ",
     "transport of the real body is M6-04's"
 );

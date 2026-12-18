@@ -9,7 +9,7 @@
 
 ## Context
 
-README.md Section 3.3 names three display backends and says the default is per
+README.md the display backends name three display backends and says the default is per
 platform and *measured*: `native` (the engine owns a child surface in the host
 window), `texture` (the engine renders off-screen and the host composites its
 frames) and `frame` (a serialised screen for tests and SSH). M0-11 asks for

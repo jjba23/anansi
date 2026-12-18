@@ -15,7 +15,7 @@
 ;; *What it compiles.*  The patterns in the configuration's `blocklist' row become
 ;; the policy bundle's `intercept' rules, one `block' rule each.  The host applies
 ;; them on the request path, so a blocked request never touches Lisp and the
-;; browser does not slow down when the list grows: Section 7.3's whole reason for a
+;; browser does not slow down when the list grows: compiled policy's whole reason for a
 ;; bundle.  With no patterns the section is empty, because a mode whose list is
 ;; empty must not add a rule that blocks everything.
 ;;
@@ -59,7 +59,7 @@
   "Show the host patterns the blocklist refuses, as a prompt's rows.
 
 This is the `blocklist-prompt' command: it renders the mode's own state as prompt
-rows, which is the part of the hackability contract (Section 4.9, item 3) that a
+rows, which is the part of the hackability contract (the hackability contract, item 3) that a
 mode proves by doing rather than by describing."
   (let ((prompt (make-prompt #:title "Blocked host patterns" #:limit 20)))
     (prompt-add-source! prompt 'blocklist

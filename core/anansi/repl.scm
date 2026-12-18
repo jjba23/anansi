@@ -3,10 +3,10 @@
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; A live Scheme prompt into the running browser (README.md, Section 4.8; task
+;; A live Scheme prompt into the running browser (README.md, the REPL; task
 ;; M3-07).
 ;;
-;; Section 4.8 asks for four things, and each one is a decision this module makes
+;; The REPL asks for four things, and each one is a decision this module makes
 ;; rather than an accident of how it was written:
 ;;
 ;; *Opt-in, on a Unix socket, mode 0600, in the runtime directory.*  The socket is
@@ -71,7 +71,7 @@
 
 ;; The file name of the socket, beside the IPC socket in the launcher's runtime
 ;; directory.  It is a name and not a path: a module that named a directory would
-;; be a second answer to where a user's runtime files live (Section 4.4's rule,
+;; be a second answer to where a user's runtime files live (the configuration's rule,
 ;; applied to the runtime side).
 (define (repl-socket-name)
   "Return the file name of the REPL socket, which the launcher's runtime holds.
@@ -84,8 +84,9 @@ and this module appends nothing of its own."
 ;; milliseconds.  It is the price of the round-trip budget: the loop sleeps in
 ;; `poll' until either the host says something or this interval passes, so a form
 ;; waits at most one interval for the loop.  One millisecond keeps a round trip
-;; well inside the 5 ms budget of README.md, Section 7.6, and costs a syscall per
-;; millisecond only while somebody has asked for a REPL.
+;; well inside the 5 ms REPL round-trip budget of the budgets table in
+;; `docs/quality.md`, and costs a syscall per millisecond only while somebody has
+;; asked for a REPL.
 (define %tick-milliseconds
   1)
 

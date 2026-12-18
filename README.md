@@ -20,21 +20,22 @@
 [![license MIT](resources/badges/license-mit.svg)](LICENSE)
 [![join the free world](resources/badges/jointhefreeworld-org.svg)](https://jointhefreeworld.org/)
 
-<video src="resources/anansi-demo.mp4" controls="controls" muted="muted" playsinline="playsinline" width="720"></video>
+[![anansi's window in motion: the short film](resources/anansi-demo.gif)](resources/anansi-demo.mp4)
 
-*anansi's window in motion -- the long film, on live sites: Hacker News fetched
-over the network and glided down under the wheel, a right click on a real page,
-a Wikipedia article searched, zoomed and set in reader mode, a third site in a
-tab, the visit tree across all three, the tab strip walked page by page, the
-which-key panel under a held `C-x`, the `M-x` palette and its narrowing,
-`M-x ui-preset` applying `emacs-vertical` (tabs down the left, the inverse
-mode line) and `chrome-glass` (browser chrome, frosted surfaces), the frosted
-glass over a live page with the same pointer menu opaque beside it, a split
-with guix.gnu.org in the second pane and the gold accent, `C-x 3` and the
+*anansi's window in motion -- the short film (GIF, 36 s), on live sites: Hacker
+News fetched over the network and glided down under the wheel, a right click on
+a real page, a Wikipedia article searched, zoomed and set in reader mode, a
+third site in a tab, the visit tree across all three, the tab strip walked page
+by page, the which-key panel under a held `C-x`, the `M-x` palette and its
+narrowing, `M-x ui-preset` applying `emacs-vertical` (tabs down the left, the
+inverse mode line) and `chrome-glass` (browser chrome, frosted surfaces), the
+frosted glass over a live page with the same pointer menu opaque beside it, a
+split with guix.gnu.org in the second pane and the gold accent, `C-x 3` and the
 windmove arrows walking three panes, the config reloaded -- light theme, glass
-on, the Emacs+Vertico prompt -- and Chrome DevTools opened with `M-x devtools`.*
+on, the Emacs+Vertico prompt -- and Chrome DevTools opened with `M-x devtools`.
+Click it for the long film: all forty scenes, 77 s, H.264 at 1280x1080.*
 
-[anansi in motion: the long film (MP4, 77 s, 1280x1080)](resources/anansi-demo.mp4) ·
+[the long film (MP4, 77 s, 1280x1080)](resources/anansi-demo.mp4) ·
 [the short film (GIF, 36 s)](resources/anansi-demo.gif) ·
 [a clip per feature (GIF)](resources/docs/buffers.gif) ·
 [the manual, with clips](docs/manual.md)
@@ -44,7 +45,7 @@ on, the Emacs+Vertico prompt -- and Chrome DevTools opened with `M-x devtools`.*
 🧪 **Experimental.** anansi is already a browser to live in: two real engines
 behind one contract, a Guile core that owns the browser state and reloads from
 source while the window stays up, and a Rust host that owns the platform. The
-last tag is `v1.1.16`; the [release notes](docs/release-notes.md) say what each
+last tag is `v1.1.17`; the [release notes](docs/release-notes.md) say what each
 tag added and the [roadmap](docs/roadmap.md) says what is next. No tag promises
 a stable API yet.
 
@@ -80,8 +81,8 @@ a stable API yet.
 - **Engines**: Chromium through CEF and WebKitGTK 6.0 as the supported two, plus
   the experimental Servo (`libservo` 0.9, opt-in and never a release gate), all
   behind one `Engine` contract; one feature picks a build (`chromium`, `webkit`,
-  `servo` or `all-engines`) and `anansi --capabilities` prints every Section 3.6
-  row with the evidence behind it.
+  `servo` or `all-engines`) and `anansi --capabilities` prints every row of the
+  engine capability matrix with the evidence behind it.
 - **A real window**: GTK 4 chrome -- tab strip, mode line, echo area, prompt and
   which-key panel -- with `native`, `texture` and `frame` view backends and a
   headless frame backend for tests.
@@ -125,7 +126,7 @@ and webs.
   own, and no browser policy branches on which engine is rendering the page.
 
 The full vision, what runs today and the named gaps are in
-[the design](docs/design.md) Section 1; the release line and the ordered next
+[the design](docs/design.md) the vision and design; the release line and the ordered next
 tasks are in [the roadmap](docs/roadmap.md).
 
 The core reloads from source without the window disappearing. A mode is a file
@@ -320,8 +321,8 @@ The full command list, the key schemes and the modes are in the
 | [the ADR records](docs/adr) | the decision records, one file each |
 | [the release notes](docs/release-notes.md) | what the current release added and what it still lacks |
 
-The source tree cites stable section numbers. A comment that says "README.md,
-Section 5.3" means the IPC subsection, wherever it now lives.
+The chapters are cited by name rather than by number: a comment that says
+"the IPC" means the IPC chapter, wherever it now lives.
 
 ## Repository layout (abridged)
 

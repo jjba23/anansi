@@ -3,10 +3,10 @@
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; The pinned siblings (README.md, Section 11, task M4-01; Section 18).
+;; The pinned siblings (README.md, the roadmap, task M4-01; the sibling rules).
 ;;
 ;; `lenkesamler' and `araneola' are anansi's two sibling libraries: bookmarks
-;; and crawling.  Section 18's rule is *pinned, not vendored*: the tag and the
+;; and crawling.  The sibling rules' rule is *pinned, not vendored*: the tag and the
 ;; commit are written down here, `manifest.scm', `guix.scm' and `flake.nix'
 ;; repeat the tag, and `maak siblings' fails when they disagree or when a
 ;; checkout sits on another commit.  Nothing is copied into this tree; a
@@ -152,7 +152,7 @@ are what @emph{the upstream tests we depend on} means in M4-01's *done when*."
   "Return where @var{pin}'s checkout lives, relative to the tree's root.
 
 The directory is @code{siblings/checkouts/<name>} and git ignores it: the
-checkout is a pin, not a copy in this tree (Section 18, rule 2)."
+checkout is a pin, not a copy in this tree (the sibling rules, rule 2)."
   (string-append "siblings/checkouts/" (pin-name pin)))
 
 ;; ====== Checking a checkout ======
@@ -203,7 +203,7 @@ which release it is."
 @var{file-text} answers a file's contents, or @code{#f} when it is not there.
 Every path in @code{manifest.scm}, @code{guix.scm} and @code{flake.nix} must
 name each pin's tag: a dependency one file resolves and another does not is the
-drift Section 18 calls *no silent drift*.  A file that is missing is itself a
+drift the sibling rules call *no silent drift*.  A file that is missing is itself a
 finding, because the pin check must not pass by reading nothing."
   (append-map
    (lambda (path)

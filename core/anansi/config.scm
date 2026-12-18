@@ -3,7 +3,7 @@
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; Read and validate the user's config.scm (README.md, Section 4.4; task
+;; Read and validate the user's config.scm (README.md, the configuration; task
 ;; M3-04).
 ;;
 ;; The file is Scheme, but it is not a program with access to the browser: the
@@ -666,7 +666,8 @@ that does not exist yet, and it is made before the file system is touched."
 ;; settings file is `anansi!' rows and the Scheme a person needs to build their
 ;; arguments, and a name that is not here is an unbound variable the loader reports
 ;; as a finding instead of a capability nobody thought to refuse.  The list is
-;; Section 9's rule made mechanical -- "the config file is data, not code" -- and
+;; The testing and CI chapter's rule made mechanical -- "the config file is data, not code" --
+;; and
 ;; what it deliberately leaves out is as much the point: no ports, no `eval', no
 ;; module system, no processes, no `dynamic-link'.  `%refusals' stays installed
 ;; beside it so that the dangerous names a person still reaches for get the

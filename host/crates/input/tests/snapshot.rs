@@ -360,7 +360,7 @@ fn a_snapshot_naming_a_mode_nobody_routes_is_refused() {
 
 #[test]
 fn an_unknown_field_is_ignored_so_a_newer_core_stays_loadable() {
-    // Section 5.3's envelope rule, applied to the same kind of value: unknown fields
+    // The IPC's envelope rule, applied to the same kind of value: unknown fields
     // are ignored and unknown *values* are errors.
     let text = fixture().replace(
         "\"leader\":\"ESC\"",

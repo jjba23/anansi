@@ -2,7 +2,7 @@
 
 This is the public Scheme surface, generated from the running `(anansi api)`
 module: every name it exports and the docstring the live image holds for it
-(README.md, Section 4.9, item 10).  Do not edit it by hand: `maak api-docs`
+(README.md, the hackability contract, item 10).  Do not edit it by hand: `maak api-docs`
 rewrites it, and `maak docs` fails when the file and the live module disagree.
 
 ## `accessibility-tree`
@@ -15,7 +15,7 @@ re-render it.  Both real engines export one: WebKit reads the page from the
 session's AT-SPI bus (ADR-067) and Chromium from CEF's windowless accessibility
 handler (ADR-081).  An engine that cannot -- the scripted double -- makes the
 host answer capability-missing with `accessibility-tree` as the reason and the
-command refuses with that sentence (Section 3.6).
+command refuses with that sentence (the engine capability matrix).
 
 ```
 (accessibility-tree session)
@@ -84,7 +84,7 @@ This is the check between the prompt and the command: what a prompt answers is a
 string somebody typed, and a command applied to an empty URL would fail a frame
 deeper, with a sentence about a URL instead of a sentence about the question.
 `url` is a non-empty string; canonicalisation and the
-scheme-versus-search decision are araneola's and Section 4.5's, not this
+scheme-versus-search decision are araneola's and the trees', not this
 predicate's.  `number` is a real number, or a string that `string->number'
 reads as one: a prompt returns text, and the command that asked for a number is
 where its range is checked.  `engine` is one of the names
@@ -110,7 +110,7 @@ Go back to the visit before the focused buffer's page.
 This is the `back` command.  The browser's history is the session's visit
 tree and a buffer's place in it is a cursor, so going back is a move to the
 parent visit -- not the engine's own back list, which belongs to the engine
-(Section 4.5).  Every pane showing the buffer is navigated to the parent's URL
+(the trees).  Every pane showing the buffer is navigated to the parent's URL
 and the buffer's cursor moves with it; no visit is recorded, because the page was
 already visited.
 
@@ -138,7 +138,7 @@ Return the name of the engine that renders `buffer`, as a string.
 
 `"chromium"` was the only engine M0 had; M1-05 makes the slot switchable,
 and the name is still data and not a decision: no code in the core branches on
-the result (Section 3.2).  An engine is added by adding an adapter and a
+the result (the processes).  An engine is added by adding an adapter and a
 capability table.
 
 ## `buffer-id`
@@ -198,14 +198,14 @@ Return `buffer`'s title as the engine last reported it, or `#f`.
 
 `#f` means no title has been reported yet, which is the honest answer both
 before a page has loaded and for a page that has none: the engine is the
-authority on titles (Section 5.3), so the core never composes one.
+authority on titles (the IPC), so the core never composes one.
 
 ## `buffer-url`
 
 Return `buffer`'s URL as the core last set it, or `#f`.
 
 The URL is kept exactly as the user spelled it.  It is not canonicalised -- that
-is araneola's job (Section 4.5) -- and it is not the engine's report of what it
+is araneola's job (the trees) -- and it is not the engine's report of what it
 loaded, which arrives as a `view.url-changed` event.
 
 ## `buffer-variable`
@@ -362,7 +362,7 @@ checks a call against before making it.
 Return `command`'s docstring.
 
 It is never absent: `define-command' refuses a command without one, so
-everything a registry holds can be described (Section 4.9, item 4).  It is one
+everything a registry holds can be described (the hackability contract, item 4).  It is one
 sentence a user reads in `M-x' and `describe-command', not the implementation's
 own manual entry -- though for the core's own commands the two say the same thing
 on purpose.
@@ -383,7 +383,7 @@ reports are the five ways a registry entry can be undiscoverable:
 - a first line that is not a complete sentence, for the same reason;
 - a first line longer than `79` characters, for the same reason;
 - a command that takes arguments and has no interactive spec, so `M-x' cannot ask
-  for them -- Section 4.9, item 4 asks that *every* command be in `M-x'.
+  for them -- the hackability contract, item 4 asks that *every* command be in `M-x'.
 
 Reporting is not refusing: the gate returns findings and its caller decides
 whether to fail (the `docs' task in `maak.scm') or to show them (a REPL).  That
@@ -423,7 +423,7 @@ Return every command `registry` holds, in the order they were defined.
 
 The order is the one the definitions happened in and not the order the alist
 keeps them (newest first): it is the order a human wrote them, which is what a
-generated manual reads (Section 4.4).  `M-x' sorts the commands it shows by
+generated manual reads (the configuration).  `M-x' sorts the commands it shows by
 name.  The result is a fresh list, so a caller may sort or filter it without
 changing the registry.
 
@@ -433,7 +433,7 @@ Return the commands of `registry` whose name starts with `prefix`.
 
 This is the registry's prefix completion, and it answers *commands* rather than
 names so that a caller can show each one's docstring beside it -- the whole point
-of `M-x' being the same data as the manual (Section 4.2).  `M-x' itself filters
+of `M-x' being the same data as the manual (the object model).  `M-x' itself filters
 by substring over command names and sorts the matches.  The comparison here is a
 case-sensitive prefix on the printed name: fuzzy ranking over a hundred thousand
 rows is M2-02's business in Rust, and a completion here that guessed at it would
@@ -673,7 +673,7 @@ names of the arguments the command takes, in the order it takes them, such as
 takes nothing.  `documentation` is the docstring, and it is *required*: an
 absent, empty or whitespace-only one is refused here, at definition time,
 because a command without a docstring is a command a user cannot discover
-(Section 4.9, item 4).  `implementation` is the procedure that runs it.
+(the hackability contract, item 4).  `implementation` is the procedure that runs it.
 
 `interactive` is the interactive spec, and it has three shapes.  `#f`,
 the default, means the command has none: it is reachable from the REPL and from
@@ -736,9 +736,9 @@ Bind `sequence` in `keymap` to `command`, and return `keymap`.
 
 `sequence` is a string (`"C-x C-f"`) or a list of chords, and
 `command` is the symbol a command is called by -- a binding names a command,
-it does not copy one, which is what lets `M-x' and a key report agree (Section
-4.2).  Binding a sequence twice replaces the earlier binding: last write wins, as
-Section 4.4 says a repeated setting does.
+it does not copy one, which is what lets `M-x' and a key report agree (the object model).
+Binding a sequence twice replaces the earlier binding: last write wins, as
+the configuration says a repeated setting does.
 
 Two sequences may not stand in a prefix relation, in either direction: `C-x` and
 `C-x C-f` in one map would leave the host guessing whether the user is waiting or
@@ -777,7 +777,7 @@ reload will replace the registry rather than edit it.
 
 Give `chord` to the page in `keymap`, and return `keymap`.
 
-A passthrough chord is one the browser never takes: Section 5.4's table sends it
+A passthrough chord is one the browser never takes: the key routing's table sends it
 to the engine in every mode, which is how a page keeps a shortcut the browser
 would otherwise eat.  It is one chord and not a sequence, because a passthrough is
 a key the page sees and a page sees keys, not grammars -- a multi-chord
@@ -807,7 +807,7 @@ asks for and that M-x reads the answer after its name, or that it is not
 reachable from `M-x'.  It is
 what `describe-command' shows and what a generated manual prints for one entry,
 so it reads like the command, not like the record: the record is what a program
-wants and this is what a user wants (Section 4.2).
+wants and this is what a user wants (the object model).
 
 An unknown name is refused, because `describe-command' is a lookup somebody asked
 for by name; completion asks `command-registry-ref' instead, where `#f` is a
@@ -838,7 +838,7 @@ answer is one of four things, and all four name the keymap so that a reader know
 - a prefix -- the bindings under it, so the user can see the rest of the grammar;
 - a passthrough -- that the page gets the key;
 - nothing -- that the key is unbound, and that an unbound key goes to the page
-  (Section 5.4's `engine, normal, unbound` row).
+  (the key routing's `engine, normal, unbound` row).
 
 ```
 (describe-key registry (key-scheme 'emacs) "C-x C-f")
@@ -886,7 +886,8 @@ This is the `devtools` command.  The engine either opens its inspector or refuse
 by name: Chromium opens CEF's native DevTools window with `ShowDevTools` and
 WebKit shows `WebKitWebInspector`; an adapter without the capability answers
 capability-missing with `devtools` as the reason and that sentence is this
-command's refusal.  A refusal a person can read is Section 3.6's rule; a key that
+command's refusal.  A refusal a person can read is the engine capability matrix's rule; a key
+that
 does nothing would leave them unsure the key arrived.
 
 ```
@@ -1131,8 +1132,8 @@ with no view refuse by name.  The buffer is returned.
 
 Return `frame`'s focused window.
 
-Focus is the window's own flag (Section 4.2) and a frame has exactly one focused
-window (Section 4.6), so this is the walk for the pane that says `#t`.  A
+Focus is the window's own flag (the object model) and a frame has exactly one focused
+window (the tabs), so this is the walk for the pane that says `#t`.  A
 frame whose every window says `#f` -- which nothing in this module can build --
 answers with its first window rather than `#f`: a frame with no focused window
 is a frame no command could apply to, and inventing one is better than letting
@@ -1148,7 +1149,7 @@ not draw it.  Every other window is unfocused in the same pass, so the frame is
 left with one focused window however many it had.
 
 The host is not told: moving focus on the wire is `view.focus', and that is the
-session's to send (Section 5.4).
+session's to send (the key routing).
 
 ## `frame-layout`
 
@@ -1318,7 +1319,7 @@ Return the URL `node` records, as the address that was asked for.
 
 It is kept verbatim -- no canonicalisation, no redirect following, no rewriting
 to a display URL -- because the engine is the authority on what it loaded and
-araneola is the authority on canonical form (Section 4.5).  The start page's
+araneola is the authority on canonical form (the trees).  The start page's
 visit records `anansi:start`, the name a person recognises, not the data
 URL the engine loaded.
 
@@ -1461,7 +1462,7 @@ Return the names of the key schemes a session can be started with.
 
 They are `emacs` (the default), `cua` and `vi`; `key-scheme'
 turns any of the three names into the keymap, and the session's scheme is chosen
-by the `ANANSI_KEYS` setting until a settings file owns it (Section 4.4,
+by the `ANANSI_KEYS` setting until a settings file owns it (the configuration,
 M3-04).
 
 The order is the order a report prints them and the order a refusal lists them,
@@ -1507,7 +1508,7 @@ snapshot's `passthrough' list something the host can test before its own lookup.
 Return the sequences `keymap` holds as prefixes, sorted.
 
 A prefix is a strict prefix of a binding: it is not a command and not a page key,
-it is the state the host waits in for the next chord (Section 5.4).  It is
+it is the state the host waits in for the next chord (the key routing).  It is
 computed from the bindings rather than stored, so it cannot disagree with them.
 
 ## `keymap-ref`
@@ -1553,7 +1554,7 @@ buffer; `enable-mode' fills it, M3-01).
 
 There is no keyword for an engine view: since M1-01 the handle belongs to the
 pane that shows this buffer (`window-view`), because one buffer may be shown
-in more than one window and each pane needs a view of its own (Section 4.6).
+in more than one window and each pane needs a view of its own (the tabs).
 
 The cursor into the visit tree is not a keyword: a new buffer has been nowhere
 and reads `#f`, and the session writes the id of the visit it is on when it
@@ -1662,7 +1663,7 @@ builds one with `make-keymap' and `define-key', exactly as a user would.
 `priority` is a whole number, and the higher it is the later the mode's
 bindings are laid over the layers below it -- which is how two modes that claim
 one key resolve, and why `describe-modes` can say which one lost.
-`events` and `capabilities` are the declarations Section 4.2 gives a mode:
+`events` and `capabilities` are the declarations the object model gives a mode:
 the events it wants delivered and what it may ask the platform for.
 
 `intercept` and `content` are the rules the mode compiles into the
@@ -1826,7 +1827,7 @@ this core has no prompt, so a command that asks for an argument cannot run
 here yet, and `call-interactively' says so by name instead of guessing.
 
 `engine` is the engine the session asks the host for: every view it creates
-names it (Section 5.3), and a buffer that is created later inherits the current
+names it (the IPC), and a buffer that is created later inherits the current
 buffer's engine, so a switch with `switch-engine' (M1-05) also decides what the
 next buffer starts on.  It defaults to `"chromium"`, the required engine;
 `main' passes the engine the host named in `hello-ack` instead, so a host
@@ -1857,7 +1858,7 @@ met its bookmarks file yet has.  Nothing is read from disk here: a browser must
 start without a data directory, and a session must not touch a person's files
 merely by existing.  The first bookmark command that changes the tree attaches the
 path `bookmark-file' answers and reads what is already there, and every change
-after that writes it (Section 4.5, rule 3: the file is the truth).
+after that writes it (the trees, rule 3: the file is the truth).
 
 `theme` is the theme the chrome draws with: `light`, `dark` or
 `system`.  It is the config row's value, and `system` is published as
@@ -1918,7 +1919,7 @@ position it was told, not a stream of wheel events.
 `view` is the engine view handle `view.create` answered with, or
 `#f` before the host has answered.  It belongs to the pane and not to the
 buffer, because one buffer may be shown in several windows and each pane needs a
-view of its own (Section 4.6).
+view of its own (the tabs).
 
 ```
 (make-window #:buffer (make-buffer #:id "b1"))
@@ -1974,7 +1975,8 @@ fits is returned unchanged.
 Return the capabilities `mode` declares, as a list of symbols.
 
 They are what the mode may ask the platform for -- `network`,
-`filesystem`, `clipboard` and the rest of Section 9's table -- and they
+`filesystem`, `clipboard` and the rest of the testing and CI chapter's table -- and
+they
 are declared rather than discovered so that a policy bundle (M3-06) and a user
 reading `describe-mode' can account for them.
 
@@ -2120,7 +2122,7 @@ Open URL in the focused window, creating its buffer and view.
 This is the `open-url` command.  It takes one argument, the URL, and it is
 what M0-07's exit criteria name: a Scheme command that opens a URL on a real
 engine.  The URL is sent verbatim -- canonicalisation is araneola's job
-(Section 4.5), and a core that rewrote URLs would be an authority the engine
+(the trees), and a core that rewrote URLs would be an authority the engine
 already is.
 
 What it sends, in this order, is the message sequence the milestones ask for.
@@ -2132,7 +2134,7 @@ been told nothing about is a view nobody can see.  Then `view.focus`, so the
 host knows this pane is the one the keyboard belongs to.  Then
 `view.command` with the command `navigate` and the argument
 `"url"` -- a command's own arguments travel under `arguments` so that
-each one is validated against its own schema (Section 5.3).  A window that
+each one is validated against its own schema (the IPC).  A window that
 already has a view reuses it: the same page in the same pane keeps the view it
 was given.
 
@@ -2208,11 +2210,11 @@ Return `#t` when `value` is an orderless query term.
 
 Move focus to the next pane of this frame, wrapping.
 
-This is `C-x o' (Section 5.4, M1-01).  Focus is core state, so the core moves it
+This is `C-x o' (the key routing, M1-01).  Focus is core state, so the core moves it
 first and then tells the host twice: `view.focus` with `#f` for the
 pane that lost the keyboard and `view.focus` with `#t` for the one that
 gained it.  Both are told on purpose -- a host that hears only about the gaining
-view would have to infer which one gave focus up (Section 5.3).
+view would have to infer which one gave focus up (the IPC).
 
 The order is `frame-windows' order -- the pane below, or to the right -- and the
 last wraps to the first.  A frame with one pane has nowhere to move, so nothing is
@@ -2246,8 +2248,8 @@ a second field into the answer.
 Return `sequence` as a list of canonical chords, refusing a bad one.
 
 `sequence` is either the string a user writes -- `"C-x C-f"` -- or the
-list of chords it parses to.  Each chord becomes the canonical spelling Section
-5.4's snapshot uses: modifiers in the order `C`, `M`, `S`, then the
+list of chords it parses to.  Each chord becomes the canonical spelling the key routing's
+snapshot uses: modifiers in the order `C`, `M`, `S`, then the
 key -- a character as the toolkit reports it, or a named key in upper case
 (`RET`, `TAB`, `ESC`, `SPC`, `DEL`, `BS`, the arrow
 and page keys, `F1` to `F24`).
@@ -2791,7 +2793,7 @@ Ask the host to shut down and close the connection.
 This is the `quit` command, and the second half of M0-07's exit criteria: a
 Scheme command that quits.  The order is the point.  The core *asks* first, with
 the protocol's `quit` request, so the host tears down the window and the
-engines it supervises in its own order and answers before it goes (Section 3.2);
+engines it supervises in its own order and answers before it goes (the processes);
 only then does the core close the socket.
 
 The connection is closed even when the request fails, because a core that says
@@ -2851,7 +2853,7 @@ The size is core state -- the core laid the frame out, so the core is what knows
 the new rectangles -- and every window that has a view is told with one
 `view.show'.  That is the message that reaches both engines when the window the
 user dragged belongs to two panes: a second `view.show' for a view *is* a resize
-(Section 5.3), so there is nothing else to send.
+(the IPC), so there is nothing else to send.
 
 This is a procedure and not a command: the size arrives from the host's window
 manager, not from a keystroke, and the event loop that will carry it is M0-09's.
@@ -2937,7 +2939,7 @@ Return the bookmark tree `session` owns.
 The tree is the session's own value: `session-bookmarks' is how a mode, a test or
 another command reads it, and the bookmark commands are how it is changed.  It
 replaced the `(url . title)' pairs M2-03 kept here, because M4-05 makes the tree
-the one place bookmarks live (Section 4.5, rules 1 and 3): a list beside a tree
+the one place bookmarks live (the trees, rules 1 and 3): a list beside a tree
 would be a second source of truth for the same rows.
 
 ## `session-buffer`
@@ -3086,7 +3088,7 @@ crawl is gone wants to see how it ended.
 
 Return `session`'s engine mode: `normal`, `insert` or `passthrough`.
 
-It is the mode the host routes the engine's keys by (Section 5.4, M3-03).  A
+It is the mode the host routes the engine's keys by (the key routing, M3-03).  A
 session starts in `normal`; `insert-mode' and `passthrough-mode' change it,
 and `escape' -- what the leader sends -- returns it to `normal`.
 
@@ -3400,7 +3402,7 @@ stylesheet at once, and `system` leaves the choice to the window.
 Set the engine view handle of `window` to `view` and return the window.
 
 `view` is what a successful `view.create` answered with, or `#f` to
-say the pane has no view again -- an engine crash, an unloaded tab (Section 4.6).
+say the pane has no view again -- an engine crash, an unloaded tab (the tabs).
 It is a non-empty handle or `#f`, never an empty string, for the reason
 `make-window' gives.
 
@@ -3455,7 +3457,7 @@ instead of opening an empty prompt.
 
 Split the focused pane, showing its buffer below it.
 
-This is `C-x 2' (Section 4.2, M1-01).  The focused window keeps its place at the
+This is `C-x 2' (the object model, M1-01).  The focused window keeps its place at the
 top and stays focused; the new pane below it shows the same buffer, and the two
 `view.show' events are what makes both engines resize.  The new window is
 returned.
@@ -3623,7 +3625,7 @@ prompt-driven move are M2-08's.  Moving a pinned root does not unpin it.
 
 Open URL in a new tab, as a child of the active tab by policy.
 
-This is the `tab-new` command (Section 4.6).  The session's
+This is the `tab-new` command (the tabs).  The session's
 `open-new-tab-policy` decides the parent: `child` (the default) makes
 the new tab a child of the active one, `sibling` puts it beside it, and
 `window` is refused because v0 has one window.  The new tab becomes active
@@ -3647,7 +3649,7 @@ Return the id of the tab `tab` was opened from, or `#f` for a root.
 
 Pin or unpin the active tab and return it.
 
-A pinned root stays at the front of the strip, outside groups (Section 4.6); its
+A pinned root stays at the front of the strip, outside groups (the tabs); its
 frame, view and children do not move.  A child cannot be pinned in v0, because
 being outside groups has no meaning until groups exist (M2-10) and reparenting it
 would rewrite where the page came from.
@@ -3836,7 +3838,7 @@ The move is directional and does not wrap.
 
 Return the buffer `window` shows, or `#f` when it shows none.
 
-One buffer may be shown in more than one window (Section 4.6), so this is a
+One buffer may be shown in more than one window (the tabs), so this is a
 reference to the buffer itself and not a copy: closing the window leaves the
 buffer alone, and the buffer lives until its last window closes.
 
@@ -3862,13 +3864,13 @@ Return the engine view handle that draws `window`, or `#f`.
 
 `#f` means the host has not answered `view.create` for this pane yet.
 The handle belongs to the pane and not to the buffer it shows: a buffer may be
-shown in more than one window (Section 4.6) and each pane needs a view of its own,
+shown in more than one window (the tabs) and each pane needs a view of its own,
 so two windows on one buffer hold two different handles, and a window that is
 pointed at another buffer needs a view for that one.
 
 The handle is opaque: the core stores it and repeats it in every message about
 that view, and never interprets it.  A view the host loses in an engine crash is
-replaced without the pane or its buffer noticing (Section 6.5).
+replaced without the pane or its buffer noticing (the failure model).
 
 ## `window?`
 
@@ -3905,7 +3907,7 @@ the active tab is activated again.  It is the ordering number that travels with
 a snapshot; it is not a promise that a row changed, because a report can touch a
 row and leave its text alone.  The publisher compares the rows it would draw and
 sends nothing when they are equal, so an equal revision still names the same
-strip (Section 4.6, "drawn from the same declarative diff as the mode line").
+strip (the tabs, "drawn from the same declarative diff as the mode line").
 
 ## `workspace-tab`
 

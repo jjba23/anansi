@@ -3,7 +3,7 @@
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; The spec of M1-03's core half (README.md, Sections 5.4 and 7.3).
+;; The spec of M1-03's core half (README.md, the key routing and compiled policy).
 ;;
 ;; Three claims are proved here, and each one is a thing a later reader would
 ;; otherwise have to trust.

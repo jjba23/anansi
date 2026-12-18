@@ -19,7 +19,7 @@ name = "anansi_engine_mock"
 path = "src/lib.rs"
 
 # The engine-side trait it implements, and nothing else.  No HTML parser, no renderer,
-# no network client, no clock and no runtime: README.md, Section 9 is explicit that "the
+# no network client, no clock and no runtime: README.md, the testing and CI chapter is explicit that "the
 # fake renderer is a test double with scripted URL/title/events; it never grows an HTML
 # parser", and a dependency that could fetch, parse or draw would make that sentence
 # false the moment it was added.

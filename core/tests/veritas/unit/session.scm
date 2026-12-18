@@ -242,7 +242,7 @@
 
 ;; What the host answers: a view handle for `view.create', because that is the one
 ;; method whose result the core has to keep, and the empty object for everything
-;; else, which is what the real host answers (README.md, Section 5.3).
+;; else, which is what the real host answers (README.md, the IPC).
 (define (answer-for request)
   (let ((id (assoc-ref request "id")))
     (list (cons "id" id)
@@ -7127,12 +7127,13 @@
                             commands)
           #:name "every privacy command is registered")))))
 
-;; ====== Section 3.6's named refusals (M6-01) ======
+;; ====== the engine capability matrix's named refusals (M6-01) ======
 
 ;; Three engine operations -- an inspector, an accessibility export and a
 ;; permission handler -- have no adapter in this build, so each is a command that
 ;; asks the focused view's engine and refuses with the engine's own sentence when
-;; the answer is `capability-missing' (README.md, Section 3.6).  These properties
+;; the answer is `capability-missing' (README.md, the engine capability matrix).  These
+;; properties
 ;; read the protocol for each one: what was sent, with which arguments, and what a
 ;; person was told when the engine said no.  The stored permission is the point of
 ;; the third: the record is kept whether or not the engine could apply it, so an
@@ -7156,7 +7157,7 @@
               (conversation-requests conversation)))
 
 ;; The subr a `command-error' names -- the command whose refusal it is -- or `#f'
-;; when THUNK raised none.  `refusal-message' answers the sentence; Section 3.6
+;; when THUNK raised none.  `refusal-message' answers the sentence; the engine capability matrix
 ;; asks for a refusal by *name* as well, and the name is this.
 (define (refusal-subr thunk)
   (catch 'command-error
@@ -7223,7 +7224,7 @@
 
 (define capabilities-suite
   (suite
-    "Section 3.6's named refusals (M6-01)"
+    "the engine capability matrix's named refusals (M6-01)"
 
     (test "M-6-01 devtools sends one view.command and says what it opened"
       (let* ((conversation (make-conversation))

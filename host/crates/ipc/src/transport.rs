@@ -13,7 +13,7 @@
 //! server are protocol logic, and this file holds the line framing and the
 //! handshake over an [`anansi_platform::LocalStream`].
 //!
-//! # The contract this file implements (README.md, Section 5.3)
+//! # The contract this file implements (README.md, the IPC)
 //!
 //! - `ANANSI_IPC_SOCKET` is the absolute path of the socket.  The *host* binds
 //!   it, the *core* connects, and the file is mode 0600.
@@ -55,7 +55,7 @@
 //! and the [`anansi_platform::LocalListener`] a bind answers with.  Everything
 //! above those calls is the same on every tier: [`Endpoint`], [`Listener`],
 //! [`Connection`] and the two `connect` functions.  That is invariant 12 in
-//! README.md, Section 2: the OS call belongs to a platform crate, and nothing
+//! README.md, the invariants: the OS call belongs to a platform crate, and nothing
 //! above it ever learns which OS it is running on.
 //!
 //! # Deadlines, not sleeps
@@ -639,7 +639,7 @@ impl fmt::Display for HandshakeError {
             ),
             Self::ForeignPeer { uid, expected } => write!(
                 formatter,
-                "the peer runs as uid {uid} and this endpoint belongs to uid {expected}, so it is refused: the socket in the runtime directory is its owner's (README.md, Section 5.3)"
+                "the peer runs as uid {uid} and this endpoint belongs to uid {expected}, so it is refused: the socket in the runtime directory is its owner's (README.md, the IPC)"
             ),
             Self::Unexpected { envelope } => write!(
                 formatter,

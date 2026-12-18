@@ -248,7 +248,7 @@ fn capabilities_answers_every_section_3_6_row_for_the_engine_that_has_an_adapter
     assert_eq!(
         rows.len(),
         anansi_view::Section36::ALL.len(),
-        "every Section 3.6 row is answered"
+        "every row of the engine capability matrix is answered"
     );
     for (entry, row) in rows.iter().zip(anansi_view::Section36::ALL) {
         assert_eq!(
@@ -354,7 +354,7 @@ fn capabilities_answers_every_section_3_6_row_for_the_engine_that_has_an_adapter
     assert_eq!(
         webkit_rows.len(),
         anansi_view::Section36::ALL.len(),
-        "every Section 3.6 row is answered for WebKit too"
+        "every row of the engine capability matrix is answered for WebKit too"
     );
     for (entry, row) in webkit_rows.iter().zip(anansi_view::Section36::ALL) {
         assert_eq!(entry["capability"], row.name());
@@ -408,7 +408,7 @@ fn capabilities_answers_every_section_3_6_row_for_the_engine_that_has_an_adapter
     assert_eq!(
         servo_rows.len(),
         anansi_view::Section36::ALL.len(),
-        "every Section 3.6 row is answered for Servo"
+        "every row of the engine capability matrix is answered for Servo"
     );
     for entry in servo_rows {
         let support = entry["support"].as_str().expect("one word");

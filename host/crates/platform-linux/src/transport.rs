@@ -4,7 +4,7 @@
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 //! Connecting to a local socket, as the two directions a caller reads and writes
-//! (README.md, Sections 3.5 and 4.8; task M8-02).
+//! (README.md, the platform model and tiers and the REPL; task M8-02).
 //!
 //! On Linux a local socket is a `AF_UNIX` socket at a path, and this module is
 //! the one place in the tree where connecting to one names that.  The portable
@@ -23,7 +23,7 @@
 //! # What is not here
 //!
 //! No listener, no deadline, no framing.  The listener is the *core's* -- it
-//! binds the REPL socket and answers one line per line of Scheme (Section 4.8) --
+//! binds the REPL socket and answers one line per line of Scheme (the REPL) --
 //! and the host's own listener is the IPC crate's, which speaks tokio's async
 //! transport and a protocol this module has no business knowing.  A connect is a
 //! single blocking call, and a caller that needs it to give up needs a deadline

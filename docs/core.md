@@ -1,15 +1,15 @@
 # anansi — The core (Guile 3)
 
-*Section 4 of the anansi spec*
+*The core of the anansi spec*
 
-> This is part of the anansi spec, whose entry point is [the README](../README.md).  Section
-> numbers are stable and are what the source tree cites (a comment that says
-> "README.md, Section 5.3" means the IPC subsection, wherever this file is); the
-> documentation map in the README says which file holds which section.
+> This is part of the anansi spec, whose entry point is [the README](../README.md).  The
+> documentation map in the README says which chapter holds what; when the source
+> names a chapter's heading -- "the IPC", "the object model" -- it means that
+> chapter, wherever it now lives.
 
-# 4. The core (Guile 3)
+# The core (Guile 3)
 
-## 4.1 Why Guile, and what would change the decision
+## Why Guile, and what would change the decision
 
 - Guile 3 has a JIT, cheap FFI, a real module system, good Unicode, and a
   Guix packaging story (the primary target).
@@ -21,7 +21,7 @@
   Windows, Guile (MSYS2/MinGW) or an alternate Scheme core sits behind the
   same IPC (ADR-025).
 
-## 4.2 Object model
+## Object model
 
 - `buffer`: id, URL, title, load state, engine, modes, keymaps, a cursor into
   the visit tree, session data, buffer-local variables.  Content, not a pane: a
@@ -34,7 +34,7 @@
 - `frame`: the split tree (leaf/split) that one tab shows, one focused window,
   its size and the rectangles its panes occupy; the host renders it (M1-01).
 - `tab`: a layout slot holding one frame, with a parent tab or group, a
-  lifecycle state, pinning and muting (Section 4.6).
+  lifecycle state, pinning and muting (the tabs).
 - `tab-group`: a named, coloured, collapsible interior node of the tab tree.
 - `workspace`: one tab forest plus its own strip layout.
 - `mode`: a value with a name, a documentation paragraph, an optional keymap of
@@ -65,7 +65,7 @@
   count is the engine's (M2-04).
 - `visit`: one navigation node (id, parent, URL, canonical URL, title, time,
   engine, visit count).  A buffer's back/forward is a cursor over a path in
-  the visit tree (Section 4.5).
+  the visit tree (the trees).
 - `bookmark`: a folder or a link node in the `lenkesamler` shape; the
   bookmarks are one tree, stored as one Scheme file.
 - `outline`: the tree one site's crawl produces, offered to prompts and
@@ -88,7 +88,7 @@ sketch:
   #:capabilities '(network))
 ```
 
-## 4.3 Event loop
+## Event loop
 
 - One event loop over the host socket, the REPL socket and timers.
 - The core never blocks on an engine: each request returns an id and a
@@ -99,7 +99,7 @@ sketch:
 - Long operations (history import, session restore, a crawl) are chunked,
   cancellable, and run as a job when they would otherwise block the loop.
 
-## 4.4 Configuration
+## Configuration
 
 - **One key table is the inventory.**  A key-spec (Scheme name, type, default,
   clamp, documentation) is the single source of defaults, validation names,
@@ -155,10 +155,10 @@ sketch:
   `describe-variable` read docstrings from the live module; `docs/api.md` is
   generated from the live module, never parsed from source text.
 
-## 4.5 Trees: visits, bookmarks, outlines
+## Trees: visits, bookmarks, outlines
 
 One model, three stored instances (plus a fourth, live one: the tab forest of
-Section 4.6): a tree of nodes, each node carrying an id, a parent id (or
+the tabs): a tree of nodes, each node carrying an id, a parent id (or
 none), a payload and an ordering.  The tree is the truth; the SQLite database
 is an index of it.
 
@@ -232,7 +232,7 @@ Rules that apply to all three:
        (at 1769260402) (engine chromium) (visits 1)))
 ```
 
-## 4.6 Tabs, groups, and the tab tree
+## Tabs, groups, and the tab tree
 
 Tabs are how many buffers stay alive at once without pretending a split is a
 window manager.  They are not a separate mode of the browser: a tab is a slot
@@ -328,7 +328,7 @@ Rules:
 3. **New-tab routing is policy**, `open-new-tab-policy`: `child` (default),
    `sibling` or `window`.  It applies to `target`_blank=, to popups and to
    commands, and it is reported by `describe-variable`.
-4. **The tab forest is session state** (Section 4.7): it is serialised as an
+4. **The tab forest is session state** (the persistence): it is serialised as an
    s-expression tree with its groups, collapse state, pinning and strip
    layout, and restored lazily: layout first, pages on activation.
 5. **Closing is undoable.**  The closed subtree goes on the reopen stack, so
@@ -340,7 +340,7 @@ Rules:
 7. **No auto-grouping.**  A mode may group by site (`tab-group-by-site`), but
    the browser never moves a user's tabs on its own.
 
-## 4.7 Persistence
+## Persistence
 
 | Data | Canonical form | Index | Why |
 | --- | --- | --- | --- |
@@ -357,7 +357,7 @@ The host owns the schema and migrations of the **index**; the core owns the
 **meaning** of a node behind a typed API.  No SQL leaks into Scheme, and
 deleting the database loses no visit, bookmark or outline.
 
-## 4.8 REPL
+## REPL
 
 - Guile's own `(system repl server)` on a Unix socket (named pipe or loopback
   on Windows) in the runtime directory, mode `0600`, peer-credential checked,
@@ -401,7 +401,7 @@ and its maintenance interval drops to one millisecond while a client is attached
 The Emacs caller lives in `editors/emacs/` and `maak emacs` proves the wire against
 an in-Emacs protocol double.
 
-## 4.9 The hackability contract
+## The hackability contract
 
 Hackability is a promise with tests, not "the source is available".
 

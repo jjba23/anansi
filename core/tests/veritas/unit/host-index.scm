@@ -1,10 +1,10 @@
 ;; anansi -- the visit delta the host's index is built from, spec for the
-;; `tree.append` event a session sends (README.md, Section 11, task M4-03)
+;; `tree.append` event a session sends (README.md, the roadmap, task M4-03)
 ;;
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; Section 4.5's rule 3 splits one tree between two owners: the core writes the
+;; The trees' rule 3 splits one tree between two owners: the core writes the
 ;; tree, the host writes the index, and the only path between them is a delta.
 ;; This spec is that path in the core's words: a navigation is one `tree.append`
 ;; event carrying one tuple in the index's column order, a branch records its

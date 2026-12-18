@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! Five rows of Section 3.6, proven by a real browser:
+//! Five rows of the engine capability matrix, proven by a real browser:
 //!
 //! - a view's own proxy context reaches the network through the proxy, not
 //!   around it: the SOCKS5 server in this test is the only server the page can
@@ -24,7 +24,7 @@
 //! [`bootstrap`] and libtest runs its cases on threads it spawns.
 //!
 //! Run directly without `ANANSI_CEF`, this binary prints the named skip and
-//! exits successfully, as README.md, Section 9 asks.  `maak conformance-chromium`
+//! exits successfully, as README.md, the testing and CI chapter asks.  `maak conformance-chromium`
 //! runs it only when a distribution is named.
 
 use std::fs;

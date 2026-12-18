@@ -17,7 +17,7 @@
 ;; and so can a person reading the file.
 ;;
 ;; *Why a file and not a widget.*  The page's *content* tree is the engine's and
-;; travels as `view.command accessibility-tree' (Section 3.6: both real engines
+;; travels as `view.command accessibility-tree' (the engine capability matrix: both real engines
 ;; export one since v1.1.8 -- WebKit from the AT-SPI bus, Chromium from CEF's
 ;; accessibility handler).  The
 ;; page *tree* -- which pages exist, where they are and what they show -- is the

@@ -4,7 +4,7 @@
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 ;; The visit tree: the browser's history as nodes with parent links, and the
-;; cursor a buffer walks through it (README.md, Sections 4.2 and 4.5; task
+;; cursor a buffer walks through it (README.md, the object model and the trees; task
 ;; M1-08).
 ;;
 ;; A visit is one navigation: a node with an id, the id of the visit it was
@@ -14,7 +14,7 @@
 ;; of a visit node: which fields it has, what its cursor means, how a branch is
 ;; created, and the rows the chrome shows when the user asks where they are.
 ;;
-;; *A branch, not a list.*  Section 4.5: navigating from a page makes the new
+;; *A branch, not a list.*  The trees: navigating from a page makes the new
 ;; node a child of the current node, so going back and then somewhere else
 ;; creates a second child instead of erasing the first.  A session that opened A,
 ;; went to B, went back to A and then to C has a tree in which both B and C are
@@ -27,12 +27,12 @@
 ;; second buffer may share the tree and be somewhere else.  Back and forward are
 ;; cursor moves: back to the parent, forward to the newest child.  Neither adds a
 ;; node, and neither asks the engine for its own back/forward list, which is the
-;; engine's and not the browser's (Section 4.5).
+;; engine's and not the browser's (the trees).
 ;;
 ;; *The chrome rows are a value.*  `history-chrome' renders the cursor's branch
 ;; as rows of text: the path back to the root, then the branch point's subtree
 ;; with the current visit marked.  This is the "show the visit tree" of design.md
-;; and Section 4.5, expressed in the chrome's unit -- a row of text -- without
+;; and the trees, expressed in the chrome's unit -- a row of text -- without
 ;; drawing anything: the core composes, the chrome draws (invariant 2).  The
 ;; session leaves the rows in its echo area; a window draws them below the page
 ;; from `chrome.rows' (M3-06), and the headless core writes them to its transcript.
@@ -41,7 +41,7 @@
 ;;
 ;; *What M4-04 added.*  A visit records `canonical', araneola's canonical URL,
 ;; and `history-visit!' merges a navigation into a sibling with the same key
-;; instead of adding a node (Section 4.5, rule 5).  The file writer and reader and
+;; instead of adding a node (the trees, rule 5).  The file writer and reader and
 ;; their digest are M4-02's, the index that answers the long tail is M4-03's, and
 ;; the prompt sources over the tree are later tasks; the canonical form is still
 ;; this module's `history->sexp'.
@@ -79,7 +79,7 @@
             history->sexp
             sexp->history))
 
-;; The kind every visit tree's s-expression starts with.  Section 4.5's example
+;; The kind every visit tree's s-expression starts with.  The trees' example
 ;; writes `(anansi-history (version 1) ...)', and the kind is what lets
 ;; `sexp->history' refuse a bookmark file loaded as a visit file.
 (define %kind
@@ -125,8 +125,8 @@ rebuilds: a tree whose kind is @code{anansi-history}.  A tree of another kind
 
 ;; The engine's name as the canonical form spells it: a symbol, not the string
 ;; the protocol carries.  The buffer stores the protocol's string because that is
-;; what `view.create' names; the visit file writes `chromium' because Section
-;; 4.5's example does, and the two spellings must not drift into two engines.
+;; what `view.create' names; the visit file writes `chromium' because the trees' example does,
+;; and the two spellings must not drift into two engines.
 (define (engine-symbol value)
   (cond
     [(symbol? value) value]
@@ -175,7 +175,7 @@ key would do exactly that, which is why the fallback is the URL and not #f."
 @var{parent} is the id of the visit the user came from, or @code{#f} when this is
 the first visit of a branch; the tree refuses a parent that names no node, so a
 branch can only grow on a page that was really visited.  @var{url} is the address
-that was asked for, kept verbatim: canonicalisation is araneola's (Section 4.5)
+that was asked for, kept verbatim: canonicalisation is araneola's (the trees)
 and M4-04's merge, not this module's.
 
 @var{title} is the title the buffer had when the navigation started, usually
@@ -190,7 +190,7 @@ at, engine, visits.  @var{canonical} is the key the visit is merged by; it
 defaults to `canonical-url' of @var{url}, or @var{url} itself when that is not an
 http(s) address.  With @var{merge?} -- the default -- a visit whose canonical URL
 matches a sibling's is not a new node: the sibling's @code{visits} rises by one
-and this procedure returns that node.  The merge is Section 4.5's rule 5, and it
+and this procedure returns that node.  The merge is the trees' rule 5, and it
 is what makes a redirect or a reordered query one page instead of two.  A test
 that wants every navigation as its own node passes @code{#:merge? #f}.
 
@@ -217,7 +217,7 @@ that wants every navigation as its own node passes @code{#:merge? #f}.
       (refuse 'history-visit!
               "a visit's canonical URL is a string or #f, not ~s"
               canonical))
-    ;; Section 4.5, rule 5: a sibling whose canonical URL is the same is the same
+    ;; The trees, rule 5: a sibling whose canonical URL is the same is the same
     ;; page reached again -- a redirect, a reordered query, a re-typed address --
     ;; so its count rises by one and no node is added.  The merge never moves a
     ;; branch and never rewrites the URL that was visited: the node keeps the
@@ -292,7 +292,7 @@ visits to the same URL are two ids, because they are two navigations."
 
 It is kept verbatim -- no canonicalisation, no redirect following, no rewriting
 to a display URL -- because the engine is the authority on what it loaded and
-araneola is the authority on canonical form (Section 4.5).  The start page's
+araneola is the authority on canonical form (the trees).  The start page's
 visit records @code{anansi:start}, the name a person recognises, not the data
 URL the engine loaded."
   (tree-node-field node 'url))
@@ -300,7 +300,7 @@ URL the engine loaded."
 (define (history-node-canonical node)
   "Return the canonical URL @var{node} was merged by.
 
-It is araneola's canonical identity of the URL that was visited (Section 4.5, rule
+It is araneola's canonical identity of the URL that was visited (the trees, rule
 5), and it is what `history-visit!' compares to decide that two navigations are one
 page.  A visit written by M1-08 -- a file from before the field existed -- answers
 its URL instead, so an old history still merges by its own addresses."
@@ -335,7 +335,7 @@ report of a visit and a line of its file say the same thing."
   "Return how many times @var{node} records the page being visited.
 
 The count rises when a navigation to the same canonical URL is merged into this
-node (Section 4.5, rule 5); a navigation that was not merged starts at 1.  It is
+node (the trees, rule 5); a navigation that was not merged starts at 1.  It is
 the number the visit tree's rows do not print and a report can: how often this
 page was reached from this branch."
   (tree-node-field node 'visits))
@@ -496,7 +496,7 @@ rows to its transcript.  Nothing here runs on a frame or input path.
 
 ;; ====== Retention ======
 ;;
-;; Section 4.5, rule 6: memory is bounded, and retention is a policy applied in
+;; The trees, rule 6: memory is bounded, and retention is a policy applied in
 ;; the background, never on the input path.  The tree has no delete -- an id is a
 ;; cursor and a parent link, so removing one node in place would leave a hole
 ;; nothing else knows about -- so pruning builds the tree that should remain and
@@ -579,7 +579,7 @@ tick rather than on the input path.
 (define (history->sexp history)
   "Return @var{history} as its canonical s-expression, a datum.
 
-The shape is Section 4.5's versioned adjacency list, with this module's fields:
+The shape is the trees' versioned adjacency list, with this module's fields:
 @code{url}, @code{title}, @code{at}, @code{engine} and @code{visits}, in that
 order, and a @code{(version 1)} clause after the kind.  Ids and insertion order
 are preserved, so a cursor that named a visit before the write names the same

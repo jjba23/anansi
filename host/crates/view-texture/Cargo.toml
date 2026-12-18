@@ -11,7 +11,7 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-description = "The composited display backend: the host owns the window and composites the engine's GPU texture (README.md, Section 3.3)"
+description = "The composited display backend: the host owns the window and composites the engine's GPU texture (README.md, the display backends)"
 publish = false
 
 [lib]
@@ -25,6 +25,6 @@ anansi-view = { path = "../view" }
 
 # The mock, for this crate's own tests: a backend's capability profile and its frame
 # path are asserted against the scripted double rather than against a browser (README.md,
-# Section 9: "Engine tests assert semantics ..., not pixels").
+# The testing and CI chapter: "Engine tests assert semantics ..., not pixels").
 [dev-dependencies]
 anansi-engine-mock = { path = "../engine-mock" }

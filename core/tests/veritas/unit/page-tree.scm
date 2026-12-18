@@ -1,5 +1,5 @@
 ;; anansi -- the browser's page tree as a file, spec for `(anansi page-tree)`
-;; and the session's export command (README.md, Section 11, task M7-03)
+;; and the session's export command (README.md, the roadmap, task M7-03)
 ;;
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>

@@ -1,4 +1,4 @@
-// anansi-engine-chromium-cef -- the adapter's answers to Section 3.6's matrix.
+// anansi-engine-chromium-cef -- the adapter's answers to the engine capability matrix.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -7,8 +7,8 @@
 //!
 //! [`section36`] is the audit `anansi --capabilities` prints.  It is deliberately
 //! wider than [`EngineCapabilities`]: that type is the view seam's narrow list, while
-//! Section 3.6 also names the control plane's downloads, permissions, print and
-//! devtools (README.md, Section 3.1).  A row that maps to a view capability still
+//! The engine capability matrix also names the control plane's downloads, permissions, print and
+//! devtools (README.md, the three planes).  A row that maps to a view capability still
 //! reads its answer from [`engine_capabilities`], so the two reports cannot drift.
 //!
 //! This module is compiled without the `cef-runtime` feature on purpose: a report
@@ -19,7 +19,7 @@
 
 use anansi_view::{EngineCapabilities, EngineCapability, Section36, Support};
 
-/// One Section 3.6 row's answer, with the check that supports it.
+/// One the engine capability matrix 's answer, with the check that supports it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Answer {
     /// The row this answer is for.
@@ -30,7 +30,7 @@ pub struct Answer {
     pub evidence: &'static str,
 }
 
-/// Every Section 3.6 row, in the table's order.
+/// Every the engine capability matrix, in the table's order.
 #[must_use]
 pub fn section36() -> [Answer; Section36::ALL.len()] {
     Section36::ALL.map(answer)
@@ -48,7 +48,7 @@ pub fn answer(row: Section36) -> Answer {
         Section36::NavigateReloadStopBackForward => Answer {
             row,
             // Negotiated, not no: the browser's back and forward are the session's
-            // visit tree (Section 4.5).  The core moves the buffer's cursor and
+            // visit tree (the trees).  The core moves the buffer's cursor and
             // navigates every pane to that visit's URL, so the adapter has no back
             // or forward call and needs none.  An engine history kept beside Guile's
             // tree would be a second writer of the same state (invariant 2), which
@@ -154,7 +154,7 @@ pub fn engine_capabilities() -> EngineCapabilities {
     })
 }
 
-/// The Section 3.6 row that a view-contract capability belongs to, when it has one.
+/// The engine capability matrix row that a view-contract capability belongs to, when it has one.
 ///
 /// A row can cover more than one capability, which is why the answer is a row and
 /// not the other way around.  `None` is a capability the table's prose covers

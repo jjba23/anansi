@@ -4,14 +4,14 @@
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 //! The `native` display backend: the engine owns a surface inside the host window
-//! (README.md, Section 3.3; task M0-05).
+//! (README.md, the display backends; task M0-05).
 //!
 //! In this backend the engine is not given pixels to show; it is given a place to draw.
 //! A CEF browser is created as a child of the host window, a WebKitGTK `WebView` is
 //! packed into it, a `WKWebView` is added to its content view: the engine composes its
 //! own page at its own resolution, the platform's window stack places it, and the host's
-//! job is the rectangle, the scale and the input events.  Section 3.3 calls this the best
-//! path and the default, and Section 11's M0-11 bake-off is what chooses between it and
+//! job is the rectangle, the scale and the input events.  The display backends call this the best
+//! path and the default, and the roadmap's M0-11 bake-off is what chooses between it and
 //! `texture` per platform with numbers.
 //!
 //! # What this crate does today, and what it is not
@@ -20,7 +20,7 @@
 //! present, resize, scale, focus, the six input paths, event polling, and a capability
 //! set.  `present` tells the engine its rectangle, records the frame, the rectangle, the
 //! scale and the damage into the surface, and returns the same record.  The capability
-//! set is a child view's, as Section 3.3 documents it: no damage rectangles (the engine
+//! set is a child view's, as the display backends document it: no damage rectangles (the engine
 //! repaints its own surface and tells the host nothing about which parts changed), video
 //! yes, overlays no, and GPU import no because there is no texture for the host to
 //! import -- the engine presents into its own surface.
@@ -49,11 +49,11 @@
 //!   must see them.  That is invariant 3, and this crate is where it is structurally true.
 //!
 //! `view-texture`'s module documentation names the other half of the seam, and
-//! `view-frame` (CDP screencast) is the third backend of Section 3.3 and its own task.
+//! `view-frame` (CDP screencast) is the third backend of the display backends and its own task.
 //!
 //! # What is never in this crate
 //!
-//! No browser policy (Section 5.1: `view-native` "must never contain browser policy"), so
+//! No browser policy (the modules: `view-native` "must never contain browser policy"), so
 //! no buffer, tab, mode, command or current-view notion; no HTML, CSS or pixel handling
 //! (invariant 1); no OS conditional (invariant 12 -- there is nothing here for one to
 //! select, because the crate *is* one display path and its platform body will be the
@@ -218,7 +218,7 @@ impl<S: Surface> ViewBackend for NativeBackend<S> {
     }
 }
 
-/// The child-view backend's capability set, as README.md, Section 3.3 defines it.
+/// The child-view backend's capability set, as README.md, the display backends define it.
 #[must_use]
 pub fn capabilities() -> BackendCapabilities {
     BackendCapabilities::declare(capability)
@@ -256,26 +256,26 @@ pub fn capability(capability: Capability) -> Support {
 /// Why a child view has no GPU import.
 ///
 /// There is no texture to import: the engine composes into its own surface inside the
-/// window, and the host never sees a pixel (README.md, Section 3.3 names this backend's
+/// window, and the host never sees a pixel (README.md, the display backends name this backend's
 /// whole advantage as "the engine owns its GPU surface").
 const GPU_IMPORT: &str = concat!(
     "the engine presents into its own child surface, so the host never receives a ",
     "texture to import: being off the GPU-import path is this backend's design and its ",
-    "performance advantage (README.md, Section 3.3)"
+    "performance advantage (README.md, the display backends)"
 );
 
 /// Why a child view cannot have overlays.
 const OVERLAYS: &str = concat!(
     "a child view is a platform widget in the window's stack, so the host cannot draw ",
     "above the page without a second surface of its own; the overlay path belongs to the ",
-    "composited backend, which owns the window (README.md, Section 3.3)"
+    "composited backend, which owns the window (README.md, the display backends)"
 );
 
 /// Why a child view cannot present HDR itself.
 const HDR: &str = concat!(
     "a child view's colour space belongs to the engine's own surface: the host never sees ",
     "the pixels, so it cannot present them in an HDR colour space of its own; the engine ",
-    "may do so, and README.md, Section 3.6 lists colour handling as per engine"
+    "may do so, and README.md, the engine capability matrix lists colour handling as per engine"
 );
 
 /// Why accessibility is negotiated rather than claimed.
@@ -298,13 +298,13 @@ const DAMAGE_RECTS: &str = concat!(
 const PER_VIEW_SCALE: &str = concat!(
     "a child view's scale follows the window's device scale, so two views in one window ",
     "cannot differ; a per-view scale means the engine's own zoom, which README.md, ",
-    "Section 3.6 lists per engine and which the CEF adapter brings with M0-06"
+    "the engine capability matrix lists per engine and which the CEF adapter brings with M0-06"
 );
 
 /// Why a child view speaks no input protocol.
 const INPUT_PROTOCOL: &str = concat!(
     "input arrives as the platform's own events and is handed to the engine's input API ",
     "unchanged, which is faster and keeps the engine's hit testing authoritative ",
-    "(README.md, invariant 3); the serialized input protocol of Section 3.3 is the frame ",
+    "(README.md, invariant 3); the serialized input protocol the display backends define is the frame ",
     "backend's way in, and it belongs to view-frame"
 );

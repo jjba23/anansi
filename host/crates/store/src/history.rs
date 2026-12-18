@@ -5,7 +5,7 @@
 
 //! The reader for the one file shape a rebuild accepts: `anansi-history`.
 //!
-//! `docs/core.md` Section 4.5 rule 1 makes an s-expression the canonical form of
+//! `docs/core.md` the trees rule 1 makes an s-expression the canonical form of
 //! the visit tree, and rule 3 makes a rebuild the only path that writes the index
 //! from a file.  That path starts here: this module reads the file the core wrote,
 //! and it reads *exactly* that shape and nothing else, because a permissive reader
@@ -27,7 +27,7 @@
 //! `;` comments before and after it, and a second form after its closing paren is
 //! a refusal, not a second tree.  Inside it there is exactly one `(version 1)`
 //! header and then any number of `(node ...)` forms.  A node carries exactly the
-//! seven fields of Section 4.5's v0 tuple -- `id`, `parent`, `url`, `title`, `at`,
+//! seven fields of the trees' v0 tuple -- `id`, `parent`, `url`, `title`, `at`,
 //! `engine`, `visits` -- each once, each with a value of the type the shape says:
 //! `id`, `at` and `visits` whole numbers, `parent` a whole number or `#f`, `url`
 //! and `title` strings, `engine` a bare symbol.  `canonical` is deliberately *not*

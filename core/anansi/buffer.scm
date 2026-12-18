@@ -4,9 +4,9 @@
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 ;; One buffer: what the core remembers about a page it is showing (README.md,
-;; Section 4.2).
+;; The object model).
 ;;
-;; Section 4.2 gives the buffer its slots.  M0-07 is the walking skeleton, so
+;; The object model gives the buffer its slots.  M0-07 is the walking skeleton, so
 ;; this module carries the ones the skeleton can fill honestly and *names* the
 ;; ones it cannot:
 ;;
@@ -16,14 +16,14 @@
 ;;               `$defs.bufferId');
 ;;   url         what the core last asked for, kept verbatim: the engine is the
 ;;               authority on what it actually loaded and canonicalisation is
-;;               araneola's job (Section 4.5), so nothing is rewritten here;
+;;               araneola's job (the trees), so nothing is rewritten here;
 ;;   title       what the engine reported, or `#f' until it reports one;
 ;;   load state  `unloaded', `started', `finished' or `failed' -- four symbols,
 ;;               three of which the protocol spells as strings, and the
 ;;               translation between the two happens where a message is built;
 ;;   engine      the engine's name, `"chromium"' for the one required engine.
 ;;               It is a slot and not a branch: adding an engine adds an adapter and
-;;               a capability table, never a condition here (Section 3.2).  The
+;;               a capability table, never a condition here (the processes).  The
 ;;               session switches it with `set-buffer-engine!' when the user runs
 ;;               `switch-engine' (M1-05), and the rest of the buffer -- URL, title,
 ;;               load state, variables and view -- is left exactly as it was;
@@ -55,7 +55,7 @@
 ;;
 ;; *The engine view is not a buffer slot (M1-01).*  It used to be: M0 had one
 ;; window, so "one buffer, one view" and "one buffer, one pane" were the same
-;; sentence.  Section 4.6 says a buffer may be shown in more than one window, and
+;; sentence.  The tabs says a buffer may be shown in more than one window, and
 ;; each pane needs its own engine view -- one engine view cannot be drawn in two
 ;; places at once -- so the handle belongs to the *pane*.  It lives on the window
 ;; record (`window-view'), a buffer lives until its last window closes, and this
@@ -245,7 +245,7 @@ buffer; `enable-mode' fills it, M3-01).
 
 There is no keyword for an engine view: since M1-01 the handle belongs to the
 pane that shows this buffer (@code{window-view}), because one buffer may be shown
-in more than one window and each pane needs a view of its own (Section 4.6).
+in more than one window and each pane needs a view of its own (the tabs).
 
 The cursor into the visit tree is not a keyword: a new buffer has been nowhere
 and reads @code{#f}, and the session writes the id of the visit it is on when it
@@ -293,7 +293,7 @@ its own view (@code{window-view})."
   "Return @var{buffer}'s URL as the core last set it, or @code{#f}.
 
 The URL is kept exactly as the user spelled it.  It is not canonicalised -- that
-is araneola's job (Section 4.5) -- and it is not the engine's report of what it
+is araneola's job (the trees) -- and it is not the engine's report of what it
 loaded, which arrives as a @code{view.url-changed} event."
   (%buffer-url buffer))
 
@@ -302,7 +302,7 @@ loaded, which arrives as a @code{view.url-changed} event."
 
 @code{#f} means no title has been reported yet, which is the honest answer both
 before a page has loaded and for a page that has none: the engine is the
-authority on titles (Section 5.3), so the core never composes one."
+authority on titles (the IPC), so the core never composes one."
   (%buffer-title buffer))
 
 (define (buffer-load-state buffer)
@@ -320,7 +320,7 @@ other three are the protocol's @code{$defs.loadState}.  The state says what the
 
 @code{\"chromium\"} was the only engine M0 had; M1-05 makes the slot switchable,
 and the name is still data and not a decision: no code in the core branches on
-the result (Section 3.2).  An engine is added by adding an adapter and a
+the result (the processes).  An engine is added by adding an adapter and a
 capability table."
   (%buffer-engine buffer))
 

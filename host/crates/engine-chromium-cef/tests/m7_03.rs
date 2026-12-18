@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! Section 3.6's accessibility row, proven by a real browser (M7-03, #10).
+//! The engine capability matrix's accessibility row, proven by a real browser (M7-03, #10).
 //!
 //! Chromium's windowless renderer publishes its page's accessibility tree to
 //! CEF's accessibility handler, and the adapter applies the `AXTreeUpdate`s to
@@ -17,7 +17,7 @@
 //! [`bootstrap`] and libtest runs its cases on threads it spawns.
 //!
 //! Run directly without `ANANSI_CEF`, this binary prints the named skip and
-//! exits successfully, as README.md, Section 9 asks.  `maak conformance-chromium`
+//! exits successfully, as README.md, the testing and CI chapter asks.  `maak conformance-chromium`
 //! runs it only when a distribution is named.
 
 use std::thread;

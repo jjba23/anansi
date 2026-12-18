@@ -6,7 +6,7 @@
 //! The backend contract: one trait, one error type, and the bookkeeping every
 //! backend shares.
 //!
-//! README.md, Section 3.3 gives the contract in one paragraph: *"A `ViewBackend`
+//! README.md, the display backends give the contract in one paragraph: *"A `ViewBackend`
 //! contract: attach/destroy a view and its engine; present a frame at a rectangle,
 //! scale and damage; forward native input or, for `frame`, send it through the
 //! engine's input protocol; resize and report capabilities.  The core sees a view and
@@ -47,7 +47,7 @@ use crate::input::{ImeEvent, KeyEvent, PointerEvent, ScrollEvent, WheelEvent};
 /// empty refusal, or the word "unsupported", tells a user filing a report and the next
 /// person implementing the backend nothing.  A caller that needs to know whether a
 /// failure was a *missing capability* (because the IPC layer answers those with
-/// `capability-missing`, README.md, Section 3.6) asks
+/// `capability-missing`, README.md, the engine capability matrix) asks
 /// [`BackendError::missing_capability`] instead of matching variants itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BackendError {
@@ -263,8 +263,7 @@ impl fmt::Debug for Attachment {
 
 /// The views one backend holds.
 ///
-/// A window may hold several (a split is two views in one window, README.md, Section
-/// 4.6), so this is a small list and not a single slot; lookups are by [`ViewId`] and a
+/// A window may hold several (a split is two views in one window, README.md, the tabs), so this is a small list and not a single slot; lookups are by [`ViewId`] and a
 /// view that is not here is [`BackendError::NoEngine`].  A backend owns one of these and
 /// its surface; everything else about it is this type's job.
 #[derive(Debug, Default)]
@@ -398,12 +397,12 @@ impl Attachments {
 
 /// What a display backend is.
 ///
-/// One implementation per display path (README.md, Section 3.3: `native`, `texture`,
+/// One implementation per display path (README.md, the display backends: `native`, `texture`,
 /// `frame`), and this trait is the whole of what the host may assume about one.  It is
 /// object-safe so that the host holds `Box<dyn ViewBackend>` and the harness can drive
 /// two backends through the same hand.
 ///
-/// A backend must never contain browser policy (Section 5.1: `view-native` and
+/// A backend must never contain browser policy (the modules: `view-native` and
 /// `view-texture` "must never contain browser policy", "must never know about modes").
 /// There is nothing here for it to contain: no buffers, no tabs, no current view, no
 /// commands, and no way to ask the core anything.

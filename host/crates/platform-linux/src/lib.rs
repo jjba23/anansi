@@ -3,15 +3,15 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! The Linux platform services of anansi (README.md, Sections 3.5 and 5.1;
+//! The Linux platform services of anansi (README.md, the platform model and tiers and the modules;
 //! task M0-04).
 //!
 //! This crate is where the tree's OS-specific code is *allowed* to live.  The
 //! host, the core and everything between them are written against a portable
 //! vocabulary -- paths, a clipboard, notifications, an IME, menus, a URL scheme,
 //! a single instance, file dialogs, fonts, dark mode, power events, signing hooks
-//! (Section 3.5) -- and the only place that vocabulary meets a system call is a
-//! `platform-*` crate.  Invariant 12 of Section 2 is the rule this crate exists
+//! (the platform model and tiers) -- and the only place that vocabulary meets a system call is a
+//! `platform-*` crate.  Invariant 12 of the invariants is the rule this crate exists
 //! to satisfy: no OS conditional outside `platform/`, `view/` and the engine
 //! adapters, and a lint enforces it.
 //!
@@ -21,7 +21,7 @@
 //! resolved by the XDG base-directory rules with explicit overrides, an error that
 //! names the variable it needed, [`Paths::create`] making them with the modes this
 //! design promises, and the socket and data-file paths derived from them.  Paths
-//! are a capability and not a guess (Section 4.4): with this module in place the
+//! are a capability and not a guess (the configuration): with this module in place the
 //! rest of the tree may hold a `PathBuf` and no rule about where it came from.
 //!
 //! *Implemented* beside the paths are the capabilities the host used to reach an
@@ -40,7 +40,7 @@
 //! of reason.  A silent no-op is the one thing none of them does, and nothing is
 //! emulated by a different service -- `wl-copy`, `xclip`, `notify-send` and the
 //! desktop portal are all *different* services with different semantics, which
-//! Section 3.5 forbids substituting, so no program is spawned and no portal,
+//! The platform model and tiers forbids substituting, so no program is spawned and no portal,
 //! D-Bus or GTK dependency is taken on.
 //!
 //! [`doctor`] assembles both halves into the report `--doctor` will print
@@ -63,7 +63,7 @@
 //! # The public surface carries no OS type
 //!
 //! Every public item here is `PathBuf`, `String`, a number or one of this crate's
-//! own types.  A caller never names a Unix type, which is what Section 5.1 asks of
+//! own types.  A caller never names a Unix type, which is what the modules ask of
 //! a `platform-*` module ("must never leak OS types into the core") and what makes
 //! `platform-windows` a counterpart rather than a rewrite.  The unix imports in
 //! the crate live in [`paths`], where a directory or socket mode is set or a
@@ -108,12 +108,12 @@ pub use services::{
 pub const NAME: &str = "anansi-platform-linux";
 
 /// The platform's name, as the platform tier table spells it (README.md,
-/// Section 3.5).
+/// the platform model and tiers).
 pub const PLATFORM: &str = "linux";
 
 /// The platform tier this crate is: Linux is tier 1, the tier 1.0 ships on.
 ///
-/// The number is the table's, not an invention: Section 3.5 orders Linux first
+/// The number is the table's, not an invention: the platform model and tiers order Linux first
 /// because it is the only tier where every engine of the portfolio has an
 /// embedding path today.
 pub const TIER: u8 = 1;

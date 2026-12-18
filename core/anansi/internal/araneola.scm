@@ -4,9 +4,9 @@
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 ;; The one wrapper over the araneola modules anansi consumes (README.md,
-;; Sections 4.5 and 18; task M4-01).
+;; The trees and the sibling rules; task M4-01).
 ;;
-;; Section 18's first rule: one wrapper per library, and the rest of the core
+;; The sibling rules' first rule: one wrapper per library, and the rest of the core
 ;; talks in anansi's own words.  `araneola' is the sibling that owns URL
 ;; canonicalisation -- the key M4-04 merges a repeated navigation by -- so this
 ;; module exposes exactly the questions the core asks and nothing else.

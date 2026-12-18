@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! The `exec` half of README.md, Section 6.5, proved where it can be proved: in a
+//! The `exec` half of README.md, the failure model, proved where it can be proved: in a
 //! child process that is *replaced* (task M8-02).
 //!
 //! # Why this binary has its own `main` (`harness = false`)

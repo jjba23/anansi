@@ -1,9 +1,9 @@
-// anansi-input -- README.md, Section 5.4's routing table, as a table.
+// anansi-input -- README.md, the key routing's routing table, as a table.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! Every row of Section 5.4's routing table, asserted.
+//! Every row of the key routing's routing table, asserted.
 //!
 //! The milestone's *done when* is "a routing test table passes for every row", and
 //! this file is that table: one test per row, plus the prefix and scheme state
@@ -141,7 +141,7 @@ fn plain_i() -> Chord {
 
 #[test]
 fn chrome_or_prompt_keeps_every_key() {
-    // Section 5.4, row 1: "chrome/prompt | any | chrome -> core".  Every kind of
+    // The key routing, row 1: "chrome/prompt | any | chrome -> core".  Every kind of
     // chord goes to the chrome, including the ones the engine's grammar binds: a
     // prompt's `C-x` is the prompt's, and a chrome that forwarded it would leave the
     // user typing into a page while looking at a prompt.
@@ -168,7 +168,7 @@ fn chrome_or_prompt_keeps_every_key() {
 
 #[test]
 fn an_insert_mode_page_keeps_every_key_but_the_leader() {
-    // Section 5.4, row 2: "engine, insert | any except the leader | engine directly".
+    // The key routing, row 2: "engine, insert | any except the leader | engine directly".
     let mut router = router(insert());
     for (chord, name) in [
         (control_x(), "C-x"),
@@ -191,7 +191,7 @@ fn an_insert_mode_page_keeps_every_key_but_the_leader() {
 
 #[test]
 fn a_normal_mode_bound_chord_is_the_cores() {
-    // Section 5.4, row 3: "engine, normal | bound chord or prefix | core".
+    // The key routing, row 3: "engine, normal | bound chord or prefix | core".
     let mut router = router(normal());
     assert_eq!(
         router.route(Focus::Engine, &control_x()),
@@ -234,7 +234,7 @@ fn a_normal_mode_bound_chord_is_the_cores() {
 
 #[test]
 fn a_normal_mode_unbound_chord_is_the_pages() {
-    // Section 5.4, row 4: "engine, normal | unbound chord | engine directly".
+    // The key routing, row 4: "engine, normal | unbound chord | engine directly".
     let mut router = router(normal());
     for (chord, name) in [(plain_f(), "f"), (plain_z(), "C-z")] {
         assert_eq!(
@@ -252,7 +252,7 @@ fn a_normal_mode_unbound_chord_is_the_pages() {
 
 #[test]
 fn a_passthrough_mode_page_keeps_every_key_but_the_leader() {
-    // Section 5.4, row 5: "engine, passthrough | any except the leader | engine".
+    // The key routing, row 5: "engine, passthrough | any except the leader | engine".
     let mut router = router(passthrough());
     for (chord, name) in [(control_x(), "C-x"), (plain_f(), "f")] {
         assert_eq!(
@@ -270,7 +270,7 @@ fn a_passthrough_mode_page_keeps_every_key_but_the_leader() {
 
 #[test]
 fn a_pointer_or_wheel_event_is_always_the_engines() {
-    // Section 5.4, row 6: "pointer/wheel over page | any | engine directly".
+    // The key routing, row 6: "pointer/wheel over page | any | engine directly".
     for snapshot in [normal(), insert(), passthrough()] {
         let router = router(snapshot.clone());
         assert_eq!(

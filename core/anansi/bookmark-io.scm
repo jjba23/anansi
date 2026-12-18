@@ -4,7 +4,7 @@
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 ;; Bookmarks in and out: another browser's export becomes a tree, and the tree
-;; becomes a document in one of seven modes (README.md, Section 4.5; task M4-06).
+;; becomes a document in one of seven modes (README.md, the trees; task M4-06).
 ;;
 ;; Both directions go through the pinned sibling and nothing here parses HTML or
 ;; JSON: `bookmarks-of-import-text' chooses its reader by the file's own content --
@@ -14,7 +14,7 @@
 ;; tags because the sibling's reader read it, and an export/import round trip is
 ;; byte-identical because one renderer wrote both ends.
 ;;
-;; *Import is a merge, not a replace* (Section 4.5, rule 5's spirit applied to
+;; *Import is a merge, not a replace* (the trees, rule 5's spirit applied to
 ;; bookmarks): a folder of a name the tree already holds is filled, and a link the
 ;; folder already holds is replaced by the incoming one, so importing the same file
 ;; twice leaves one copy of everything and importing a newer export updates the

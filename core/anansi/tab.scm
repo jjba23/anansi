@@ -3,7 +3,7 @@
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; Tabs and the workspace that holds them (README.md, Section 4.6; task M1-09).
+;; Tabs and the workspace that holds them (README.md, the tabs; task M1-09).
 ;;
 ;; A tab is a slot in the layout: it owns one frame, and the frame owns the split
 ;; tree and the buffers its panes show.  A workspace holds a *forest* of tabs, so
@@ -46,7 +46,7 @@
 ;;
 ;; *Closing is deliberately narrow in v0.*  A tab with children is refused rather
 ;; than silently taking its subtree with it: closing a subtree and the reopen stack
-;; are M2-08's, and "never silently discards children" (Section 4.6, rule 5) is a
+;; are M2-08's, and "never silently discards children" (the tabs, rule 5) is a
 ;; promise that starts before the feature that makes it undoable.  The last tab is
 ;; refused too, because a workspace with no tab has nowhere to put the next page;
 ;; the window's own close command is how a session ends.
@@ -543,7 +543,7 @@ would ignore that part of the move and still claim a redraw."
   "Toggle whether the tab @var{id} is pinned, and return it.
 
 Only a root can be pinned in v0: pinned tabs stay at the front of the strip
-outside groups (Section 4.6), and a child already has a place under its parent.
+outside groups (the tabs), and a child already has a place under its parent.
 Pinning changes the order rule, not the forest, so no frame, view or page moves;
 the revision tells the strip to redraw."
   (require-workspace 'workspace-pin! workspace)
@@ -745,6 +745,6 @@ the active tab is activated again.  It is the ordering number that travels with
 a snapshot; it is not a promise that a row changed, because a report can touch a
 row and leave its text alone.  The publisher compares the rows it would draw and
 sends nothing when they are equal, so an equal revision still names the same
-strip (Section 4.6, \"drawn from the same declarative diff as the mode line\")."
+strip (the tabs, \"drawn from the same declarative diff as the mode line\")."
   (require-workspace 'workspace-strip-revision workspace)
   (%workspace-revision workspace))

@@ -3,8 +3,7 @@
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; The program the launcher starts: the core's own process (README.md, Section
-;; 3.2).
+;; The program the launcher starts: the core's own process (README.md, the processes).
 ;;
 ;; `anansi-core' is a Guile 3 process that the launcher starts beside the host
 ;; and restarts when it dies.  It finds the socket the launcher bound, proves who
@@ -27,14 +26,14 @@
 ;; `(anansi session)' arrived with M0-07, and this file builds one session
 ;; after the handshake and holds nothing else.  It also routes the command event a
 ;; key produced through the same registry the open-url path uses; the event loop of
-;; Section 4.3 is M0-09 and later, so there is still no timer driving commands.  A
+;; The event loop is M0-09 and later, so there is still no timer driving commands.  A
 ;; keymap is pushed at startup, commands run, and an event's hooks are run after
 ;; the core applies it; the visit tree is the session's (M1-08) -- a command that renders
 ;; chrome rows (`C-x h') leaves them in the session's echo, and this file writes
 ;; them to the transcript, the smallest chrome a headless core has.  The one thing
 ;; this file does own is the shape of a *failure*: the
 ;; process reports it in a single sentence and exits non-zero, which is what the
-;; launcher's restart policy and `*Messages*' are built on (Section 6.5).
+;; launcher's restart policy and `*Messages*' are built on (the failure model).
 ;;
 ;; Invocation.  The launcher runs the core through the Guile that carries the
 ;; core's dependencies, and takes the exit status from `main':
@@ -309,7 +308,7 @@
 ;;
 ;; It is a path, and its absence means "no file": the session starts on the
 ;; table's defaults.  The launcher, not the core, is what knows the platform's
-;; config directory (README.md, Section 4.4); a core that guessed would be a
+;; config directory (README.md, the configuration); a core that guessed would be a
 ;; second answer to where a user's file lives.
 (define %config-variable
   "ANANSI_CONFIG")
@@ -500,7 +499,7 @@
   500)
 
 ;; The event the core sends once, after the handshake, to give the host the grammar
-;; it routes keys with.  Section 5.4 says the core pushes a compiled snapshot; the
+;; it routes keys with.  The key routing says the core pushes a compiled snapshot; the
 ;; host never reads Scheme, and a key route does not wait for a request.
 (define %keymap-event
   "keymap.changed")
@@ -550,11 +549,11 @@
 
 ;; The event name that ends the process cleanly.
 ;;
-;; It is a courtesy to a later host: v0's event table (README.md, Section 5.3)
+;; It is a courtesy to a later host: v0's event table (README.md, the IPC)
 ;; carries the view events, and a host asks the core to stop by closing the
 ;; socket, which is also a clean end below.  An event named `quit' is honoured
 ;; because the alternative -- ignoring something that plainly means "stop" -- is
-;; the silent no-op this project refuses (Section 3.6).
+;; the silent no-op this project refuses (the engine capability matrix).
 (define %quit-event
   "quit")
 
@@ -822,7 +821,7 @@
 
 ;; Apply one event to the session, and answer whether the load it is about settled.
 ;;
-;; The `view.*' events are the protocol's view reports (README.md, Section 5.3) and
+;; The `view.*' events are the protocol's view reports (README.md, the IPC) and
 ;; each writes exactly what it is about: a URL change is the URL, a title change is
 ;; the title, a load change is the load state -- and, because the event repeats it,
 ;; the URL the load is for -- and a crash is the crash page.  Writing one thing keeps
@@ -1653,7 +1652,7 @@ for a browser that closed normally.
   "The effective policy bundle as the JSON the host's decoder reads.
 
 It is one line, like every message this tree writes: the version first, then the
-seven sections in README.md Section 7.3's order.  `--dump-policy' prints it, the
+seven sections in README.md compiled policy's order.  `--dump-policy' prints it, the
 launcher's decoder validates it before the text reaches a person, and
 `protocol/fixtures/policy.json' is the same bytes for the default session."
   (let ((session (hostless-session config config-file key-scheme idle-seconds

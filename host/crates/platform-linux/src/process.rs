@@ -5,7 +5,7 @@
 
 //! Two process capabilities the launcher used to reach an OS for itself: making
 //! this process *become* the core, and hearing the session ask it to stop
-//! (README.md, Sections 3.5 and 6.5; task M8-02).
+//! (README.md, the platform model and tiers and the failure model; task M8-02).
 //!
 //! # `exec`: one process, not a wrapper
 //!
@@ -18,7 +18,7 @@
 //!
 //! # `stop_request`: the session asking, not this crate deciding
 //!
-//! A session ends when either child leaves or when the person asks (Section 6.5):
+//! A session ends when either child leaves or when the person asks (the failure model):
 //! `SIGINT` and `SIGTERM` are the two ways a terminal and a service manager ask.
 //! [`stop_request`] hands the caller a future that completes on either, and the
 //! launcher awaits it beside the two children it is waiting for, so one `select`

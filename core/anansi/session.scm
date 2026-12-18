@@ -4,7 +4,7 @@
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 ;; The session: the state one core owns while it is running, and the commands the
-;; core has to have (README.md, Section 4.2; tasks M0-07 and M1-01).
+;; core has to have (README.md, the object model; tasks M0-07 and M1-01).
 ;;
 ;; A session is the current buffer, the frame of windows it is shown in, the
 ;; command registry and the counter that mints buffer ids.  It exists as a module
@@ -28,7 +28,7 @@
 ;; *`#:send` is the fourth capability, and it is what M1-01 needs.*  A
 ;; request has an answer the core must not lose; a `view.show` or a `view.focus`
 ;; has none -- it is the core telling the host where a view sits and whether the
-;; keyboard belongs to it, and the newest one wins (Section 5.3).  So the session
+;; keyboard belongs to it, and the newest one wins (the IPC).  So the session
 ;; takes a `#:send' procedure called with one association list message, exactly as
 ;; `ipc-send' takes one, and a core built without it refuses a command that has to
 ;; tell the host the layout or the focus *by name* -- the same way a core without a
@@ -174,7 +174,7 @@
                 #:select (absolute-url? search-url search-url-with
                                         url-or-search url-or-search-with))
   ;; The bookmark tree and its two file ends (M4-05, M4-06).  The session owns one
-  ;; tree and the commands below are its only writer, which is what Section 4.5's
+  ;; tree and the commands below are its only writer, which is what the trees'
   ;; rule 3 asks for; the file itself is `(anansi bookmark)'s.
   #:use-module ((anansi bookmark)
                 #:select (make-bookmark-tree
@@ -448,7 +448,7 @@
 
 ;; The engine a session starts on when its caller names none.  It is the schema's
 ;; required engine (`$defs.engine') and one constant on purpose: the core has no
-;; engine branch (Section 3.2).  A real host names the adapter it drives in
+;; engine branch (the processes).  A real host names the adapter it drives in
 ;; `hello-ack' and `make-session' starts there instead; `switch-engine' changes
 ;; the choice for a buffer, and a new buffer inherits it.
 (define %engine
@@ -474,7 +474,7 @@
 (define %policy-set
   "policy.set")
 
-;; The events the core *sends* (Section 5.3).  They are here, next to the
+;; The events the core *sends* (the IPC).  They are here, next to the
 ;; methods, for the same reason: one spelling each, in the closed vocabulary of
 ;; `$defs.event`.  `view.show` replaces a view's rectangle and a second one is a
 ;; resize; `view.focus` says which view the keyboard belongs to, and both the view
@@ -921,7 +921,7 @@ this core has no prompt, so a command that asks for an argument cannot run
 here yet, and `call-interactively' says so by name instead of guessing.
 
 @var{engine} is the engine the session asks the host for: every view it creates
-names it (Section 5.3), and a buffer that is created later inherits the current
+names it (the IPC), and a buffer that is created later inherits the current
 buffer's engine, so a switch with `switch-engine' (M1-05) also decides what the
 next buffer starts on.  It defaults to @code{\"chromium\"}, the required engine;
 `main' passes the engine the host named in @code{hello-ack} instead, so a host
@@ -952,7 +952,7 @@ met its bookmarks file yet has.  Nothing is read from disk here: a browser must
 start without a data directory, and a session must not touch a person's files
 merely by existing.  The first bookmark command that changes the tree attaches the
 path `bookmark-file' answers and reads what is already there, and every change
-after that writes it (Section 4.5, rule 3: the file is the truth).
+after that writes it (the trees, rule 3: the file is the truth).
 
 @var{theme} is the theme the chrome draws with: @code{light}, @code{dark} or
 @code{system}.  It is the config row's value, and @code{system} is published as
@@ -1593,10 +1593,11 @@ sentence and not the decision (M6-01)."
       (session-permission-applied! session origin kind verdict))
     permission))
 
-;; ====== Section 3.6's named refusals (M6-01) ======
+;; ====== the engine capability matrix's named refusals (M6-01) ======
 
 ;; Three engine operations have no adapter in this build: an inspector, an
-;; accessibility export and a permission handler.  Section 3.6 asks for each row
+;; accessibility export and a permission handler.  The engine capability matrix asks for each
+;; row
 ;; to be implemented or to fail with a reason and a test, so each has a command.
 ;; The command asks the host, the host asks the engine, and an engine without the
 ;; capability answers capability-missing with the capability's own name; the
@@ -1752,7 +1753,8 @@ This is the `devtools` command.  The engine either opens its inspector or refuse
 by name: Chromium opens CEF's native DevTools window with `ShowDevTools` and
 WebKit shows `WebKitWebInspector`; an adapter without the capability answers
 capability-missing with `devtools` as the reason and that sentence is this
-command's refusal.  A refusal a person can read is Section 3.6's rule; a key that
+command's refusal.  A refusal a person can read is the engine capability matrix's rule; a key
+that
 does nothing would leave them unsure the key arrived.
 
 @example
@@ -1771,7 +1773,7 @@ re-render it.  Both real engines export one: WebKit reads the page from the
 session's AT-SPI bus (ADR-067) and Chromium from CEF's windowless accessibility
 handler (ADR-081).  An engine that cannot -- the scripted double -- makes the
 host answer capability-missing with `accessibility-tree` as the reason and the
-command refuses with that sentence (Section 3.6).
+command refuses with that sentence (the engine capability matrix).
 
 @example
 (accessibility-tree session)
@@ -3170,7 +3172,7 @@ is still in memory writes nothing, which is what a test's session does."
 The tree is the session's own value: `session-bookmarks' is how a mode, a test or
 another command reads it, and the bookmark commands are how it is changed.  It
 replaced the `(url . title)' pairs M2-03 kept here, because M4-05 makes the tree
-the one place bookmarks live (Section 4.5, rules 1 and 3): a list beside a tree
+the one place bookmarks live (the trees, rules 1 and 3): a list beside a tree
 would be a second source of truth for the same rows."
   (%session-bookmarks session))
 
@@ -3301,7 +3303,7 @@ bookmarks is not an error in the command somebody just typed."
 
 This is the @code{bookmark-add} command.  The page's address is bookmarked under
 the title the engine reported, and the tree's file is written at once, because the
-file is the truth (Section 4.5, rule 3).  A page this browser composes itself --
+file is the truth (the trees, rule 3).  A page this browser composes itself --
 @code{anansi:start}, @code{anansi:jobs}, @code{anansi:bookmarks} -- is refused: a
 bookmark is a place to go back to, and a page the browser makes is not one."
   (bookmark-action
@@ -3458,7 +3460,7 @@ page a person is reading stays a tab switch away instead of being replaced."
   "Write the bookmark tree to its file.
 
 This is the @code{bookmark-save} command.  Every change writes the file already
-(Section 4.5, rule 3: the file is the truth), so this command is for a person who
+(the trees, rule 3: the file is the truth), so this command is for a person who
 wants to know where it is and that it happened: it writes the file, answers its
 path and reports how many links are in it."
   (bookmark-action
@@ -4023,7 +4025,7 @@ area; a page with no focused editable field refuses by name."
 ;; `restart' and the three layout commands ask for nothing, which is exactly what
 ;; their interactive specs say; they still carry `#:interactive '()` and not the
 ;; default, because the difference is whether `M-x' can offer them at all
-;; (Section 4.9, item 4).  Commands whose specs take arguments are offered too,
+;; (the hackability contract, item 4).  Commands whose specs take arguments are offered too,
 ;; and their arguments are the words typed after their name: `M-x open-url
 ;; example.org' is one line, one row and one command.
 (define (register-built-in-commands! session)
@@ -4356,7 +4358,7 @@ area; a page with no focused editable field refuses by name."
                     "Save the focused page as a PDF or a BMP screenshot."
                     save-page
                     #:interactive '())
-    ;; Section 3.6's named refusals (M6-01): an engine operation this build has
+    ;; The engine capability matrix's named refusals (M6-01): an engine operation this build has
     ;; no adapter for is a command that refuses with the engine's sentence, not
     ;; a key that does nothing.
     (define-command registry 'devtools '()
@@ -5278,7 +5280,7 @@ change them."
 (define (session-policy session)
   "Return @var{session}'s policy bundle: the data the host could execute.
 
-It is Section 7.3's seven sections, compiled from the session the spec names:
+It is compiled policy's seven sections, compiled from the session the spec names:
 keys are the same snapshot `keymap.changed' carries, events are the protocol's
 host-to-core set plus the focused buffer's mode declarations, the prompt is the
 open prompt's descriptor (or @code{#f}), intercept and content are the rules the
@@ -6561,7 +6563,7 @@ are normal-mode grammar: an insert or passthrough page has no browser bindings."
 (define (session-key-mode session)
   "Return @var{session}'s engine mode: @code{normal}, @code{insert} or @code{passthrough}.
 
-It is the mode the host routes the engine's keys by (Section 5.4, M3-03).  A
+It is the mode the host routes the engine's keys by (the key routing, M3-03).  A
 session starts in @code{normal}; `insert-mode' and `passthrough-mode' change it,
 and `escape' -- what the leader sends -- returns it to @code{normal}."
   (%session-key-mode session))
@@ -6591,7 +6593,7 @@ and `escape' -- what the leader sends -- returns it to @code{normal}."
   "Return to normal mode from insert or passthrough; already normal does nothing.
 
 This is what the host sends when the leader is pressed in an engine mode
-(Section 5.4, M3-03).  It is a command rather than a binding because the leader
+(the key routing, M3-03).  It is a command rather than a binding because the leader
 must reach the core in every mode, including the modes whose maps have no
 bindings at all."
   (set-key-mode! session 'normal))
@@ -6688,7 +6690,7 @@ rather than swallowed."
 (define (session-keymap-snapshot session)
   "Return the compiled snapshot of @var{session}'s active grammar.
 
-It is the six-field value Section 5.4 makes the host's routing contract, built
+It is the six-field value the key routing makes the host's routing contract, built
 from the composed keymap of the focused buffer in normal mode, or the empty map of
 an insert or passthrough page, with the session's engine mode in `mode'.  The
 `which-key' object carries the config's two presentation rows, so a reload
@@ -7298,7 +7300,7 @@ it."
 ;; on the same buffer asks for a second view, because one view cannot be drawn in
 ;; two rectangles.  A window that already has a handle reuses it -- the same page
 ;; in the same pane keeps the view it was given -- and a view the host lost in an
-;; engine crash is replaced when the window is told to forget it (Section 6.5).
+;; engine crash is replaced when the window is told to forget it (the failure model).
 ;; Ask the host for one view of BUFFER on ENGINE, and return its handle.
 ;;
 ;; It does not put the handle in a window: `ensure-window-view!' owns the pane
@@ -7565,12 +7567,12 @@ buffer has a new row, so the strip's revision moves (M1-09)."
   (touch-buffer-tab! session buffer)
   buffer)
 
-;; The visit as the index's own tuple: Section 4.5's column order, with a title
+;; The visit as the index's own tuple: the trees' column order, with a title
 ;; that has not arrived written as the empty string (the schema's visitNode says a
 ;; title is a string) and a canonical URL the merge computed.
 ;;
 ;; An absent column is the symbol `null' and not `#f': the IPC encoder writes JSON
-;; `null' for that symbol (Section 5.3), while `#f' is the JSON boolean `false', and
+;; `null' for that symbol (the IPC), while `#f' is the JSON boolean `false', and
 ;; a root visit whose parent went out as `false' was a message the host refused --
 ;; which disconnected the core on the first navigation (M4-04).
 (define (visit-message node)
@@ -7584,7 +7586,7 @@ buffer has a new row, so the strip's revision moves (M1-09)."
           (history-node-visits node)))
 
 ;; M4-03: tell the host's derived index what the visit tree gained.  The core owns
-;; the tree and the host owns the index (Section 4.5, rule 3), so a navigation is a
+;; the tree and the host owns the index (the trees, rule 3), so a navigation is a
 ;; delta and not a request: the host upserts the row by its id and answers nothing.
 ;; A session with no `#:send` -- a test's -- keeps the tree and sends nothing.
 (define (publish-visit! session node)
@@ -7842,7 +7844,7 @@ page."
 This is the @code{open-url} command.  It takes one argument, the URL, and it is
 what M0-07's exit criteria name: a Scheme command that opens a URL on a real
 engine.  The URL is sent verbatim -- canonicalisation is araneola's job
-(Section 4.5), and a core that rewrote URLs would be an authority the engine
+(the trees), and a core that rewrote URLs would be an authority the engine
 already is.
 
 What it sends, in this order, is the message sequence the milestones ask for.
@@ -7854,7 +7856,7 @@ been told nothing about is a view nobody can see.  Then @code{view.focus}, so th
 host knows this pane is the one the keyboard belongs to.  Then
 @code{view.command} with the command @code{navigate} and the argument
 @code{\"url\"} -- a command's own arguments travel under @code{arguments} so that
-each one is validated against its own schema (Section 5.3).  A window that
+each one is validated against its own schema (the IPC).  A window that
 already has a view reuses it: the same page in the same pane keeps the view it
 was given.
 
@@ -8109,7 +8111,7 @@ the buffer is returned as @code{open-url} and @code{reload} return theirs."
 This is the @code{back} command.  The browser's history is the session's visit
 tree and a buffer's place in it is a cursor, so going back is a move to the
 parent visit -- not the engine's own back list, which belongs to the engine
-(Section 4.5).  Every pane showing the buffer is navigated to the parent's URL
+(the trees).  Every pane showing the buffer is navigated to the parent's URL
 and the buffer's cursor moves with it; no visit is recorded, because the page was
 already visited.
 
@@ -9623,7 +9625,7 @@ policy answers @code{'()} and reads nothing."
 (define (tab-new session url)
   "Open URL in a new tab, as a child of the active tab by policy.
 
-This is the @code{tab-new} command (Section 4.6).  The session's
+This is the @code{tab-new} command (the tabs).  The session's
 @code{open-new-tab-policy} decides the parent: @code{child} (the default) makes
 the new tab a child of the active one, @code{sibling} puts it beside it, and
 @code{window} is refused because v0 has one window.  The new tab becomes active
@@ -9804,7 +9806,7 @@ prompt-driven move are M2-08's.  Moving a pinned root does not unpin it."
 (define (tab-pin session)
   "Pin or unpin the active tab and return it.
 
-A pinned root stays at the front of the strip, outside groups (Section 4.6); its
+A pinned root stays at the front of the strip, outside groups (the tabs); its
 frame, view and children do not move.  A child cannot be pinned in v0, because
 being outside groups has no meaning until groups exist (M2-10) and reparenting it
 would rewrite where the page came from."
@@ -9962,7 +9964,7 @@ event loop to report."
 (define (split-window-below session)
   "Split the focused pane, showing its buffer below it.
 
-This is `C-x 2' (Section 4.2, M1-01).  The focused window keeps its place at the
+This is `C-x 2' (the object model, M1-01).  The focused window keeps its place at the
 top and stays focused; the new pane below it shows the same buffer, and the two
 `view.show' events are what makes both engines resize.  The new window is
 returned."
@@ -9981,11 +9983,11 @@ beside it.  The new window is returned."
 (define (other-window session)
   "Move focus to the next pane of this frame, wrapping.
 
-This is `C-x o' (Section 5.4, M1-01).  Focus is core state, so the core moves it
+This is `C-x o' (the key routing, M1-01).  Focus is core state, so the core moves it
 first and then tells the host twice: @code{view.focus} with @code{#f} for the
 pane that lost the keyboard and @code{view.focus} with @code{#t} for the one that
 gained it.  Both are told on purpose -- a host that hears only about the gaining
-view would have to infer which one gave focus up (Section 5.3).
+view would have to infer which one gave focus up (the IPC).
 
 The order is `frame-windows' order -- the pane below, or to the right -- and the
 last wraps to the first.  A frame with one pane has nowhere to move, so nothing is
@@ -10051,7 +10053,7 @@ The size is core state -- the core laid the frame out, so the core is what knows
 the new rectangles -- and every window that has a view is told with one
 `view.show'.  That is the message that reaches both engines when the window the
 user dragged belongs to two panes: a second `view.show' for a view *is* a resize
-(Section 5.3), so there is nothing else to send.
+(the IPC), so there is nothing else to send.
 
 This is a procedure and not a command: the size arrives from the host's window
 manager, not from a keystroke, and the event loop that will carry it is M0-09's.
@@ -10071,7 +10073,7 @@ The frame is returned, so a caller can read the new layout at once."
 This is the @code{quit} command, and the second half of M0-07's exit criteria: a
 Scheme command that quits.  The order is the point.  The core *asks* first, with
 the protocol's @code{quit} request, so the host tears down the window and the
-engines it supervises in its own order and answers before it goes (Section 3.2);
+engines it supervises in its own order and answers before it goes (the processes);
 only then does the core close the socket.
 
 The connection is closed even when the request fails, because a core that says

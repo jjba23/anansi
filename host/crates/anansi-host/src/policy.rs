@@ -5,7 +5,7 @@
 
 //! The value the core compiles, decoded (task M3-06).
 //!
-//! README.md, Section 7.3 says the core compiles commands, modes, hooks,
+//! README.md, compiled policy says the core compiles commands, modes, hooks,
 //! keymaps, prompt sources, intercept rules, chrome rows and content scripts
 //! into one versioned *policy bundle* and that the host executes the data.  The
 //! core's half is `(anansi policy)`, and `scripts/policy-bundle.scm` and
@@ -36,7 +36,7 @@
 //! refuses: the browser would route a key, block a request or install a sheet
 //! with nobody able to say which side was wrong.  So the version must be one this
 //! build speaks (refused by name otherwise), every section must be present and
-//! of its shape, and an *unknown section* is ignored -- exactly Section 5.3's
+//! of its shape, and an *unknown section* is ignored -- exactly the IPC's
 //! envelope rule, where an unknown field is dropped so a newer peer stays
 //! loadable, and a section is a field.
 //!
@@ -364,7 +364,7 @@ impl Bundle {
     /// host does not speak, a missing section, a section of the wrong shape, a
     /// rule with an action or kind nobody implements, and a redirect without an
     /// address.  An unknown section is ignored, not refused: a newer core's
-    /// section is a field this host may not use, which is the rule Section 5.3
+    /// section is a field this host may not use, which is the rule the IPC
     /// sets for the envelope.
     pub fn decode(text: &str) -> Result<Self, PolicyError> {
         let value: Value = serde_json::from_str(text)

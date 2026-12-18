@@ -6,7 +6,7 @@
 //! Resolving a module, checking a public reference, calling a procedure.
 //!
 //! This is the half of the boundary the future config tooling needs: the core is
-//! a separate process (README.md, Section 3.2), so nothing in the host reads
+//! a separate process (README.md, the processes), so nothing in the host reads
 //! Scheme today, but `--check-config`, `--dump-default-config` and a test that
 //! drives a real module all do the same three things -- resolve a module, find a
 //! public binding in it, call it -- and doing them on top of the audited
@@ -23,7 +23,7 @@
 //! - A missing module is `#f`, not an empty module.  The interpreter is asked to
 //!   *maybe* resolve, so a name it does not have comes back false and becomes
 //!   [`Error::NoSuchModule`] instead of a module that answers every lookup with
-//!   a confusing error (README.md, Section 16, rule 4).
+//!   a confusing error (README.md, the guile-safe rules, rule 4).
 //! - A public reference is *checked*, not assumed.  A binding that is not a
 //!   procedure is [`Error::NoPublicProcedure`] -- verified with
 //!   `scm_procedure_p`, because calling a sentinel is a crash on whatever thread

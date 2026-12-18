@@ -3,10 +3,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! The headless chrome backend: the test double that replaces GTK (README.md, Section
-//! 3.4; task M0-08).
+//! The headless chrome backend: the test double that replaces GTK (README.md, the chrome state; task M0-08).
 //!
-//! Section 3.4's third row is `headless` -- *"tests: deterministic, no display"* -- and
+//! The chrome state's third row is `headless` -- *"tests: deterministic, no display"* -- and
 //! M0-08's second acceptance criterion is that it *replaces* the native backend in a
 //! test.  That is a real requirement and not a convenience: this tree is developed and
 //! tested on machines with no display, so a chrome whose only backend needs a window
@@ -20,7 +19,7 @@
 //! and does not parse anything: the state is already a value, and the interesting thing
 //! about a test double here is *which state was drawn and how often*, not what a picture
 //! would have looked like.  A double that rendered would be a second renderer to keep in
-//! step with GTK's, which is the cost Section 1.3 refuses ("pixel-identical chrome across
+//! step with GTK's, which is the cost the non-goals refuse ("pixel-identical chrome across
 //! platforms" is a non-goal).
 //!
 //! # Why it claims none of the three capabilities

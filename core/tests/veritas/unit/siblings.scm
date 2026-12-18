@@ -46,7 +46,7 @@
       (let ((pins (sibling-pins)))
         (assert-equal #:expect '("lenkesamler" "araneola")
           #:got (map pin-name pins)
-          #:name "the two siblings Section 18 names are pinned, in order")
+          #:name "the two siblings the sibling rules name are pinned, in order")
         (assert-true (every sibling-pin? pins)
           #:name "every entry is a complete pin")
         (assert-true (every (lambda (pin)
@@ -184,7 +184,7 @@
       (assert-true (bookmark-datum? (list 'dir "D" (list 'url "x" #:name "X")))
         #:name "a folder of links is a bookmark")
       (assert-false (bookmark-datum? (list 'url "example.org" #:visits 3))
-        #:name "a derived field is not the file's (Section 18, rule 4)")
+        #:name "a derived field is not the file's (the sibling rules, rule 4)")
       (assert-false (bookmark-datum? (list 'folder "D"))
         #:name "a folder is dir, not folder"))
 

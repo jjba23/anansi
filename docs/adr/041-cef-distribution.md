@@ -9,9 +9,9 @@
 M0-06 is "CEF adapter: pin CEF, build the shim, create a browser, navigate,
 load/title/URL events, input, scroll, video, sandbox on", and its "done when" is a
 real page in Chromium. M0-11 is the `native` vs `texture` bake-off, which needs
-the same runtime to measure. README.md, Section 1.1 already settles the policy
+the same runtime to measure. README.md, the engine portfolio already settles the policy
 ("Chromium ships with us"; a pinned CEF distribution and its helper binaries are a
-release dependency), and Section 6.2 settles the embedding (CEF on Linux, macOS
+release dependency), and Chromium settles the embedding (CEF on Linux, macOS
 and Windows; a native child view by default, OSR where the host composites).
 
 What the policy does not settle is where the pinned distribution *comes from*
@@ -24,14 +24,14 @@ installed), so M9 is in the same position for a different reason.
 
 ## Options
 
-1. **Vendor the pinned distribution into the repository** (`cef/`, as Section 10's
+1. **Vendor the pinned distribution into the repository** (`cef/`, as the repository layout's
    layout already names). Reproducible and offline-friendly, but a CEF release is
    hundreds of megabytes, which is a hostile thing to put in Git; a Git LFS or
    release-asset download keeps it out of history but adds a fetch step anyway.
 2. **Fetch the pinned distribution at build time** using a checksum-pinned URL in
    `manifest.scm`/`guix.scm` and a build step. Reproducible by hash, and the
    normal way a CEF dependency is packaged; it makes the first build require the
-   network, which Section 9's "no network" test rule does not forbid but a hermetic
+   network, which the testing and CI chapter's "no network" test rule does not forbid but a hermetic
    CI does.
 3. **Require `ANANSI_CEF` and refuse to build the adapter without it.** The
    `--engines` report already does this honestly: it names the variable and says
@@ -50,7 +50,7 @@ build-time download from an unpinned URL.**
 - A source checkout builds the adapter only when `ANANSI_CEF` names a
   distribution; otherwise `anansi-host --engines` reports chromium absent with
   that sentence (which is what it does today) and nothing else in the tree
-  changes. This is Section 3.5's "a missing service is a runtime error with a
+  changes. This is the platform model and tiers' "a missing service is a runtime error with a
   reason, never emulated".
 - The sandbox is never disabled to make an adapter work; a distribution whose
   sandbox cannot run is reported unavailable, not papered over.
@@ -156,7 +156,7 @@ Four things had to be got right, and each looked like something else:
    process looked healthy while its network service was killed for never answering.
 4. *The profile is the browser's.*  `ANANSI_CACHE_DIR` decides where the
    Chromium profile lives; CEF's default `$HOME/.config/cef_user_data` is neither
-   this browser's data directory nor its to fill (Section 4.7).
+   this browser's data directory nor its to fill (the persistence).
 
 The host drives it now: `maak cef` starts the real launcher, host and core with
 `ANANSI_ENGINE=chromium`, and the core prints the mode line from

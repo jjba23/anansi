@@ -14,7 +14,7 @@
 ;; buffer)' would make the transport depend on a record it never reads.
 ;;
 ;; A new engine is a schema change, an adapter and a line here, in that order.
-;; The core still never branches on which name it holds (Section 3.2): this list
+;; The core still never branches on which name it holds (the processes): this list
 ;; answers "is this a name the protocol has?", not "can this host drive it?".
 
 (define-module (anansi engines)

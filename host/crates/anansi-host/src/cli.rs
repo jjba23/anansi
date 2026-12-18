@@ -7,7 +7,7 @@
 //!
 //! Three questions a person asks of a browser, one index they may need to rebuild,
 //! and one answer that has to be honest about what is missing (README.md,
-//! Section 11, M0-09; M4-03):
+//! The roadmap, M0-09; M4-03):
 //!
 //! - `--version` says what this binary is: the smallest answer, and the one a
 //!   bug report needs.
@@ -15,11 +15,11 @@
 //!   sentence for each one it cannot.  It is not a list of engines anansi
 //!   intends to support: an engine that is not installed is reported absent with
 //!   what would have to be there, because a capability assumed rather than probed
-//!   is the failure Section 3.6 names.
+//!   is the failure the engine capability matrix names.
 //! - `--doctor` asks the whole host: the platform tier, the resolved directories,
 //!   every platform service with its reason, the view backends compiled in, the
 //!   engines discovered, and the versions this build can report without guessing.
-//! - `--capabilities` prints Section 3.6's engine capability matrix as this build
+//! - `--capabilities` prints the engine capability matrix as this build
 //!   answers it: one row per line, with evidence for a `yes` and a sentence for a
 //!   `no` (M6-01).  `--engines` says whether Chromium can be driven here; this
 //!   report says what the adapter declares once it is.
@@ -27,7 +27,7 @@
 //!   from a canonical history file and prints how many nodes it wrote.  The index
 //!   is derived from the core's trees, so this is the whole of losing it: delete
 //!   the database, run this, and every search answers what it answered before
-//!   (docs/core.md Section 4.5, rule 3).
+//!   (docs/core.md the trees, rule 3).
 //!
 //! Everything but `--version` and `--rebuild-index` prints JSON, because a report
 //! only a human can read is a report no test can assert, and the tests here assert
@@ -64,7 +64,7 @@ pub enum Mode {
     Engines,
     /// Print the whole host report, as JSON.
     Doctor,
-    /// Print Section 3.6's engine capability matrix, as JSON.
+    /// Print the engine capability matrix, as JSON.
     Capabilities,
     /// Rebuild the derived index from a canonical history file, and print how many
     /// nodes it wrote (M4-03).
@@ -128,7 +128,7 @@ pub const OPTIONS: &[(&str, &str)] = &[
     ("--doctor", "print the whole host report, as JSON"),
     (
         "--capabilities",
-        "print Section 3.6's engine capability matrix, as JSON",
+        "print the engine capability matrix, as JSON",
     ),
     (
         "--rebuild-index FILE",
@@ -240,7 +240,7 @@ pub fn usage() -> String {
          --rebuild-index reads an (anansi-history (version 1) (node ...)) file and\n\
          writes the session's derived SQLite index from it.  The index is derived, so\n\
          this is how a deleted one comes back; nothing else in the host reads a history\n\
-         file (README.md, Section 4.5; M4-03).\n",
+         file (README.md, the trees; M4-03).\n",
         crate::NAME
     ));
     text
@@ -341,7 +341,7 @@ pub struct CapabilityEntry {
 
 /// The whole `--capabilities` report.
 ///
-/// The rows are the table in `docs/architecture.md` Section 3.6, and each adapter
+/// The rows are the table in the engine capability matrix of `docs/architecture.md`, and each adapter
 /// in this tree answers its column: Chromium, WebKit and the experimental Servo.
 /// An engine with no adapter would be listed without rows: a table of what an absent
 /// adapter might do would be a projection, not a capability (invariant 6).
@@ -365,12 +365,12 @@ pub struct CapabilitiesEngine {
     /// Why it cannot, when it cannot.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
-    /// Every Section 3.6 row, when an adapter in this build answers them.
+    /// Every the engine capability matrix, when an adapter in this build answers them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rows: Option<Vec<Section36Entry>>,
 }
 
-/// One Section 3.6 row's answer.
+/// One the engine capability matrix 's answer.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Section36Entry {
     /// The row's kebab-case name, stable across reports.
@@ -448,7 +448,7 @@ pub struct ServoReport {
 /// The engines anansi knows how to talk to, and why this build cannot drive each.
 ///
 /// Data, not a branch: adding an engine is adding a row and a crate, which is what
-/// README Section 3.2 means by "an engine is not a branch in the core".  Chromium,
+/// README.md, the processes, means by "an engine is not a branch in the core".  Chromium,
 /// WebKit and the experimental Servo each answer from their own adapter and build
 /// feature; a directory is not an engine (invariant 6).
 pub const ENGINES: &[(&str, &str)] = &[
@@ -475,7 +475,7 @@ pub const ENGINES: &[(&str, &str)] = &[
 ///
 /// The mock engine is a test double and is deliberately not in this table: it would
 /// open a page nothing renders, which is worse than an honest absence (README
-/// Section 1.1).  It is reachable, by name and never by default, through
+/// the engine portfolio).  It is reachable, by name and never by default, through
 /// `ANANSI_ENGINE=mock`, which is what `maak demo` sets; `usage` says so, because a
 /// capability a user cannot discover is one this project treats as absent.
 #[must_use]
@@ -618,7 +618,7 @@ fn entry_for(backend: &dyn ViewBackend) -> BackendEntry {
     }
 }
 
-/// Section 3.6's matrix, as this build answers it.
+/// the engine capability matrix, as this build answers it.
 ///
 /// Chromium's, WebKit's and Servo's rows come from each adapter's own audit, not
 /// from a copy here; the availability column comes from [`engines`], so this report

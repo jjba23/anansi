@@ -4,11 +4,11 @@
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 //! The platform contract: what every `platform-*` crate answers about itself
-//! (README.md, Section 3.5; task M8-02).
+//! (README.md, the platform model and tiers; task M8-02).
 //!
 //! The design gives one crate per tier -- `platform-linux`, `platform-macos` and
 //! `platform-windows` -- and says they implement one trait, with paths and the
-//! services of Section 3.5 and a missing service a runtime error with a reason
+//! services of the platform model and tiers and a missing service a runtime error with a reason
 //! rather than a silent no-op.  This crate is that trait, and the small portable
 //! value a service's state is reported as.  It names no operating system and
 //! calls no system service, so its tests run on every tier without needing the
@@ -17,7 +17,7 @@
 //! # What the trait answers today
 //!
 //! [`Platform::platform`], [`Platform::tier`] and [`Platform::version`] are the
-//! identity the tier table (Section 3.5) gives: Linux is tier 1, macOS tier 2
+//! identity the tier table (the platform model and tiers) gives: Linux is tier 1, macOS tier 2
 //! and Windows tier 3.  [`Platform::services`] is the inventory: one
 //! [`ServiceStatus`] per service in [`SERVICE_NAMES`], with the reason it is
 //! unavailable or `None` when this build has it.  The names are the contract's
@@ -42,7 +42,7 @@
 //! Every one of them has a default that refuses with a sentence naming what is
 //! missing, never a silent no-op: a tier that cannot do something says so, which
 //! is what makes the macOS and Windows stubs compile-checks rather than
-//! emulators (README.md, Section 3.5).
+//! emulators (README.md, the platform model and tiers).
 //!
 //! [`doctor`] is the `--doctor` report the contract derives from those answers:
 //! one report for every tier, asking the platform for its identity, its
@@ -70,7 +70,7 @@ pub use paths::{
     BOOKMARKS_FILE, DirKind, HISTORY_FILE, PathError, Paths, SESSION_FILE, SOCKET_FILE,
 };
 
-/// The twelve services of Section 3.5 plus the socket's peer-credential gate, in
+/// The twelve services of the platform model and tiers plus the socket's peer-credential gate, in
 /// the order every platform crate reports them.
 ///
 /// The names are kebab-case and are the wire spelling `--doctor` prints.  The
@@ -337,7 +337,7 @@ pub trait Platform: Clipboard + Notifications + Send + Sync {
     /// `windows`.
     fn platform(&self) -> &'static str;
 
-    /// The platform tier: Linux 1, macOS 2, Windows 3 (README.md, Section 3.5).
+    /// The platform tier: Linux 1, macOS 2, Windows 3 (README.md, the platform model and tiers).
     fn tier(&self) -> u8;
 
     /// The version the platform crate was built as.
@@ -415,7 +415,7 @@ pub trait Platform: Clipboard + Notifications + Send + Sync {
         ))
     }
 
-    /// Resolve the four directories this process uses (README.md, Section 4.4).
+    /// Resolve the four directories this process uses (README.md, the configuration).
     ///
     /// The default refuses with [`PathError::Unsupported`]: a platform crate that
     /// has not implemented its rules must not invent directories or guess a home.
@@ -448,7 +448,7 @@ pub trait Platform: Clipboard + Notifications + Send + Sync {
 
     /// Replace this process with `command`.
     ///
-    /// This is the launcher's one-shot shape (README.md, Section 4.8): a job
+    /// This is the launcher's one-shot shape (README.md, the REPL): a job
     /// the supervisor started -- a crawl, a bookmark check, a history import --
     /// must *become* the core, so that a cancel reaches the process doing the
     /// work instead of a wrapper that would leave it behind.  On success this
@@ -493,7 +493,7 @@ pub trait Platform: Clipboard + Notifications + Send + Sync {
     /// Connect to the local socket at `path`, as its two directions.
     ///
     /// The socket is how two anansi processes reach each other: the core's REPL
-    /// (README.md, Section 4.8) and, with its own framing, the host's half of
+    /// (README.md, the REPL) and, with its own framing, the host's half of
     /// the protocol.  The platform crate answers with a connection, so a caller
     /// holds two ends and no OS type -- which is what keeps the REPL client free
     /// of `std::os::unix`.

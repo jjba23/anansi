@@ -105,7 +105,7 @@ fn a_missing_section_is_refused_by_name() {
 
 #[test]
 fn an_unknown_section_is_ignored_so_a_newer_core_still_loads() {
-    // Section 5.3's rule for the envelope, applied to the bundle: an unknown
+    // The IPC's rule for the envelope, applied to the bundle: an unknown
     // field is dropped, not refused.  A host that refused one could never be
     // upgraded after the core.
     let mut value = fixture_value();

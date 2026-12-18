@@ -24,7 +24,7 @@
 - **core**: the Guile process that owns browser policy.
 - **host**: the Rust process that owns the window, view backends, engines,
   input, the derived index and IPC.
-- **view backend**: `native`, `texture` or `frame` (Section 3.3).
+- **view backend**: `native`, `texture` or `frame` (the display backends).
 - **engine**: Chromium through CEF, WebKit through WebKitGTK 6.0 (Linux, M9) and
   WKWebView (macOS, M10), Servo through `libservo`, or the mock test double.
 - **renderer**: the engine-neutral interface; **adapter**: the crate that

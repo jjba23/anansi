@@ -4,9 +4,9 @@
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 ;; The bookmark tree: folders and links in lenkesamler's own shape, and the one
-;; file they are written to (README.md, Section 4.5; task M4-05).
+;; file they are written to (README.md, the trees; task M4-05).
 ;;
-;; Section 4.5 names bookmarks as the one tree whose canonical form is not an
+;; The trees names bookmarks as the one tree whose canonical form is not an
 ;; anansi s-expression: it is the lenkesamler bookmarks module itself, a list of
 ;; `(dir "Name" child ...)' and `(url "link" #:name "..." #:added "..." #:tags
 ;; (tag ...))' forms.  So this module's value *is* that list.  Nothing here
@@ -31,7 +31,7 @@
 ;; somebody else still pointed at, and a bookmark list is thousands of forms, not
 ;; millions: a rebuild per command is not a cost worth a second representation.
 ;;
-;; *The file is the truth* (Section 4.5, rule 3).  A tree that knows its file
+;; *The file is the truth* (the trees, rule 3).  A tree that knows its file
 ;; writes it after every change, through `write-atomic-file!' -- temporary file,
 ;; mode 0600, rename -- so a reader sees the old tree or the new one and never a
 ;; half-written one.  A tree with no file is a value in memory: that is what a
@@ -108,7 +108,7 @@
 
 A folder is @code{(dir \"Name\" child ...)}: a symbol, a non-empty name and the
 children it holds in file order.  It is the DSL itself and not a record, because
-the file is the record (Section 4.5, rule 1).
+the file is the record (the trees, rule 1).
 
 @example
 (bookmark-folder? '(dir \"Lisp\"))
@@ -125,7 +125,7 @@ the file is the record (Section 4.5, rule 1).
 
 A link is @code{(url \"link\" #:name ... #:added ... #:tags ...)}, the three
 keywords being the whole vocabulary the file has: a fourth would be an
-anansi-only key in a file another program reads (Section 18, rule 4).
+anansi-only key in a file another program reads (the sibling rules, rule 4).
 
 @example
 (bookmark-link? '(url \"https://example.org/\"))
@@ -395,7 +395,7 @@ bookmark's own name.
 
 @var{datum} is the list of bookmark forms the tree holds, in the order the file
 has them, and every form is checked here: a tree is never a value carrying an
-anansi-only key (Section 18, rule 4).  @var{file} is the file every change writes
+anansi-only key (the sibling rules, rule 4).  @var{file} is the file every change writes
 (see `bookmark-tree-add!'); @code{#f} -- the default -- is a tree that lives in
 memory, which is what a test builds and what `make-session' starts with.
 

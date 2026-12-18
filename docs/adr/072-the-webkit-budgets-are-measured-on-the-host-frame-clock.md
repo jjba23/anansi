@@ -2,14 +2,14 @@
 
 - Status: accepted
 - Date: 2026-12-15
-- Milestone: M9 (#38, M9-09; settles Section 7's WebKit budgets row for Linux)
+- Milestone: M9 (#38, M9-09; settles the performance chapter's WebKit budgets row for Linux)
 - Related: ADR-064 (the WebKit adapter is an in-process GTK view), ADR-044 (page
   pixels in the window), ADR-045 (page input crosses the window), ADR-041 (the
   CEF distribution is pinned and fetched)
 
 ## Context
 
-Section 7's M9 gate says "WebKit budgets on Linux", and Section 7.5's gate as it
+the performance chapter's M9 gate says "WebKit budgets on Linux", and the gates' gate as it
 runs today measures only the host seams with the scripted double: startup, the
 IPC round trip, prompt ranking, the chrome seam and the three present backends
 (`maak bench`, `config/budgets.scm`, `scripts/budget-gate.scm`).  The WebKit
@@ -87,7 +87,7 @@ each decides how its number has to be taken:
   too; `maak budget-seed` seeds both.
 - **The ceilings sit beside a measured run with roughly three times the
   headroom the walking skeleton's do**, and the numbers are recorded in
-  `docs/quality.md` Section 7.5 rather than only in this file.  They are
+  `docs/quality.md` the gates rather than only in this file.  They are
   ceilings for the path, not a claim that a WebKit snapshot costs what this
   machine measured.
 - **A machine without WebKit or a display gets a named skip, never a number.**
@@ -119,7 +119,7 @@ each decides how its number has to be taken:
   `threshold_percent`, `samples`, `verdict`) and the same sentence, so a person
   compares a WebKit soak and a Chromium soak the same way.
 - **The gate's script gains a second suite without a second rule.**  Everything
-  Section 7.5 says about ceilings, tolerance, `UNMEASURED` and re-approval holds
+  the gates say about ceilings, tolerance, `UNMEASURED` and re-approval holds
   for `webkit-scenarios` unchanged.
 
 ## What this does not decide

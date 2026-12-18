@@ -4,9 +4,9 @@
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 //! The chrome as one value: rows of text and spans that a backend draws
-//! (README.md, Section 3.4; task M0-08).
+//! (README.md, the chrome state; task M0-08).
 //!
-//! Section 3.4 is the whole design of this crate in two sentences: *"Chrome is not a
+//! The chrome state is the whole design of this crate in two sentences: *"Chrome is not a
 //! toolkit.  It is a declarative tree from the core [...].  A `ChromeBackend` draws
 //! it."*  Invariant 10 adds the reason it is a tree and not a list of draw calls: the
 //! chrome state is a *diff*, so "did anything change?" is a comparison of two values and
@@ -45,7 +45,7 @@
 //!
 //! # What this milestone does not model, on purpose
 //!
-//! Section 3.4 names the whole chrome tree: rows of text and spans, mode lines, the echo
+//! The chrome state names the whole chrome tree: rows of text and spans, mode lines, the echo
 //! area, *the prompt list, hint badges, and the tab strip in any of its four layouts,
 //! including group headers, tree indentation and collapse triangles*.  This crate models
 //! the mode line, the echo line, the prompt list and the page area; keys are the host's
@@ -63,7 +63,7 @@
 //!
 //! # What is never in this crate
 //!
-//! *No browser policy.*  README.md, Section 5.1 says the chrome modules "must never draw
+//! *No browser policy.*  README.md, the modules say the chrome modules "must never draw
 //! page content, or decide which tab is current".  There is no buffer, tab, mode,
 //! command, history, prompt or engine type here, no engine call, no Guile, no HTML, CSS
 //! or pixel handling, no network, and no file I/O.  Even a key is translated, not

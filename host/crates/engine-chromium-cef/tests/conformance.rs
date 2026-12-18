@@ -27,7 +27,7 @@
 //! # Skip, not pass
 //!
 //! Run directly without `ANANSI_CEF`, this binary prints the named reason and
-//! exits successfully, as README.md, Section 9 asks.  `maak conformance-chromium`
+//! exits successfully, as README.md, the testing and CI chapter asks.  `maak conformance-chromium`
 //! does not: it fails with a sentence naming the missing distribution, because the task
 //! is what CI runs, and a green job that never started a browser would prove nothing.  The binary links `libcef`, though, so a machine without the
 //! distribution's libraries cannot reach this `main` at all: the task looks for a
@@ -821,7 +821,7 @@ fn main() {
     }
     for check in report.skips() {
         // The one variation Chromium cannot supply is an engine built without a
-        // capability: a real browser is not a stub, and Section 9 says so.  Any other
+        // capability: a real browser is not a stub, and the testing and CI chapter says so.  Any other
         // skip is a gap this run did not fill, and the job is meant to notice it.
         if check.name != "a capability the engine lacks is refused with the capability's name" {
             unexpected.push(format!("{}: {:?}", check.name, check.outcome));

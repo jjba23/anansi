@@ -37,7 +37,7 @@
 ;;   maak bench-webkit-native  the windowed WebKit session's latency, measured and gated (#48)
 ;;
 ;; `ci' is the gate and it is the only thing a change has to pass: it is what
-;; README.md, Section 7.5 and Section 9 name, and what the task's "done when"
+;; README.md, the gates and the testing and CI chapter name, and what the task's "done when"
 ;; asks for.  Its steps run in a fixed order -- formatting, linting, documenting,
 ;; building, testing -- because each is a weaker claim than the next, and a
 ;; failure should be reported by the cheapest step that can see it.  Documenting
@@ -112,7 +112,7 @@
 
 ;; The docs gate: the program that fails the gate when a command cannot be
 ;; discovered or an export of the stable surface cannot be described (README.md,
-;; Section 4.9, items 4 and 10).  It reads the *live* core -- the registry the
+;; The hackability contract, items 4 and 10).  It reads the *live* core -- the registry the
 ;; session owns and the docstrings the running image holds -- rather than the
 ;; source text, which is why it is a step of the gate and not a linter.
 (define %docs-gate
@@ -120,7 +120,7 @@
 
 ;; The docs consistency gate: the program that reads the documents against the
 ;; tree they describe (issue #46) -- links, ADR and Section numbers, paths,
-;; tasks, variables, the manual's tables, the Section 3.6 matrix and the ADR
+;; tasks, variables, the manual's tables, the engine capability matrix and the ADR
 ;; headers.
 (define %docs-consistency
   "scripts/docs-consistency.scm")
@@ -149,7 +149,7 @@
 ;; the first one on PATH is not always the one with guile-json.  So the
 ;; interpreter is chosen by asking it rather than by assuming it, and the choice
 ;; travels to the test suites in `ANANSI_GUILE' -- the same variable the
-;; launcher reads when it starts the core (README.md, Section 3.2).
+;; launcher reads when it starts the core (README.md, the processes).
 (define %interpreter-candidates
   '("guile" "/usr/bin/guile"))
 
@@ -316,7 +316,7 @@ something wrong.
 The third reader is `scripts/portability-lint.scm`, which is not a style linter
 at all: it fails the gate when an OS conditional appears outside the crates whose
 job is to be one platform's answer, which is what makes invariant 12 structural
-rather than aspirational (README.md, Section 2)."
+rather than aspirational (README.md, the invariants)."
   (run (list "cargo" "clippy" "--workspace" "--all-targets" "--locked" "--"
              "-D" "warnings")
        #:verbose? #t)
@@ -343,7 +343,7 @@ the docstrings themselves and cannot drift from them."
 (define (docs)
   "Fail when a command cannot be discovered or a public export cannot be described.
 
-README.md Section 4.9 asks for two promises with tests: every command is in
+README.md the hackability contract asks for two promises with tests: every command is in
 `M-x`, and a command without a docstring fails the docs gate (item 4); docstrings
 generate the manual and the API reference (item 10).  `scripts/docs-gate.scm` is
 what turns both into a status: it loads the *live* core, takes the registry out of
@@ -372,7 +372,7 @@ documented gap; a `Section N.M` with no numbered heading; a tree path,
 `maak` task, `ANANSI_*` variable or `anansi` CLI flag the tree does not have;
 a top-level entry the repository layout omits; a manual settings or key table
 row missing or disagreeing with `config/key-specs.scm` or
-`core/anansi/keys.scm`; a Section 3.6 matrix cell that disagrees with the
+`core/anansi/keys.scm`; a capability-matrix cell that disagrees with the
 adapter's own capability audit; and an ADR missing its standard heading,
 Status/Date/Milestone header or index row.  `docs/release-notes.md` is
 history and is not scanned for current-tree claims.
@@ -665,6 +665,9 @@ mistaken for a red test."
                    (number->string %veritas-kill-after-seconds)
                    " " (number->string bound)
                    " \"$@\" > \"$0\" 2>&1; code=$?; printf '%s\\n' \"$code\" > \"$0.status\"; exit $code")))
+    ;; The log lives under `reports/', which a fresh clone has not written yet:
+    ;; the directory is the tasks' to make, not the checkout's.
+    (unless (file-exists? "reports") (system* "mkdir" "-p" "reports"))
     (when (file-exists? %veritas-log) (delete-file %veritas-log))
     (when (file-exists? status-file) (delete-file status-file))
     (unless (program-on-path? "timeout")
@@ -797,7 +800,7 @@ because a pin that drifted is a dependency no compiler would notice."
   "Clone each pinned sibling into `siblings/checkouts/' at its tag.
 
 The directory is ignored by git: a checkout is a pin, not a copy in this tree
-(Section 18, rule 2).  A checkout that is already there is left alone, because
+(the sibling rules, rule 2).  A checkout that is already there is left alone, because
 fetching is a pin and not an update; `maak siblings` is what says whether it is
 the right one."
   (run (list (core-interpreter) "-L" "." "-L" "core" %siblings-script "fetch")
@@ -971,7 +974,7 @@ succeeds: a CI runner may have no browser, and a red job has to mean the engine
 started and failed, not that the runner never had one.  The skip names what is
 missing and how to fill it, so a green log with the skip says no browser ran;
 @code{maak conformance} is the half that needs no browser at all.  A direct run
-of the test binary prints the same skip (README.md, Section 9).
+of the test binary prints the same skip (README.md, the testing and CI chapter).
 
 ROOT is the distribution to drive, defaulting to the one this machine names
 (@code{cef-root}).  Passing it is what @code{maak packaged-conformance} does:
@@ -1482,7 +1485,7 @@ asserts the same transcript.
 
 The window's binary is built here even though no window opens -- the launcher starts
 it beside the host -- so a machine without GTK 4.18's development files gets a named
-refusal instead of a build log (README.md, Section 3's requirements)."
+refusal instead of a build log (README.md, the architecture's requirements)."
   (require-gtk-chrome! "maak demo")
   (run (list "cargo" "build" "--locked" "--bins"
              "-p" "anansi-host" "-p" "anansi-chrome")
@@ -1831,8 +1834,8 @@ against `config/budgets.scm': startup and the IPC round trip on the input and
 command side, prompt ranking and its handler, and each present backend, so a
 regression names the path that moved instead of a summary.  A scenario more than
 10% over its number fails; the number is a ceiling, and a pull request that means
-to move it edits the baseline, which is the re-approval docs/quality.md Section
-7.5 asks for.
+to move it edits the baseline, which is the re-approval docs/quality.md the gates
+ask for.
 
 It is not part of `ci': the gate runs on a machine with no browser and no reason
 to spend minutes on a release build, and attaching the artifact to a run is
@@ -2026,7 +2029,7 @@ with a named reason, because a browser that is not there is not a passing test."
           (build-cef-probe root)
           ;; A one-second video fixture, so the probe can play something.  Generated
           ;; rather than committed, and skipped with a sentence when `ffmpeg` is not on
-          ;; the machine (README.md, Section 9).
+          ;; the machine (README.md, the testing and CI chapter).
           (if (zero? (status:exit-val
                       (system* "ffmpeg" "-hide_banner" "-loglevel" "error"
                                "-f" "lavfi" "-i" "testsrc=size=160x120:rate=10"
@@ -2058,7 +2061,7 @@ with a named reason, because a browser that is not there is not a passing test."
   "Run the stop-only CEF probe, or skip it with a named reason.
 
 @code{cef-stop-probe} is plain @code{std}: it checks @code{ANANSI_CEF} before
-CEF's libraries are loaded, prints the skip README.md, Section 9 asks for, and
+CEF's libraries are loaded, prints the skip README.md, the testing and CI chapter asks for, and
 exits successfully.  With a distribution it builds @code{cef-probe} and runs
 @code{cef-probe --stop-only}, which holds a local page open, stops the load and
 requires a terminal load event.
@@ -2165,7 +2168,7 @@ unit tests."
 
 ;; ====== The release ritual (M8-05, ADR-026) ======
 
-;; Section 10's tooling note promised a `maak release' that runs the ritual --
+;; The repository layout's tooling note promised a `maak release' that runs the ritual --
 ;; version source, version copies, changelog, gate, tag, push, forge release --
 ;; and left it unbuilt while snapshots were cut by hand.  These four tasks are
 ;; that promise's first complete slice: `scripts/release.scm' owns the checks,
@@ -2237,7 +2240,7 @@ wrote."
 ;;
 ;; Two tasks and one smoke test, because the two tools are not always both on a
 ;; machine: each task prints a named skip when its tool is absent (README.md,
-;; Section 9 -- a skip that is silent is a pass nobody earned).
+;; The testing and CI chapter -- a skip that is silent is a pass nobody earned).
 ;;
 ;; What the smoke test is: the installed launcher's own answers.  `anansi
 ;; --version' runs the *core* (`(anansi api)' reads `%version' at run time), so it
@@ -2469,9 +2472,9 @@ list."
 (define (ci)
   "The gate a change passes: formatted, linted, documented, built, and green.
 
-This is README.md, Section 11's @emph{done when}: `maak ci' passes on a clean
+This is README.md, the roadmap's @emph{done when}: `maak ci' passes on a clean
 checkout, and fails when a lint violation is introduced on purpose.  The list of
-steps is Section 10's: `maak ci' names its toolchain, formats, lints, checks the
+steps is the repository layout's: `maak ci' names its toolchain, formats, lints, checks the
 docs, builds and tests.  It is also the task every later milestone adds its own
 gate to -- the portability lint (M0-04), the docs gate (M1-02), the routing table
 (M1-03), the capability tests (M1-05), the performance budgets (M0-10) and the

@@ -93,7 +93,7 @@ Since v0.4:
   privacy store, passwords and the proxy).
 - **commands**: none were removed; 37 were added (tabs, find, modes, jobs,
   bookmarks, the crawl and the sitemap, downloads, the privacy and password
-  commands, the proxy commands, save-page, and Section 3.6's named refusals).
+  commands, the proxy commands, save-page, and the engine capability matrix's named refusals).
 - **modes**: the shipped modes are declared with `#:capabilities` now, and
   `describe-mode` prints what a mode declares.  A v0.4 mode that only declared
   commands, keys and hooks keeps loading.

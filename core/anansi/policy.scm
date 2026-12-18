@@ -4,9 +4,9 @@
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 ;; The policy bundle: what the core compiles for the host to execute, as one
-;; value (README.md Sections 4.2 and 7.3; task M3-06).
+;; value (README.md the object model and compiled policy; task M3-06).
 ;;
-;; Section 7.3 gives the bundle seven sections -- keys, events, prompt,
+;; Compiled policy gives the bundle seven sections -- keys, events, prompt,
 ;; intercept, chrome, content and capabilities -- and says the core compiles
 ;; them from commands, modes, hooks, keymaps, prompt sources, intercept rules,
 ;; chrome rows and content scripts, sends the bundle on load, mode change and
@@ -76,7 +76,7 @@
 
 ;; ====== The sections, in the spec's order ======
 
-;; The seven sections of Section 7.3's table, in the order a dump prints them.
+;; The seven sections of compiled policy's table, in the order a dump prints them.
 ;; A diff walks this list, so the order is also the order a report names changes
 ;; in, and it is what keeps two reports of the same change identical text.
 (define %sections
@@ -150,7 +150,7 @@ never fires."
   "Return the capabilities the enabled @var{modes} declared, as a sorted vector.
 
 The names are the platform's vocabulary (`network', `filesystem', `clipboard',
-...; Section 9), carried as strings because the bundle is data the host reads
+...; the testing and CI chapter), carried as strings because the bundle is data the host reads
 and not Scheme it evaluates."
   (unless (and (list? modes) (every mode? modes))
     (refuse 'policy-declared-capabilities

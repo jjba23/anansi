@@ -21,7 +21,7 @@
 ;; bounce forever, so the mode remembers, per buffer, the `http://' URL it last
 ;; upgraded.  Seeing that same URL again is the site's answer, not a new
 ;; navigation, and the mode stays quiet.  The guard is one buffer variable, which is
-;; where a mode is supposed to keep per-buffer state (Section 4.2).
+;; where a mode is supposed to keep per-buffer state (the object model).
 ;;
 ;; Nothing here names an OS or reads a file: it is a rule and a reaction.
 

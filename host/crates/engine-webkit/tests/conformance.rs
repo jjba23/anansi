@@ -4,13 +4,13 @@
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 //! The same conformance checks the scripted double and Chromium pass, driven against
-//! a real `WebKitWebView` (README.md, Section 9; task M1-06/M9).
+//! a real `WebKitWebView` (README.md, the testing and CI chapter; task M1-06/M9).
 //!
 //! `harness = false` because GTK 4 must be initialised on the process's main thread
 //! and libtest runs tests on threads it spawns.  `maak conformance-webkit` runs this
 //! binary with the `webkit-runtime` feature when `webkitgtk-6.0.pc` is on pkg-config's
 //! path, and prints a named skip otherwise.  Run directly without a display, the binary
-//! prints the same named skip and exits successfully (README.md, Section 9).
+//! prints the same named skip and exits successfully (README.md, the testing and CI chapter).
 
 use std::cell::RefCell;
 use std::io::{Read as _, Write as _};
@@ -492,7 +492,7 @@ fn main() {
     }
     for check in report.skips() {
         // The one variation WebKit cannot supply is an engine built without a capability:
-        // a real browser is not a stub, and Section 9 says so.
+        // a real browser is not a stub, and the testing and CI chapter says so.
         if check.name != "a capability the engine lacks is refused with the capability's name" {
             unexpected.push(format!("{}: {:?}", check.name, check.outcome));
         }

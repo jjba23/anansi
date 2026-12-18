@@ -3,7 +3,7 @@
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; The keymaps and the compiled snapshot (README.md, Sections 5.4 and 7.3; task
+;; The keymaps and the compiled snapshot (README.md, the key routing and compiled policy; task
 ;; M1-03).
 ;;
 ;; A keymap is data: an alist from a canonical key sequence to the name of a
@@ -13,7 +13,7 @@
 ;; keystroke never makes the core evaluate Scheme (invariant 2, "no Lisp in the
 ;; frame loop").
 ;;
-;; *Why the snapshot is the deliverable and not a procedure.*  Section 5.4's
+;; *Why the snapshot is the deliverable and not a procedure.*  The key routing's
 ;; routing table has six rows and every one of them is a decision about a single
 ;; chord: is it the chrome's, is it the core's, or does it belong to the page?
 ;; Making that decision in Scheme would put a call at 60 keystrokes a second onto
@@ -39,13 +39,13 @@
 ;; its `prefixes' list stops being a decision.  So `define-key' refuses a sequence
 ;; that is a strict prefix of a binding already in the map, or that has one --
 ;; which makes "press a prefix" and "run a command" two different states, exactly
-;; as Section 5.4's table describes them.
+;; as the key routing's table describes them.
 ;;
 ;; *The three schemes, and which one is the default.*  `emacs`, `cua` and `vi`
 ;; are ordinary keymaps built by `define-key', not special cases: a scheme is
 ;; what a user's `key-scheme` setting picks (the session reads =ANANSI_KEYS=
 ;; until a settings file owns it, M3-04), and a mode adds to it with the same
-;; `define-key` a user would (Section 4.2: "modes compose in priority order").
+;; `define-key` a user would (the object model: "modes compose in priority order").
 ;; `emacs` is the default because it is this tree's own grammar -- the chords
 ;; `C-x C-f`, `C-x C-c` and `M-x` are what the manual's tables are written in --
 ;; and because a scheme is a promise: a person who never opens a settings file
@@ -192,8 +192,8 @@
   "Return @var{sequence} as a list of canonical chords, refusing a bad one.
 
 @var{sequence} is either the string a user writes -- @code{\"C-x C-f\"} -- or the
-list of chords it parses to.  Each chord becomes the canonical spelling Section
-5.4's snapshot uses: modifiers in the order @code{C}, @code{M}, @code{S}, then the
+list of chords it parses to.  Each chord becomes the canonical spelling the key routing's
+snapshot uses: modifiers in the order @code{C}, @code{M}, @code{S}, then the
 key -- a character as the toolkit reports it, or a named key in upper case
 (@code{RET}, @code{TAB}, @code{ESC}, @code{SPC}, @code{DEL}, @code{BS}, the arrow
 and page keys, @code{F1} to @code{F24}).
@@ -324,9 +324,9 @@ It is what a snapshot reports as the mode the bindings apply in and what
 
 @var{sequence} is a string (@code{\"C-x C-f\"}) or a list of chords, and
 @var{command} is the symbol a command is called by -- a binding names a command,
-it does not copy one, which is what lets `M-x' and a key report agree (Section
-4.2).  Binding a sequence twice replaces the earlier binding: last write wins, as
-Section 4.4 says a repeated setting does.
+it does not copy one, which is what lets `M-x' and a key report agree (the object model).
+Binding a sequence twice replaces the earlier binding: last write wins, as
+the configuration says a repeated setting does.
 
 Two sequences may not stand in a prefix relation, in either direction: `C-x` and
 `C-x C-f` in one map would leave the host guessing whether the user is waiting or
@@ -364,7 +364,7 @@ refusal says which of the two is already there.
 (define (define-passthrough keymap chord)
   "Give @var{chord} to the page in @var{keymap}, and return @var{keymap}.
 
-A passthrough chord is one the browser never takes: Section 5.4's table sends it
+A passthrough chord is one the browser never takes: the key routing's table sends it
 to the engine in every mode, which is how a page keeps a shortcut the browser
 would otherwise eat.  It is one chord and not a sequence, because a passthrough is
 a key the page sees and a page sees keys, not grammars -- a multi-chord
@@ -416,7 +416,7 @@ may sort or filter them without changing the keymap."
   "Return the sequences @var{keymap} holds as prefixes, sorted.
 
 A prefix is a strict prefix of a binding: it is not a command and not a page key,
-it is the state the host waits in for the next chord (Section 5.4).  It is
+it is the state the host waits in for the next chord (the key routing).  It is
 computed from the bindings rather than stored, so it cannot disagree with them."
   (check-keymap 'keymap-prefixes keymap)
   (sort (delete-duplicates
@@ -453,7 +453,7 @@ character prefix: `C-x 8 RET' opens the character picker (`insert-char') and
 `C-x 8 e' the emoji picker (`insert-emoji').
 `g' reloads the page, one of the navigation commands M1-04 adds, and
 `F5' is the same command: the window has one live keymap until a settings file
-picks a scheme (Section 4.4), so binding both advertised reload keys keeps the
+picks a scheme (the configuration), so binding both advertised reload keys keeps the
 CUA reflex working with the emacs default.  `R' restarts a page whose renderer
 crashed (M1-07); it is deliberately not `r', which a page or a later mode may
 want, and it refuses by name a buffer that has not crashed.  M1-08 adds the visit
@@ -472,7 +472,7 @@ the browser's stop key is not the key an insert mode uses to leave the page.
 spelled as Emacs spells text scale; it is compiled, but a chord carries no factor,
 so it refuses by name -- `M-x zoom 1.5' is the way to give it one.
 `C-z' is passed through to the page, so a site that binds it keeps it --
-Section 5.4's `passthrough' row.  M2-04 adds the page search with the chords
+the key routing's `passthrough' row.  M2-04 adds the page search with the chords
 Emacs itself uses for an incremental search and for its match toggles: `C-s'
 starts or continues a search forward, `C-r' opens the find prompt in reverse,
 `M-n' moves to the next match, and `M-c' and `M-r' flip the two match options.
@@ -613,8 +613,8 @@ The letters are the point, and so is what they cost: in this scheme `h', `j',
 `k', `l', `n', `N', `r', `R', `i' and `:' belong to the browser in normal mode,
 so a page receives them only after `i' enters insert mode.  `ESC' leaves insert
 mode for normal mode; the host sends it to the core even from a typing page, which
-is why Section 5.4 calls it the leader.  A key that is not bound here still goes
-to the page (Section 5.4's unbound row), so a page is not unreachable, only
+is why the key routing calls it the leader.  A key that is not bound here still goes
+to the page (the key routing's unbound row), so a page is not unreachable, only
 narrowed.
 
 The find options keep the `M-c' and `M-r' chords every scheme uses: an option is
@@ -653,7 +653,7 @@ The map is fresh on every call, as the other two schemes' maps are."
 
 They are @code{emacs} (the default), @code{cua} and @code{vi}; `key-scheme'
 turns any of the three names into the keymap, and the session's scheme is chosen
-by the @code{ANANSI_KEYS} setting until a settings file owns it (Section 4.4,
+by the @code{ANANSI_KEYS} setting until a settings file owns it (the configuration,
 M3-04).
 
 The order is the order a report prints them and the order a refusal lists them,
@@ -697,7 +697,7 @@ answer is one of four things, and all four name the keymap so that a reader know
 - a prefix -- the bindings under it, so the user can see the rest of the grammar;
 - a passthrough -- that the page gets the key;
 - nothing -- that the key is unbound, and that an unbound key goes to the page
-  (Section 5.4's `engine, normal, unbound` row).
+  (the key routing's `engine, normal, unbound` row).
 
 @example
 (describe-key registry (key-scheme 'emacs) \"C-x C-f\")
@@ -741,7 +741,7 @@ answer is one of four things, and all four name the keymap so that a reader know
 
 ;; ====== The compiled snapshot ======
 
-;; The chord that always reaches the core, whatever the mode says.  Section 5.4's
+;; The chord that always reaches the core, whatever the mode says.  The key routing's
 ;; table sends every key to the engine in the `insert` and `passthrough` modes
 ;; *except the leader*; without one there would be no way back to the browser's
 ;; grammar from a page, and `ESC` is the key every user of an insert mode already
@@ -753,13 +753,13 @@ answer is one of four things, and all four name the keymap so that a reader know
                           (which-key #t) (which-key-delay 600))
   "Return @var{keymap} as the compiled snapshot the host executes.
 
-The result is an alist with the six fields Section 5.4 gives a snapshot, in a
+The result is an alist with the six fields the key routing gives a snapshot, in a
 fixed order so that it serialises the same way twice:
 
 - @code{mode}: the mode the bindings apply in, as a string -- `normal' unless the
   caller names the mode the map belongs to (an engine mode is `insert`, `normal`
   or `passthrough`).  An `insert` or `passthrough` snapshot has no bindings, no
-  prefixes and no passthrough list: Section 5.4 gives those modes every chord but
+  prefixes and no passthrough list: the key routing gives those modes every chord but
   the leader to the page, so a host that routed a browser binding there would take
   a letter a person is typing;
 - @code{bindings}: an alist of canonical sequence to command name;

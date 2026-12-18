@@ -48,7 +48,7 @@ buffer is named are policy; drawing a span in the role's style is not.
 2. **Send the mode line as one string.**  Then the roles — the URL styled as a URL,
    the title as a title, an error as an error — are lost, and the window would have
    to parse text to style it. The chrome state has been a row of spans for exactly
-   this reason (Section 3.4).
+   this reason (the chrome state).
 3. **Send the mode line as a row of spans and make the core its only author.**  The
    wire carries what the chrome state already models, the window draws and decides
    nothing, and every fact a mode line can show is one the core holds.

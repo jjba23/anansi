@@ -4,7 +4,7 @@
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 //! The `anansi` launcher: paths, environment, two children and a way out
-//! (README.md, Section 3.2, and task M0-02 in Section 11).
+//! (README.md, the processes, and task M0-02 in the roadmap).
 //!
 //! The launcher is the only process a user starts.  It decides where the runtime
 //! directory is, mints the handshake token, starts `anansi-host` with the
@@ -53,11 +53,11 @@
 //! all.  The path *rules* (XDG, cache, config, temp) belong to `platform-linux`
 //! from M0-04; the runtime-directory rule is here, in plain `std`, with no
 //! `cfg(target_os)` and no `cfg!(...)` anywhere: this module never asks which OS
-//! it is on, which is invariant 12 of README.md, Section 2.
+//! it is on, which is invariant 12 of README.md, the invariants.
 //!
 //! # What this launcher deliberately does not do
 //!
-//! - *No restart policy.*  README.md, Section 6.5 gives the launcher backoff,
+//! - *No restart policy.*  README.md, the failure model gives the launcher backoff,
 //!   a maximum number of attempts and a safe mode without user configuration.
 //!   None of it is here: v0's core has no state to restore, so a restart would
 //!   restart nothing, and inventing the policy before the thing it protects
@@ -612,7 +612,7 @@ fn run_check_bookmarks(file: Option<PathBuf>, results: Option<PathBuf>) -> ExitC
 /// Run `--export-history` or `--import-history` in the core and return its status.
 ///
 /// Neither starts a host or reads a socket: the tree is a file, and the core is
-/// its one writer (Section 4.5, rule 3).  The file the action reads travels in
+/// its one writer (the trees, rule 3).  The file the action reads travels in
 /// `ANANSI_HISTORY_FILE`, the same variable a session reads, so the flag and the
 /// run cannot mean two different files.  An import writes the session's own
 /// history, which the core resolves when no target is named here.
@@ -847,7 +847,7 @@ impl Plan {
     ///
     /// The wait looks at the filesystem instead of connecting, because the host
     /// accepts exactly one connection and a launcher that probed the socket would
-    /// be the one consumed (Section 5.3, and the ipc crate's "one connection"
+    /// be the one consumed (the IPC, and the ipc crate's "one connection"
     /// rule).  A host that dies before binding is reported as such rather than
     /// waited out: it is the failure a wrong `ANANSI_HOST` produces, and a
     /// timeout would hide which child failed.

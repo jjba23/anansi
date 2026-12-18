@@ -4,7 +4,7 @@
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 //! The four directories a process uses, as a portable value, and the error a
-//! platform's resolution answers with (README.md, Section 4.4; task M8-02).
+//! platform's resolution answers with (README.md, the configuration; task M8-02).
 //!
 //! The *rules* for where those directories live are the platform's: XDG on
 //! Linux, the Library directories on macOS, `%APPDATA%` on Windows.  This module
@@ -17,7 +17,7 @@ use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// The socket's file name inside the runtime directory (README.md, Section 5.3).
+/// The socket's file name inside the runtime directory (README.md, the IPC).
 pub const SOCKET_FILE: &str = "anansi.sock";
 
 /// The bookmarks file's name inside the data directory.

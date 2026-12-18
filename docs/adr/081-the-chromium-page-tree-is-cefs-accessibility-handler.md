@@ -2,14 +2,14 @@
 
 - Status: accepted
 - Date: 2026-12-17
-- Milestone: M7 (#10, M7-03; settles Section 3.6's accessibility row for Chromium and adds the screen-reader run)
+- Milestone: M7 (#10, M7-03; settles the engine capability matrix's accessibility row for Chromium and adds the screen-reader run)
 - Related: ADR-041 (the pinned CEF distribution), ADR-064 (the WebKit adapter),
   ADR-067 (WebKit's page tree is read from the AT-SPI bus), ADR-080 (the window
   hosts the WebKit widget)
 
 ## Context
 
-Section 3.6's `accessibility tree` row answered `no` for Chromium: "this adapter
+the engine capability matrix's `accessibility tree` row answered `no` for Chromium: "this adapter
 does not export the page's accessibility tree yet".  The view contract, the
 host's `view.command accessibility-tree` and the core's `M-x accessibility-tree`
 all existed; only the adapter's answer was missing (#10, M7-03).  WebKit's
@@ -22,7 +22,7 @@ Three routes were considered for Chromium:
 
 1. **A CDP accessibility domain.**  `--remote-debugging-port` plus
    `Accessibility.getFullAXTree` would reach the tree, but this tree has no
-   DevTools endpoint (Section 3.6's devtools row is still a named refusal), and
+   DevTools endpoint (the engine capability matrix's devtools row is still a named refusal), and
    opening one on every view to read accessibility would hand every page a
    control channel, which is a security decision this task must not smuggle in.
 2. **The session's AT-SPI bus.**  Chromium's Linux ATK bridge can be forced on
@@ -73,7 +73,7 @@ Three routes were considered for Chromium:
   `source` (`at-spi` or `cef-ax`), because `Engine::accessibility_tree`'s
   contract is "the engine's own JSON text" and the core reports its size without
   re-rendering it.
-- Section 3.6's accessibility row and `EngineCapability::AccessibilityTree` are
+- The engine capability matrix's accessibility row and `EngineCapability::AccessibilityTree` are
   `yes` for Chromium with the real-browser check as evidence, and
   `anansi --capabilities` prints it.
 
@@ -126,12 +126,12 @@ reached prints a named skip and passes; the in-process assertions still run.
 
 ## Update notes
 
-- `docs/architecture.md` Section 3.6's accessibility row for Chromium is `yes`;
+- the accessibility row for Chromium in the engine capability matrix of `docs/architecture.md` is `yes`;
   `capabilities.rs` carries the real-browser check as its evidence.
 
 ## Amendment: devtools is no longer a refusal (ADR-086)
 
-When this ADR was written, Section 3.6's devtools row was still a named refusal,
+When this ADR was written, the engine capability matrix's devtools row was still a named refusal,
 so the CDP route above could not rely on a DevTools endpoint.  Since ADR-086,
 Chromium's devtools row is `yes`: `open_devtools` calls CEF's
 `CefBrowserHost::ShowDevTools` and waits for the native DevTools window.  The

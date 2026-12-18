@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! The Windows platform crate (README.md, Section 3.5; task M8-02).
+//! The Windows platform crate (README.md, the platform model and tiers; task M8-02).
 //!
 //! This is a *compile-checked stub*: it implements the portable
 //! [`anansi_platform::Platform`] trait with Windows's tier and service inventory,
@@ -28,7 +28,7 @@ use anansi_platform::{
 /// The name this crate answers to, in a report and in a sentence.
 pub const NAME: &str = "anansi-platform-windows";
 
-/// The platform's name, as the tier table spells it (README.md, Section 3.5).
+/// The platform's name, as the tier table spells it (README.md, the platform model and tiers).
 pub const PLATFORM: &str = "windows";
 
 /// The platform tier: Windows is tier 3.

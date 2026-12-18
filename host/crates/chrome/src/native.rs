@@ -3,13 +3,13 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! The native chrome backend: GTK 4 drawing the state (README.md, Sections 3.4 and 5.1;
+//! The native chrome backend: GTK 4 drawing the state (README.md, the chrome state and the modules;
 //! task M0-08).
 //!
-//! Section 3.4 puts the native backend in one row -- *"GTK 4 in the host window (Linux,
+//! The chrome state puts the native backend in one row -- *"GTK 4 in the host window (Linux,
 //! M1) | best IME/a11y, works with no engine loaded"* -- and there are two reasons the
 //! chrome is native at all when a page can be drawn by an engine: a browser window must
-//! appear and be usable before any engine has loaded anything (Section 1.2), and the
+//! appear and be usable before any engine has loaded anything (a session, concretely), and the
 //! platform's text stack is what gives a mode line real IME and accessibility without
 //! this tree writing either.  This module is that backend, and it is the *only*
 //! platform-facing code in this crate: everything above it deals in [`ChromeState`] and
@@ -28,7 +28,7 @@
 //! natural width capped, so it cannot set the window's minimum size.
 //!
 //! It draws *only* the state it is given.  There is no page content here (README.md,
-//! Section 5.1: the chrome modules must never draw page content), no hint badge, and
+//! The modules: the chrome modules must never draw page content), no hint badge, and
 //! nothing in this module decides which tab, buffer or URL is current: the state arrives
 //! complete and this backend's whole job is to show it.  A prompt is a title, its input,
 //! one row per candidate and an optional preview; the selected and marked rows are drawn
@@ -51,14 +51,14 @@
 //! This environment -- and any CI runner -- has no display, so GTK cannot initialise.
 //! [`NativeChrome::new`] returns [`ChromeError::ToolkitUnavailable`] with the toolkit's
 //! own sentence instead of panicking, which is the same discipline `platform-linux`
-//! applies to every service it does not have (README.md, Section 3.5: *"a missing
+//! applies to every service it does not have (README.md, the platform model and tiers: *"a missing
 //! service is a runtime error with a reason"*).  A caller therefore has two outcomes to
 //! handle and neither is a crash, and `tests/native.rs` asserts exactly that: it accepts
 //! "constructed" on a machine with a display and the named error on one without.
 //!
 //! What could **not** be verified here is drawing itself: with no display there is no
 //! frame, no shaping and no window to look at.  M0-08's screenshot-diff golden images
-//! (README.md, Section 9's chrome row) need a display and arrive with the machine that
+//! (README.md, the testing and CI chapter's chrome row) need a display and arrive with the machine that
 //! has one; the milestone's own evidence is the repaint counter, which needs no display
 //! at all.
 //!
@@ -67,7 +67,7 @@
 //! Portability is structural (invariant 12) and `chrome-*` is not on the portability
 //! lint's allow-list, so this module contains no `cfg` attribute of any kind.  It does not
 //! need one: GTK 4 is the chrome on every tier that has it, and where a platform has no
-//! GTK the chrome is the `page` backend (README.md, Sections 3.4, M10-03 and M11-03),
+//! GTK the chrome is the `page` backend (README.md, the chrome state, M10-03 and M11-03),
 //! which is a different backend in a different crate -- not a branch in this one.
 
 use std::cell::{Cell, RefCell};
@@ -645,7 +645,7 @@ impl NativeChrome {
         let window = gtk::Window::new();
         window.set_title(Some(WINDOW_TITLE));
         window.add_css_class(WINDOW);
-        // Header-less: the chrome draws no title bar of its own.  README.md, Section 3.4
+        // Header-less: the chrome draws no title bar of its own.  README.md, the chrome state
         // makes the chrome a *row of state*, and a decoration of our own would be a second
         // drawing of the same window's identity.
         window.set_decorated(false);
@@ -1513,7 +1513,7 @@ impl ChromeBackend for NativeChrome {
     fn render(&mut self, state: &ChromeState) -> Result<(), ChromeError> {
         // The whole state, and nothing but the state: the stylesheet the core
         // published (M3-06), then the strip, the mode line's spans and the echo
-        // area.  There is no page content in reach (README.md, Section 5.1).
+        // area.  There is no page content in reach (README.md, the modules).
         self.install_faces(state.faces());
         self.apply_layout(state.layout());
         self.show_tabs(state.tabs());
@@ -1551,7 +1551,7 @@ impl ChromeBackend for NativeChrome {
 
 /// The native backend's capability set: everything a GTK 4 text widget has.
 ///
-/// All three are yeses, and they are the yeses Section 3.4 names as the native backend's
+/// All three are yeses, and they are the yeses the chrome state names as the native backend's
 /// whole reason ("best IME/a11y"): GTK shapes text with Pango, receives input methods
 /// through the platform's IM context, and exports every widget to the platform's
 /// accessibility tree as a `GtkLabel` and not as a canvas.

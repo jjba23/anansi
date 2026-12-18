@@ -130,7 +130,7 @@ browser to test the host.
 Chromium is the opposite case, and its `no` is a fact about the adapter and not
 an opinion about CEF: the chromium adapter applies a content rule after the load
 (ADR-059) and has no document-start path, so answering `yes` would be a claim with
-no mechanism behind it.  It answers `Preload` `no`, its Section 3.6 row stays
+no mechanism behind it.  It answers `Preload` `no`, the engine capability matrix stays
 `no`, and a `document-start` rule on Chromium is refused with the reason it has
 had since v0.43.0.  The mock saying yes is not the tree claiming Chromium can:
 they are two adapters with two honest answers, and the capability exists so that
@@ -143,7 +143,7 @@ the difference can be said.
   video, accessibility-tree, permissions, devtools, proxy, storage.  An engine's
   capability report gains a `preload` field, and a caller can read it the way it
   reads the other fourteen.
-- **Section 3.6's `evaluate script, preload scripts` row splits by engine.**
+- **the engine capability matrix's `evaluate script, preload scripts` row splits by engine.**
   WebKit's is `yes`, on the evidence of the probe's preload check; Chromium's
   stays `no`, with the reason it always gave.
 - **A refusal is still a refusal.**  The host's behaviour for an engine without

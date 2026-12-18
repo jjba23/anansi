@@ -3,13 +3,12 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! The milestone's proof (README.md, Section 11, M0-05): *"Done when a fake engine can be
+//! The milestone's proof (README.md, the roadmap, M0-05): *"Done when a fake engine can be
 //! presented by both and the harness reports their capability sets."*
 //!
 //! Everything here goes through `Box<dyn ViewBackend>`, not through `NativeBackend`,
 //! `TextureBackend` or `FrameBackend` by name, because that is the claim being tested: the
-//! host holds the trait object and a capability set and nothing else (README.md, Section
-//! 3.3).  A test that called a backend's inherent methods would prove one backend; this one
+//! host holds the trait object and a capability set and nothing else (README.md, the display backends).  A test that called a backend's inherent methods would prove one backend; this one
 //! drives the set and asserts what they agree about and what they differ about.
 //!
 //! The five things asserted, in the order the milestone asks for them:
@@ -29,7 +28,7 @@
 //! is part of what the milestone asks for, not a debugging aid.
 //!
 //! The harness lives in `view-native` because it has to name every backend and this is the
-//! default one (README.md, Section 3.3); `view-texture` and `view-frame` depend on nothing
+//! default one (README.md, the display backends); `view-texture` and `view-frame` depend on nothing
 //! of this crate's (each depends on `anansi-view` alone), so the set does not cycle.
 
 use std::cell::RefCell;
@@ -102,7 +101,7 @@ impl Harness {
 
     /// Every backend, each with its own recorder.
     ///
-    /// The list is the tree's display paths (README.md, Section 3.3): a child view, a
+    /// The list is the tree's display paths (README.md, the display backends): a child view, a
     /// composited texture and a serialised screen.  A backend added to the tree belongs
     /// here, and a test that looped over this list would then cover it too.
     fn all() -> Vec<Self> {
@@ -116,7 +115,7 @@ impl Harness {
     /// Attach `engine` to [`view`] and hand back the control-plane handle.
     ///
     /// The handle is the mock's second handle on the same engine: the backend owns the
-    /// engine, and navigating is the control plane's job (README.md, Section 3.1), so the
+    /// engine, and navigating is the control plane's job (README.md, the three planes), so the
     /// test navigates through its own handle and the engine answers inside the backend.
     fn attach(&mut self, engine: MockEngine) -> MockEngine {
         let control = engine.clone();

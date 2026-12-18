@@ -70,7 +70,7 @@
              (gnu packages sqlite)
              (gnu packages webkit))
 
-;; The pinned siblings (README.md, Section 11, task M4-01; Section 18).
+;; The pinned siblings (README.md, the roadmap, task M4-01; the sibling rules).
 ;; `lenkesamler' and `araneola' are consumed from a checkout at these tags, not
 ;; vendored; `siblings/pins.scm' is the truth, `maak siblings' compares the two,
 ;; and this define is what makes the pins visible here rather than only in a
@@ -96,7 +96,7 @@
 (define-public anansi
   (package
     (name "anansi")
-    (version "1.1.16")
+    (version "1.1.17")
     (source
      (local-file %source-dir
                  #:recursive? #t

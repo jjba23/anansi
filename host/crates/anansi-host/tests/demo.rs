@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! `maak demo`, asserted (README.md, Sections 1.2 and 11; tasks M0-02, M0-07, M1-06).
+//! `maak demo`, asserted (README.md, a session, concretely and the roadmap; tasks M0-02, M0-07, M1-06).
 //!
 //! The demo is the whole pipeline in one process tree: the real launcher starts the
 //! real host and the real core, the host attaches a real view to a real display
@@ -22,7 +22,7 @@
 //!   M0-08's test states for the chrome;
 //! - the session ended by itself, with the `quit` command, and exited 0.
 //!
-//! A machine whose Guile cannot load the core skips with a named reason, as Section 9
+//! A machine whose Guile cannot load the core skips with a named reason, as the testing and CI chapter
 //! requires, rather than failing as though the pipeline were broken.
 
 use std::path::{Path, PathBuf};
@@ -178,7 +178,7 @@ async fn the_demo_opens_a_page_reports_its_title_and_quits() {
         "the command is the navigation the core asked for, got {commanded:?}"
     );
 
-    // 4. The four events, in the protocol's order (Section 5.3).
+    // 4. The four events, in the protocol's order (the IPC).
     expect_line(&mut lines, &mut seen, "view.load-changed v1 started").await;
     expect_line(&mut lines, &mut seen, "view.url-changed v1").await;
     let title = expect_line(&mut lines, &mut seen, "view.title-changed v1").await;

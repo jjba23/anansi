@@ -5,7 +5,7 @@
 
 ;; The value every transport failure is: a kind the caller can switch on, one
 ;; sentence for a human, and the detail behind it when the failing side had one
-;; (Section 3.6: an unsupported thing fails with a named reason, never a silent
+;; (the engine capability matrix: an unsupported thing fails with a named reason, never a silent
 ;; no-op).
 ;;
 ;; It lives outside `(anansi ipc)' because a command may need to *recognise*
@@ -74,7 +74,7 @@ a bare code."
 The reason is the underlying fact: the operating system's error text, the
 capability the engine was missing, or the line that was not JSON.  It is
 optional in the schema and optional here, because whether there is anything more
-to say is the failing side's decision (Section 6.5), and inventing a reason
+to say is the failing side's decision (the failure model), and inventing a reason
 would be worse than reporting none."
   (%ipc-error-reason error))
 

@@ -161,7 +161,7 @@ of it.  Two facts about this tree bound the answer:
   Adding the host's 16 ms tick before the wire call gives roughly 50 ms p95 for
   the host-to-paint part; the core's keymap and command routing stay outside the
   sample, as the artifact's gap list says.  The rows are gated as
-  `webkit-native-scenarios`; the full table is in `docs/quality.md` Section 7.5.
+  `webkit-native-scenarios`; the full table is in `docs/quality.md` the gates.
 - **A pane-hosted view's accessibility export is found by its pane's label.**  Off
   screen a view's window carries the name `anansi webkit view <n>`, and
   `accessibility_tree` walks the AT-SPI bus to it (ADR-067).  In the chrome

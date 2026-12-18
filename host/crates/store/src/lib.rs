@@ -4,7 +4,7 @@
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 //! The derived index: anansi's trees, written to SQLite so they can be searched
-//! (README.md, Section 4.5; task M4-03).
+//! (README.md, the trees; task M4-03).
 //!
 //! # What this crate is, and what it is not
 //!
@@ -27,7 +27,7 @@
 //!
 //! # The shape
 //!
-//! One table per tree, exactly the columns `docs/core.md` Section 4.5 names,
+//! One table per tree, exactly the columns `docs/core.md` the trees name,
 //! plus one FTS5 table over the titles and URLs of the visits:
 //!
 //! ```sql

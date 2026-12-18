@@ -10,7 +10,7 @@
 //! answers "which crate implements it here".  The answer is a *build* decision --
 //! a cargo feature, chosen once where the host names its dependencies -- and not a
 //! conditional in the code that uses the platform.  That is invariant 12 of
-//! README.md, Section 2, taken literally: the portability lint reads `cfg(...)`
+//! README.md, the invariants, taken literally: the portability lint reads `cfg(...)`
 //! for an operating system and would fail on `#[cfg(target_os = "…")]` here, and
 //! a feature is not an operating system.  `platform-linux` is the default, which
 //! is the tier 1.0 ships on; the macOS (M10) and Windows (M11) ports flip the

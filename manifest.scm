@@ -46,7 +46,7 @@
              ((jointhefreeworld packages guile)
               #:select (guile-veritas)))
 
-;; The pinned siblings (README.md, Section 11, task M4-01; Section 18).
+;; The pinned siblings (README.md, the roadmap, task M4-01; the sibling rules).
 ;; `lenkesamler' and `araneola' are checkout pins, not manifest inputs: the core
 ;; loads them from `siblings/checkouts/' at the tag named here, and `maak
 ;; siblings' is the check that this file, `guix.scm' and `flake.nix' agree with
@@ -72,7 +72,7 @@
        ;; pinned channel carries 4.22; a distribution's 4.16 is too old, and a
        ;; runtime library on its own is never enough.  `maak demo` builds the
        ;; window's binary too, so this is a requirement of the shell and not only
-       ;; of `maak window` (README.md, Section 3).
+       ;; of `maak window` (README.md, the architecture).
        gtk
 
        ;; `gdk-pixbuf-2.0.pc' reaches `liblzma' through libtiff, and a shell

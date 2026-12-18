@@ -1,5 +1,4 @@
-;; anansi -- the pages the browser shows about itself (README.md, Section
-;; 4.2; task M1-04).
+;; anansi -- the pages the browser shows about itself (README.md, the object model; task M1-04).
 ;;
 ;; A page is an SXML document and nothing else: a list whose head is an element
 ;; and whose tail is its children, exactly as `(sxml simple)' reads one.  The

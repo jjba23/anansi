@@ -8,7 +8,7 @@
 //! `cef-probe --stop-only` is the code that stops a load in progress, but that
 //! binary links libcef, so a machine without a distribution cannot even reach
 //! its `ANANSI_CEF` check.  This entry point is plain `std`: it checks the
-//! variable first, prints the named skip README.md Section 9 asks for, and only
+//! variable first, prints the named skip README.md the testing and CI chapter asks for, and only
 //! then starts its sibling probe.  `maak cef-stop` builds and runs this entry
 //! point; `maak cef` runs the full probe.
 

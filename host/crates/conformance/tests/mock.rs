@@ -7,7 +7,7 @@
 //!
 //! The scripted double is not an engine a user would recognise, and that is why it is
 //! the right subject for a conformance suite: it has no browser, no display, no
-//! network, no clock and no thread (README.md, Section 9), so a green run here is a
+//! network, no clock and no thread (README.md, the testing and CI chapter), so a green run here is a
 //! claim about the *contract* and nothing else.  Every other engine's test file is the
 //! same three lines -- build a [`Driver`], call [`anansi_conformance::run`], print
 //! the report -- which is what makes the Chromium half of M1-06 a driver and not a

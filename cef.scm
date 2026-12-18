@@ -3,7 +3,7 @@
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; Chromium ships with anansi (README.md, Section 1.1), and the runtime it
+;; Chromium ships with anansi (README.md, the engine portfolio), and the runtime it
 ;; ships is a pinned CEF distribution (ADR-041): one archive, one checksum, the
 ;; helper binaries and their resources.  Until v1.1.13 the only way to have it
 ;; was `maak cef-fetch', which filled a developer cache under ~/.cache/anansi/cef

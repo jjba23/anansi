@@ -84,7 +84,7 @@ pub enum Action {
     Doctor,
     /// Print the engine report (M6-03).
     Engines,
-    /// Print Section 3.6's engine capability matrix (M6-01).
+    /// Print the engine capability matrix (M6-01).
     Capabilities,
     /// Crawl one site into an outline and a sitemap (M6-06).  The job child.
     Crawl {
@@ -156,7 +156,7 @@ usage: anansi [--config FILE]
   --version                print the core's version and the pinned siblings
   --doctor                 print the host's platform and capability report (JSON)
   --engines                print which engines this build can drive (JSON)
-  --capabilities           print Section 3.6's engine capability matrix (JSON)
+  --capabilities           print the engine capability matrix (JSON)
   check-bookmarks          check every link the bookmarks file holds (a job child)
   crawl                    crawl one site into an outline and a sitemap (a job child)
   --sitemap-first          read robots.txt for the site's sitemap and offer its

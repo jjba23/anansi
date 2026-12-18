@@ -4,7 +4,7 @@
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 ;; The spec of the pane: a buffer, a focus, a scroll anchor and -- since M1-01 --
-;; the engine view that draws it (README.md, Section 4.2).  What is proved here is
+;; the engine view that draws it (README.md, the object model).  What is proved here is
 ;; that the smallest useful window is a value: it starts showing nothing, it can be
 ;; pointed at a buffer and back at nothing, its focus is the core's to move, its
 ;; anchor is a whole number of pixels rather than whatever a caller had, and its
@@ -89,7 +89,7 @@
         (assert-true (eq? buffer (window-buffer first))
           #:name "both panes hold the buffer itself, not a copy of it")
         (assert-true (eq? buffer (window-buffer second))
-          #:name "which is what Section 4.6 allows: one buffer, several windows")
+          #:name "which is what the tabs allow: one buffer, several windows")
         (assert-equal #:expect '("v1" "v2")
           #:got (list (window-view first) (window-view second))
           #:name "each pane holds its own view handle")

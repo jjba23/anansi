@@ -4,9 +4,9 @@
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 ;; The visit tree as one file: the versioned s-expression, written atomically and
-;; read with its digest checked (README.md, Sections 4.5 and 11, task M4-02).
+;; read with its digest checked (README.md, the trees and the roadmap, task M4-02).
 ;;
-;; Section 4.5's rule 1 says the canonical form of a tree is a versioned
+;; The trees' rule 1 says the canonical form of a tree is a versioned
 ;; adjacency list, and rule 3 says the core is its one writer.  This module is
 ;; that writer and reader, and nothing else: `(anansi history)' owns what a visit
 ;; means and `(anansi tree)' owns the links; here a tree becomes a file and a file
@@ -79,7 +79,7 @@
   "Return the history file version this module writes and reads.
 
 The number is in the envelope and in every report; version 1 is the adjacency
-list Section 4.5 documents, and a file with another number is refused by name
+list the trees document, and a file with another number is refused by name
 because this build cannot know what it holds.
 
 @example
@@ -143,7 +143,7 @@ writer is the only thing that decides how it is spelled.
   (string-append
    ";; anansi history -- version " (number->string %version) ".\n"
    ";;\n"
-   ";; The visit tree (README.md, Section 4.5).  The file is one s-expression:\n"
+   ";; The visit tree (README.md, the trees).  The file is one s-expression:\n"
    ";; an envelope with a version, a digest of the tree's text, and the tree.\n"
    ";; A reader refuses a file whose digest does not match its text, so a torn\n"
    ";; write is not loaded as a shorter history.\n"

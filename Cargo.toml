@@ -6,7 +6,7 @@
 
 # The workspace is the host side alone.  The Guile core in `core/` is not a
 # crate and is never built by cargo: it is a Guile 3 package that the host
-# launches as its own process (README.md, Section 3.2).  `protocol/` is data
+# launches as its own process (README.md, the processes).  `protocol/` is data
 # both sides read, so it is not a crate either.
 #
 # Crates are found by the glob below rather than listed one by one: a milestone
@@ -21,6 +21,11 @@ members = ["host/crates/*"]
 # The version of this checkout, and the only one: the git tag says it too, and a
 # test compares the two rather than keeping a second copy.  The tree is still
 # experimenting, so every number here but 1.0.0 is an experimental snapshot --
+# 1.1.17 shows the film in the README again (an animated GIF linking the MP4;
+# GitHub strips a raw <video>) and drops the section numbering: the 46 numbered
+# headings are unnumbered and every "Section N.M" citation names the heading
+# (ADR-092).
+#
 # 1.1.16 converts every document to Markdown (ADR-091): the chapters under
 # docs/, the ADR index, the generated API reference and the fixture and golden
 # notes are .md, a link's text is the document's title rather than its file
@@ -79,7 +84,7 @@ members = ["host/crates/*"]
 # 1.1.8 closes M7-03 (#10): Chromium's page accessibility tree is CEF's
 # windowless accessibility handler -- the adapter applies Chromium's AXTreeUpdate
 # stream to a per-view tree and exports it as JSON -- and the chrome's smoke test
-# walks the accessibility bus like a real screen reader.  Section 3.6's
+# walks the accessibility bus like a real screen reader.  The engine capability matrix's
 # accessibility row is yes for both engines and the real-browser check requires a
 # heading, a link and a button by role and name.  It also starts M12 (#21) as an
 # opt-in experiment: `anansi-engine-servo` drives libservo 0.9 on a software
@@ -114,7 +119,7 @@ members = ["host/crates/*"]
 # accent colour, theme and which-key rows.
 #
 # 1.1.1 is a documentation pass: no code changed.  A scan of every document
-# against the tree and the reports they describe fixed the Section 3.6 matrix rows
+# against the tree and the reports they describe fixed the engine capability matrix rows
 # that contradicted the adapters' own --capabilities answers, added the ADR index
 # (docs/adr/README.md) with the numbering gaps explained, rebuilt the repository
 # layout and the process diagram from the real tree, documented the engine-control
@@ -198,13 +203,13 @@ members = ["host/crates/*"]
 # bus for assistive technology, so the adapter reads the tree from there -- the
 # registry's applications, this process's own root, the view's window, and the node
 # the web content process serves -- and `Engine::accessibility_tree` answers it as
-# JSON (ADR-067).  `EngineCapability::AccessibilityTree` and Section 3.6's
+# JSON (ADR-067).  `EngineCapability::AccessibilityTree` and the engine capability matrix's
 # accessibility row for WebKit are yes, the probe requires a heading, a link and a
 # button by role and name, and the core is unchanged.  0.45.0 added a headless PDF
 # writer to the WebKit adapter (M9-05): `print_pdf`
 # drives `WebKitPrintOperation::print()` to GTK's "Print to File" backend, so a
 # `save-page` of kind pdf writes a real `%PDF-` file with no dialog (ADR-066), and
-# Section 3.6's print row for WebKit is yes.  0.44.0 continued M9 by closing the first named WebKit gaps: developer tools
+# The engine capability matrix's print row for WebKit is yes.  0.44.0 continued M9 by closing the first named WebKit gaps: developer tools
 # (WebKitWebInspector), a tested permission prompt (getUserMedia deny/allow),
 # download cancellation, WebKitGTK version probing in `--doctor`/`--engines`, an
 # engine choice for `maak browse`/`maak window`, and document-start preloads through
@@ -216,7 +221,7 @@ members = ["host/crates/*"]
 # `Engine` contract over WebKitGTK 6.0 behind a `webkit-runtime` feature (ADR-064),
 # `Bitmap` moves to `anansi-view` so the host is engine-agnostic about pixels, the
 # host answers `ANANSI_ENGINE=webkit`, `--engines`/`--capabilities` report WebKit's
-# availability and Section 3.6 rows, and `maak webkit`, `maak webkit-probe` and
+# availability and the engine capability matrix, and `maak webkit`, `maak webkit-probe` and
 # `maak conformance-webkit` drive it.  WebKitGTK is a system library and never a
 # build requirement of the gate.
 # 0.42.0 finishes M8 with packaging: a Guix package (`guix.scm`) and a Nix
@@ -295,7 +300,7 @@ members = ["host/crates/*"]
 # by name; and the report answers nine rows yes, one negotiated and four no.
 # 0.25.0 closed M6-01's download and print/PDF/screenshot rows: a real page
 # downloads two files and cancels a slow one, and `M-x save-page` writes a PDF or
-# a BMP through the host's `view.command`.  0.24.0 started M6-01: Section 3.6's
+# a BMP through the host's `view.command`.  0.24.0 started M6-01: the engine capability matrix's
 # fourteen engine rows each have a test and a named answer, `anansi
 # --capabilities` prints the matrix with evidence, and the report keeps the
 # adapter's declarations separate from whether this build can drive it.  0.23.1
@@ -324,7 +329,7 @@ members = ["host/crates/*"]
 # view has its own request context and proxy, and block, upgrade and redirect
 # rules are applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-version = "1.1.16"
+version = "1.1.17"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"
@@ -358,7 +363,7 @@ url = "2"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
 
 # The IPC transport is async because the host's IPC server is (README.md,
-# Section 5.2): a request waits with a deadline instead of blocking a thread, and
+# The concurrency): a request waits with a deadline instead of blocking a thread, and
 # a view backend's events can be handed in from another task.  The features are
 # named here rather than per crate so that two crates cannot compile two
 # different tokio configurations: `net` for the socket, `io-util` for the framing,

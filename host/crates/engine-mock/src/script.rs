@@ -7,8 +7,7 @@
 //!
 //! A script is the whole of the double's knowledge -- a list of pages keyed by URL and a
 //! list of answers keyed by the script it was asked to evaluate -- and nothing else.  It
-//! has no HTML in it, no stylesheet, no network and no clock, because README.md, Section
-//! 9 forbids exactly those: *"The fake renderer is a test double with scripted
+//! has no HTML in it, no stylesheet, no network and no clock, because README.md, the testing and CI chapter forbids exactly those: *"The fake renderer is a test double with scripted
 //! URL/title/events; it never grows an HTML parser."*  A URL the script does not know is
 //! therefore not an error in the double, it is a scenario: the load fails with a sentence
 //! that says the script had nothing to say, which is what a test of the failure path
@@ -46,7 +45,7 @@ impl Page {
     /// A page at `url` that fails to load, with the engine's `reason`.
     ///
     /// It exists because the failure path is the one a browser has to handle most
-    /// carefully (README.md, Section 6.5): a test that could only script successes would
+    /// carefully (README.md, the failure model): a test that could only script successes would
     /// never exercise a `view.load-changed` with an error in it.
     #[must_use]
     pub fn failing(url: impl Into<String>, reason: impl Into<String>) -> Self {

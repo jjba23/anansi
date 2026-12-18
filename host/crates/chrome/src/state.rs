@@ -13,11 +13,11 @@
 //!
 //! # Why spans and not strings
 //!
-//! A mode line is *"a row of text and spans"* (README.md, Section 3.4) because the parts
+//! A mode line is *"a row of text and spans"* (README.md, the chrome state) because the parts
 //! of it are styled differently: a URL is shown as a URL, a title as a title, a load
 //! state as a state.  A single formatted string would push that decision into whichever
 //! backend formatted it, and two backends would then disagree about the same state --
-//! which is exactly the "same state, different renderers" that Section 1.3 allows, but
+//! which is exactly the "same state, different renderers" that the non-goals allow, but
 //! only for *pixels*, not for what the state says.  So the state names the
 //! [`SpanRole`] and the backend decides what a role looks like.
 //!
@@ -121,7 +121,7 @@ impl fmt::Display for SpanRole {
 ///
 /// The text is stored exactly as it was given: a span does not trim, elide, wrap or
 /// quote, because those are drawing decisions and a backend makes them once (README.md,
-/// Section 1.3: "same state, different renderers").
+/// the non-goals: "same state, different renderers").
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Span {
     role: SpanRole,
@@ -1095,7 +1095,7 @@ impl ChromeState {
     /// echoed.
     ///
     /// This is M0-08's constructor: the three facts the host has from the engine's
-    /// `view.*` events (README.md, Section 5.3), turned into a mode line in one place.
+    /// `view.*` events (README.md, the IPC), turned into a mode line in one place.
     /// The echo area is built empty; a caller that has a message uses
     /// [`ChromeState::with_message`] or [`ChromeState::with_error`], and a caller with a
     /// partly built chrome uses [`ChromeState::from_parts`].

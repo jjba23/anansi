@@ -12,7 +12,7 @@
 //! `Child` would prove the supervisor agrees with the test's idea of one.
 //!
 //! The children are `sh -c`, which is POSIX; the tree's first platform is Linux
-//! (README.md, Section 11) and the tests name that rather than pretending.
+//! (README.md, the roadmap) and the tests name that rather than pretending.
 
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 

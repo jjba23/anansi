@@ -1,15 +1,15 @@
 # anansi — The host (Rust) and the engine layer
 
-*Sections 5-6 of the anansi spec*
+*the host and the engine layer of the anansi spec*
 
-> This is part of the anansi spec, whose entry point is [the README](../README.md).  Section
-> numbers are stable and are what the source tree cites (a comment that says
-> "README.md, Section 5.3" means the IPC subsection, wherever this file is); the
-> documentation map in the README says which file holds which section.
+> This is part of the anansi spec, whose entry point is [the README](../README.md).  The
+> documentation map in the README says which chapter holds what; when the source
+> names a chapter's heading -- "the IPC", "the object model" -- it means that
+> chapter, wherever it now lives.
 
-# 5. The host (Rust)
+# The host (Rust)
 
-## 5.1 Modules
+## Modules
 
 | Module | Owns | Must never |
 | --- | --- | --- |
@@ -30,7 +30,7 @@
 | `downloads` (`anansi-host` module) | the download table: the safe name and directory, the two events, and the opener `download.open`/`download.reveal` run | write the file (the engine does), or decide what a download means |
 | `guile-safe` | audited libguile boundary (config tooling, tests, future embedding) | store `Scm` in a Rust struct |
 
-## 5.2 Concurrency
+## Concurrency
 
 - `native` and `texture` backends use the platform event loop and GPU
   surface; they share host state and the command path.
@@ -53,7 +53,7 @@
   control socket today.  Servo runs behind its own crate boundary or helper
   process.
 
-## 5.3 IPC
+## IPC
 
 The port contract a chrome window on another platform implements -- the window
 state line, the window's own lines, the page surface and (for a port that
@@ -224,8 +224,7 @@ has its adapter.  A request naming another engine is answered
 `capability-missing`, with both engines in the sentence and the requested one in
 the reason: the host owns the adapter it attaches, but it never substitutes one
 silently, because the core records the engine in the buffer and a buffer that
-names an engine which is not rendering it is the silent approximation Section
-3.6 refuses.  A name outside the engine enum is `malformed` before any adapter
+names an engine which is not rendering it is the silent approximation the engine capability matrix refuses.  A name outside the engine enum is `malformed` before any adapter
 is considered, because it is not an engine this protocol can record at all.  Switching a buffer to an engine the running
 host does not drive is therefore a named refusal that leaves the buffer and its
 views untouched (M1-05); a host that gains a second adapter answers by switching.
@@ -282,7 +281,7 @@ mode `0600` as `client.token`.  In v0 it spawns both, waits for the socket to ap
 consuming it, and on `SIGINT`/`SIGTERM` it stops both children, removes the socket
 and exits 0; if a child leaves on its own first, the other gets a second to go
 and the launcher exits with that child's code.  The restart policy of
-Section 6.5 belongs to a later task, and until it exists a launcher that cannot
+the failure model belongs to a later task, and until it exists a launcher that cannot
 start its children says which one failed and exits non-zero.
 
 The wire format is not only a document: =cargo test -p anansi-ipc --test
@@ -290,7 +289,7 @@ socat= drives a real `socat` process through a handshake, a `view.create`, an
 unknown method and a `quit`, and the gate prints the transcript it recorded.  A
 machine without `socat` skips exactly that test and says why.
 
-## 5.4 Key routing and the compiled keymap
+## Key routing and the compiled keymap
 
 The core owns keymaps and pushes a compiled snapshot on every change, before its
 first request:
@@ -382,7 +381,7 @@ sends to the core in every mode; it does so as the `escape` command, which
 returns the session to normal.  A mode change arrives as the next
 `keymap.changed` snapshot, `mode` included, so the host needs no branch for it.  A
 snapshot whose mode is `insert` or `passthrough` carries no bindings, prefixes or
-passthrough list: Section 5.4 gives those modes the page's keyboard, and routing
+passthrough list: the key routing gives those modes the page's keyboard, and routing
 a browser binding there would take a letter a person is typing.
 
 This is how an Emacs-like single-key browser stays fast: typing, scrolling
@@ -417,11 +416,11 @@ rendered span changes: a title, an address, a load state, a focus change, a tab
 switch, or a mode enabled or disabled (ADR-051).  The echo area travels the same
 way as `chrome.rows`, one string per row, and the host writes neither.
 
-# 6. The engine layer
+# The engine layer
 
-## 6.1 The renderer interface
+## The renderer interface
 
-One engine-neutral protocol with per-engine capability flags (Section 3.6),
+One engine-neutral protocol with per-engine capability flags (the engine capability matrix),
 expressed in host terms and surfaced in Scheme as generics:
 `create-view`, `destroy-view`, `navigate`, `reload`, `stop`, `back`,
 `forward`, `evaluate`, `add-preload-script`, `inject-css`, `find`, `zoom`,
@@ -498,7 +497,7 @@ multi-kind prompt and resets CEF's content setting before the next visit or
 reload so a profile answer cannot bypass the core; WebKit queues a
 `WebKitPermissionRequest` and resolves it through `apply_permission`.
 
-## 6.2 Chromium (required, M0)
+## Chromium (required, M0)
 
 - **Embedding**: CEF on Linux, macOS and Windows; WebView2 is an optional
   Windows alternative decided in the M11 spike.  CEF bundles Chromium, so the
@@ -530,7 +529,7 @@ reload so a profile answer cannot bypass the core; WebKit queues a
   before it loads the library (M6-03).  `anansi --doctor`, `anansi --engines`
   and `anansi --capabilities` forward the host's flags and exit status; the
   host owns the reports, and the launcher knows where the host is.
-  `--capabilities` prints Section 3.6's rows with evidence for each answer, not
+  `--capabilities` prints the engine capability matrix's rows with evidence for each answer, not
   a second availability probe.  All three adapters answer rows in this tree
   (Chromium, WebKit and the experimental Servo of §6.4); an engine with no
   adapter would be absent whatever its variable names and have no capability rows.
@@ -538,7 +537,7 @@ reload so a profile answer cannot bypass the core; WebKit queues a
   native child view first, measure both in M0, and pick per platform from
   measurement (issue #27 tracks that question).
 
-## 6.3 WebKit (M9 Linux, M10 macOS)
+## WebKit (M9 Linux, M10 macOS)
 
 - **Embedding** (ADR-064, M9-01's decision): an in-process WebKitGTK 6.0
   `WebKitWebView` on GTK 4, owned by the host on its main thread, one view per
@@ -683,14 +682,14 @@ reload so a profile answer cannot bypass the core; WebKit queues a
 - **Fallback**: if WebKit cannot be built or packaged, `--engines` says so and
   nothing else changes.  WebKit is never a build requirement.
 
-## 6.4 Servo (M12, experimental)
+## Servo (M12, experimental)
 
 - Embeddable Rust engine (`libservo`: LibWeb, LibJS, WebRender) that proves
   the renderer seam with something that is neither Chromium nor WebKit.  Its
   first slice lands in `v1.1.8` as an opt-in experiment (ADR-082).
 - **The crate and its feature**: `host/crates/engine-servo`, package
   `anansi-engine-servo`, behind `servo-runtime` (off by default, so `maak ci`
-  compiles no libservo).  The always-compiled half is its Section 3.6 audit and
+  compiles no libservo).  The always-compiled half is its engine capability matrix audit and
   the named absence `UNAVAILABLE_REASON`; `version()` is the pin, because
   libservo has no version call.  The dependency is pinned exactly:
   `servo = "=0.9.0"`, with `default-features = false` and only `aws-lc-rs`,
@@ -727,7 +726,7 @@ reload so a profile answer cannot bypass the core; WebKit queues a
   native find are the next slice), keep it a lab engine if not, and say which in
   `--engines`.  Removing the crate and its feature leaves the browser intact.
 
-## 6.5 Failure model
+## Failure model
 
 | Failure | Detection | Recovery |
 | --- | --- | --- |
@@ -742,7 +741,7 @@ The launcher owns the restart policy (backoff, max attempts, safe mode
 without user config).  Every failure is visible in `*Messages*` and the
 status area.
 
-## 6.6 Engine build presets
+## Engine build presets
 
 Every engine in the previous three sections is a feature of `anansi-host`, off by
 default: `cef-runtime`, `webkit-runtime` and `servo-runtime`.  The host names one

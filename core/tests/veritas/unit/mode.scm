@@ -3,7 +3,7 @@
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; The spec of M3-01's value half (README.md, Section 4.2; task M3-01).
+;; The spec of M3-01's value half (README.md, the object model; task M3-01).
 ;;
 ;; The task's *done when* is one sentence: "two modes claiming one key resolve by
 ;; priority and the conflict is reported".  That sentence is two claims, and each
@@ -14,7 +14,7 @@
 ;; highest: a higher mode beats a lower one, a mode beats the scheme, an equal
 ;; priority is broken by enable order, and the same command in two layers is
 ;; agreement rather than a conflict.  The prefix rule is the sharp edge: the host
-;; routes one sequence at a time (Section 5.4), so a mode that binds `C-x` drops
+;; routes one sequence at a time (the key routing), so a mode that binds `C-x` drops
 ;; the scheme's `C-x C-f`, and the composed map must never hold both.
 ;;
 ;; Second, *the conflict is a value*.  A conflict names the sequence, the winner,

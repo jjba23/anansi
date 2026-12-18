@@ -5,7 +5,7 @@
 
 ;; Discovery, as a thing the gate can fail.
 ;;
-;; README.md Section 4.9 asks for two promises with tests: item 4, *every
+;; README.md the hackability contract asks for two promises with tests: item 4, *every
 ;; command is in `M-x` and a command without a docstring fails the docs gate*, and
 ;; item 10, *docstrings generate the manual and the API reference.*  A promise
 ;; nobody checks is a promise that holds until the first hurried commit, so this
@@ -36,7 +36,7 @@
 ;;    drift from the first.
 ;;
 ;; What this program is *not*: it does not parse source text, generate the manual,
-;; or judge whether a sentence is true.  Parsing deliberately absent: Section 4.4
+;; or judge whether a sentence is true.  Parsing deliberately absent: the configuration
 ;; says the running image is the documentation, and a gate that read the source
 ;; would be able to pass a tree that does not load.
 
@@ -99,7 +99,7 @@
 
 ;; ====== Item 10's other half: the reference is generated, and it is checked ======
 
-;; `docs/api.md` is the API reference README.md Section 4.9 item 10 names: the
+;; `docs/api.md` is the API reference README.md the hackability contract item 10 names: the
 ;; docstrings, from the live module, as a file a reader can open beside the
 ;; manual.  It is generated rather than written, so it cannot drift from the
 ;; docstrings -- and the gate compares the file with what the generator produces
@@ -161,7 +161,7 @@
    "\n"
    "This is the public Scheme surface, generated from the running `(anansi api)`\n"
    "module: every name it exports and the docstring the live image holds for it\n"
-   "(README.md, Section 4.9, item 10).  Do not edit it by hand: `maak api-docs`\n"
+   "(README.md, the hackability contract, item 10).  Do not edit it by hand: `maak api-docs`\n"
    "rewrites it, and `maak docs` fails when the file and the live module disagree.\n"
    "\n"))
 
@@ -207,7 +207,7 @@
 
 ;; ====== Every command is in the manual ======
 
-;; README.md Section 4.9 item 4 promises that every command is in `M-x' *and*
+;; README.md the hackability contract item 4 promises that every command is in `M-x' *and*
 ;; in the manual; the docs gate already checks the first, and this is the
 ;; second: each command's name appears somewhere in `docs/manual.md'.  It is a
 ;; name-presence check, not a parse of the prose: a command the manual never
@@ -235,7 +235,7 @@
 (define %finding-summary
   (string-append
    "~%~a command finding(s), ~a undocumented export(s), ~a manual gap(s)"
-   " and ~a reference finding(s) (README.md, Section 4.9, items 4 and 10)~%"))
+   " and ~a reference finding(s) (README.md, the hackability contract, items 4 and 10)~%"))
 
 (define %success-summary
   (string-append

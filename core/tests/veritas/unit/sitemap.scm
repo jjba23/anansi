@@ -1,5 +1,5 @@
 ;; anansi -- a site's sitemap read before its crawl, spec for `(anansi sitemap)'
-;; (README.md, Sections 4.3 and 11, task M6-07)
+;; (README.md, the event loop and the roadmap, task M6-07)
 ;;
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>

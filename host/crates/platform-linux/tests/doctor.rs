@@ -9,7 +9,7 @@
 //! report *serialises*: M0-09's exit criterion is "a JSON report is asserted by a
 //! test", so the test serialises it and reads it back as a value, not as a struct
 //! the test itself built.  Second, that it *contains* what the design says the
-//! doctor reports (README.md, Section 3.5): the tier, the resolved paths, and
+//! doctor reports (README.md, the platform model and tiers): the tier, the resolved paths, and
 //! every service with its reason.  Third, that the reasons in the report are the
 //! reasons the services themselves return -- a report assembled from a second table
 //! could claim anything, and the interesting failure is the one where the two

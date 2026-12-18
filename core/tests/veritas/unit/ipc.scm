@@ -9,7 +9,7 @@
 ;; The properties are proved against a fake host rather than against a mock of
 ;; the module, because what is tested *is* the conversation: a real Unix domain
 ;; socket, a real handshake line, real bytes in both directions.  The fake host is
-;; a thread in this process (README.md, Section 9's "fake host" layer); it
+;; a thread in this process (README.md, the testing and CI chapter's "fake host" layer); it
 ;; speaks JSON with `(json)' and nothing else, so it cannot share a bug with the
 ;; module under test.  Every socket path carries this process's pid and a
 ;; counter, and every one of them is unlinked in a `dynamic-wind*', so a failing
@@ -50,7 +50,7 @@
 
 ;; A token a fake host does not expect.  A host that is handed an unexpected
 ;; token closes the socket instead of answering, which is the only failure mode
-;; the protocol has for a handshake it refuses (README.md, Section 5.3).
+;; the protocol has for a handshake it refuses (README.md, the IPC).
 (define %other-token
   "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff")
 
@@ -322,7 +322,7 @@
         (cons "url" url)))
 
 ;; Answer every request with a value: a view handle for view.create and an empty
-;; object for anything else, which is what the real host answers (Section 5.3).
+;; object for anything else, which is what the real host answers (the IPC).
 (define (serve-answers port log)
   (let loop ()
     (let ((request (read-message port)))

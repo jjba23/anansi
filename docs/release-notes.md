@@ -1,3 +1,71 @@
+# v1.1.17 -- the README shows the film again, and the chapters lose their numbers
+
+This is `v1.1.17`.  Two fixes to how the project reads.  The README's figure is
+the animated GIF now, in Markdown image syntax, linking the long MP4: GitHub's
+Markdown sanitizer strips a raw `<video>` tag, so the front page had been
+showing the caption and the links and no film at all (ADR-089's update).  And
+the chapters no longer number their sections: the `1.`, `3.6`, `7.5` prefixes
+are gone from the headings and every "Section N.M" citation in the tree is a
+named reference now.
+
+## The README's figure
+
+`[![anansi's window in motion: the short film](resources/anansi-demo.gif)](resources/anansi-demo.mp4)`
+-- the animated image plays inline in every Markdown renderer (a forge's
+sanitizer keeps `![]()`; a checkout's viewer shows it too), and clicking it
+opens the H.264 film with all forty scenes.  The caption says so, and the link
+line under it still names the MP4, the GIF, a feature clip and the manual.
+
+## No numbered sections
+
+- The 46 numbered headings of `design.md`, `architecture.md`, `core.md`,
+  `host.md`, `quality.md` and `repository.md` lost their prefixes: `## 3.6
+  Engine capability matrix` is `## Engine capability matrix`, `# 1. What we are
+  building` is `# What we are building`, and so on.
+- Every "Section N.M" citation in the tree -- the chapters, the ADRs, the
+  README, the docstrings the API reference renders, the source comments,
+  `protocol/schema.json`'s descriptions, `maak.scm` -- is the heading's name:
+  "Section 3.6" is "the engine capability matrix", "Section 4.9, item 4" is
+  "the hackability contract, item 4", "Section 5.3" is "the IPC", "Section 16,
+  rule 3" (the guile-safe rules) and "Section 18, rule 4" (the sibling rules)
+  and "Section 11, task M4-07" (the roadmap) keep their legacy names.  A
+  plural citation reads "Sections 5.4 and 7.3" as "the key routing and compiled
+  policy".
+- `scripts/docs-consistency.scm` no longer checks a "Section N.M" reference
+  against a numbered heading (there are none), and its capability-matrix
+  findings name "the capability matrix row", not "Section 3.6 row".  The
+  chapter preambles and the README no longer promise stable section numbers;
+  they say the chapters are cited by name.  ADR-092 records the change.
+- The prose and comments around the rewritten citations were re-flowed where
+  the longer names overran the 96-column line limit.
+
+## The gate on a fresh clone
+
+Checking this release in a clean worktree found two gate bugs older than it,
+both about the git-ignored `reports/` directory a fresh clone does not have:
+`scripts/docs-consistency.scm`'s layout check asked for `reports/` on disk, and
+`maak unit` wrote the Veritas log into a directory nothing had made.  The
+layout's generated paths (`reports/`, `target/`) now match with or without
+their trailing slash, the unit suite gained a fixture test that removes
+`reports/` from its copy of the tree and expects the gate to pass, and
+`maak unit` makes `reports/` when it is missing.
+
+## Checks
+
+`maak docs` read 101 commands and 382 public exports; `maak docs-consistency`
+read 66 documents and 50 ADR records and found nothing to report; `maak ci`
+(format, lint, docs, docs-consistency, build, tiers, the Rust and Veritas
+suites, the Emacs client, the sibling suites) was green.  The film and the
+manual's clips are unchanged.
+
+## What this costs
+
+A whole-tree sweep of citation text -- most of the diff is comments and prose
+that now name a heading instead of a number.  The docs-consistency gate lost one
+rule (a dangling "Section N.M" reference), since there are no numbered sections
+to check.
+
+
 # v1.1.16 -- every document is Markdown, and a link says the document's title
 
 This is `v1.1.16`.  The org documents under `docs/`, the ADR index, the generated

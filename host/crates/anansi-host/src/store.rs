@@ -3,10 +3,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! The host's half of the derived index (README.md, Section 4.5; task M4-03).
+//! The host's half of the derived index (README.md, the trees; task M4-03).
 //!
 //! The core owns the trees; the host owns the SQLite index derived from them.
-//! `docs/core.md` Section 4.5 rule 3 makes the division precise: the core writes
+//! `docs/core.md` the trees rule 3 makes the division precise: the core writes
 //! the s-expression, the host applies the node deltas it is sent over IPC, and a
 //! rebuild is the only path that writes the index from a file.  This module is the
 //! host's side of all three: it opens the database lazily, decodes the five

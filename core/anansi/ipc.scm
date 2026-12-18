@@ -3,7 +3,7 @@
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; The core's half of the IPC contract (README.md, Section 5.3).
+;; The core's half of the IPC contract (README.md, the IPC).
 ;;
 ;; The core and the host are two processes that speak one language: UTF-8,
 ;; newline-delimited JSON, exactly one message per line.  `protocol/schema.json'
@@ -17,7 +17,7 @@
 ;; design document rather than of taste.
 ;;
 ;; One connection, one writer, one reader.  The launcher starts exactly one core
-;; and one host, and v0 opens exactly one socket (Section 3.2).  Nothing here
+;; and one host, and v0 opens exactly one socket (the processes).  Nothing here
 ;; pools, retries or reconnects: a reconnect loses the conversation the core was
 ;; having with a live browser, so it is a policy decision for the launcher and
 ;; the event loop, not something a transport module may invent.  The connection
@@ -32,7 +32,7 @@
 ;; id answers nothing in flight is a protocol fault, never a message to guess
 ;; about, and a request that times out is forgotten rather than waited on: an
 ;; engine that hangs must cost the core one abandoned request, not the whole
-;; connection (Section 6.5).
+;; connection (the failure model).
 ;;
 ;; Timeouts are real.  Every wait here has a deadline and asks the operating
 ;; system to sleep until the socket is readable or the deadline passes, so a
@@ -53,10 +53,11 @@
 ;; reader now, and `next-message' is only where it is reported.
 ;;
 ;; Nothing here runs on a frame or an input path.  This module is on the command
-;; path only (Section 7.2): a keystroke, a scroll or a frame may not wait on it,
+;; path only (the three paths): a keystroke, a scroll or a frame may not wait on it,
 ;; which is the same reason the module opens no thread and offers no callback.
-;; A caller with several things to watch belongs in the event loop of Section
-;; 4.3, and that loop will want `ipc-next-event' with a deadline of its own.
+;; A caller with several things to watch belongs in the event loop of
+;; `docs/core.md`, and that loop will want `ipc-next-event' with a deadline of
+;; its own.
 ;;
 ;; The module needs guile-json, which is where the two processes' shared
 ;; notation is decoded.  Objects arrive as association lists with string keys,
@@ -109,14 +110,14 @@
   "anansi-core")
 
 ;; How long a handshake, a request or an event wait may take, in milliseconds,
-;; when the caller does not say.  A command is a human action (Section 3.2), so
+;; when the caller does not say.  A command is a human action (the processes), so
 ;; five seconds is generous for an answer and short enough that a broken host is
 ;; reported while the user is still looking at the window.
 (define %default-timeout
   5000)
 
 ;; The longest line this module will read, in characters.  The schema asks for
-;; messages to be size-bounded (Section 5.3); a message that names a buffer, a
+;; messages to be size-bounded (the IPC); a message that names a buffer, a
 ;; view and a script is a few kilobytes, so a line past this bound is not a
 ;; message this core is going to read whatever it claims to be.
 ;;
@@ -228,7 +229,7 @@
 
 ;; ====== The socket ======
 
-;; A host that has gone away is a normal failure (Section 6.5), and writing to
+;; A host that has gone away is a normal failure (the failure model), and writing to
 ;; its socket would otherwise raise SIGPIPE and kill the core outright instead
 ;; of reporting `closed' to the caller.  The disposition is process-wide, so it
 ;; is set once, on the first connection, and a failure to set it is not fatal.
@@ -288,7 +289,7 @@
     (and pair (cdr pair))))
 
 ;; Everyone a message may be addressed to: the four envelopes the schema
-;; discriminates on (Section 5.3).  JSON that carries none of them is an object,
+;; discriminates on (the IPC).  JSON that carries none of them is an object,
 ;; not a message, and saying so is more useful than reporting it as an answer to
 ;; the wrong question.
 (define %envelopes
@@ -484,7 +485,7 @@
 
 ;; The first line the core sends: which protocol it speaks, who it is, and the
 ;; token the launcher minted.  The token is compared byte for byte by the host
-;; and never interpreted (Section 5.3); the core does not keep it after the
+;; and never interpreted (the IPC); the core does not keep it after the
 ;; handshake, because nothing later needs it.
 (define (hello-message token)
   (list (cons "hello"
@@ -571,7 +572,7 @@
 ;; The response to ID, which is in flight, or the next interesting message.
 ;;
 ;; A response whose id answers nothing in flight is a fault, not something to
-;; skip: the id is the whole of the matching scheme (Section 5.3), so a reply
+;; skip: the id is the whole of the matching scheme (the IPC), so a reply
 ;; that answers nothing means the two sides have lost track of the same
 ;; conversation.  A response to a request this core abandoned at its deadline is
 ;; the one exception -- it is dropped, because that answer has nobody left to
@@ -726,7 +727,7 @@ becomes an association list, a vector becomes an array and the symbol
 
 This is the primitive @code{ipc-request} is built from, and it is exported for
 the messages that expect no answer: the core's own notifications, such as
-@code{tree.append} and @code{view.show} (Section 5.3).  A message that cannot be
+@code{tree.append} and @code{view.show} (the IPC).  A message that cannot be
 written as JSON raises @code{ipc-error} with kind @code{malformed}; a message
 sent to a host that has gone away raises kind @code{closed}.  There is no
 deadline keyword because there is nothing to wait for: a message that expects an
@@ -837,7 +838,7 @@ timeouts, and only the caller can decide whether that is normal."
   "Close the connection to the host and release its socket.
 
 Nothing is sent: the host learns that the core is done because the socket
-closes, which is the signal Section 6.5 gives it.  Calling this on a connection
+closes, which is the signal the failure model gives it.  Calling this on a connection
 that is already closed succeeds and does nothing, so a closure in an unwind path
 can be written without a guard.  Any later call that needed the socket raises
 @code{ipc-error} with kind @code{closed}.

@@ -11,7 +11,7 @@
 
 ## Context
 
-M9 is "WebKit on Linux", the release line's 1.1.0.  Section 3.6 has had a WebKit
+M9 is "WebKit on Linux", the release line's 1.1.0.  The engine capability matrix has had a WebKit
 column since the matrix was written, but it was a *target*: this tree had no
 WebKit adapter, so `--capabilities` printed WebKit absent with a sentence
 (ADR-058's amendment applied the rule to the whole table) and the column was a
@@ -40,7 +40,7 @@ Four facts constrain where such an adapter can live and how it behaves.
 
 ## Options
 
-1. **A WebKit helper process with a control socket** (what Section 6.3 and
+1. **A WebKit helper process with a control socket** (what WebKit and
    `docs/repository.md` originally sketched: `webkit-helper/`, a helper protocol
    with its own version).  It would give a crash boundary and keep WebKit out of
    the host's thread, but it adds a wire, a supervision path and a second
@@ -57,7 +57,7 @@ Four facts constrain where such an adapter can live and how it behaves.
    state for `native`, and it is a much larger change: the window is another
    process (ADR-043), so a widget would have to be handed across it, which is a
    cross-process widget transfer and its own decision.
-4. **`WebKitWebDriver` for everything.**  Section 6.3 already says why not: the
+4. **`WebKitWebDriver` for everything.**  WebKit already says why not: the
    driver exposes a subset (no content blockers, no native permission or download
    policy, no inspector control) and would put a second browser stack between the
    host and the page.  It stays what it is for, CI and headless runs, if it is
@@ -119,7 +119,7 @@ Four facts constrain where such an adapter can live and how it behaves.
   widget in the window process is follow-up work and, per option 3, a decision
   of its own.
 
-The adapter's answers to Section 3.6's rows, which is the honest part of this
+The adapter's answers to the engine capability matrix's rows, which is the honest part of this
 record:
 
 | Row | WebKit | Why |
@@ -143,7 +143,7 @@ record:
 system's, not ours) and *yes* to every other view-seam capability, the
 accessibility tree included since v0.46.0 (ADR-067).  Print/PDF/screenshot and
 request blocking are
-Section 3.6 rows and not `EngineCapabilities`; print is `yes` since v0.45.0
+the engine capability matrix and not `EngineCapabilities`; print is `yes` since v0.45.0
 (ADR-066) and request blocking stays `negotiated`, for the reason its row gives.
 
 ## Spike findings
@@ -223,7 +223,7 @@ looked like something else first.
 
 Embedding a native WebKitGTK widget in the chrome window process (option 3),
 the macOS WKWebView adapter (M10), any WebKit helper protocol (option 1, should a
-crash boundary ever be worth a wire), and WebKit's budgets on Linux (Section 7,
+crash boundary ever be worth a wire), and WebKit's budgets on Linux (the performance chapter,
 M9's own gate).  Those are tasks and later decisions.  The document-start preload
 path asked about here is ADR-065's decision (v0.44.0), and the headless PDF
 writer is ADR-066's (v0.45.0).
@@ -259,7 +259,7 @@ when the host answers a prompt the core already knows about.  The probe loads a
 makes the page reject with `NotAllowedError`, and allowing it lets the request
 past the permission step, where it may then fail for missing hardware -- a
 machine with no microphone is not a permission denial, and the probe says so by
-checking the step and not the device.  Section 3.6's `permissions` row and
+checking the step and not the device.  The engine capability matrix's `permissions` row and
 `EngineCapability::Permissions` are both `yes`.
 
 **A new engine capability, `EngineCapability::Preload` (ADR-065).**  The report
@@ -280,7 +280,7 @@ preload ran before the page's inline script (`preload:yes`) and that clearing it
 makes the next load report `preload:undefined`.  The mock answers `Preload` yes
 by default and records `Received::PreloadScripts { view, scripts }`, and a mock
 built with `anansi_engine_mock::without(EngineCapability::Preload)` still refuses
--- so both halves of the host's rule have a test.  Section 3.6's `evaluate
+-- so both halves of the host's rule have a test.  The engine capability matrix's `evaluate
 script, preload scripts` row is `yes` for WebKit and stays `no` for Chromium.
 
 **Download cancellation is tested.**  The adapter already connected
@@ -317,7 +317,7 @@ macOS WKWebView are still M9's and M10's own work.
 `print_pdf` drives `WebKitPrintOperation::print()` -- no dialog -- to GTK's
 "Print to File" backend, with `GtkPrintSettings` naming the printer, the `pdf`
 format and a `file://` output URI, and requires the written file to begin with
-`%PDF-` (ADR-066).  Section 3.6's `print / PDF / screenshot` row is `yes`, the
+`%PDF-` (ADR-066).  The engine capability matrix's `print / PDF / screenshot` row is `yes`, the
 probe's "a headless print writes a PDF" check proves it, and the accessibility
 tree, request rules beyond block, the native widget and WebKit's budgets remain
 the gaps above.

@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! The platform services of README.md, Section 3.5, and this build's honest
+//! The platform services of README.md, the platform model and tiers, and this build's honest
 //! answer about each of them.
 //!
 //! The design gives a platform crate one list of services -- paths, clipboard,
@@ -19,8 +19,8 @@
 //! for "did nothing and said nothing": a silent no-op is the one answer this
 //! module refuses to have.
 //!
-//! The list half is [`Service`], which is every service of Section 3.5 plus the
-//! socket's peer-credential gate that Section 5.3 assigns to this crate.  Each
+//! The list half is [`Service`], which is every service of the platform model and tiers plus the
+//! socket's peer-credential gate that the IPC assigns to this crate.  Each
 //! value carries the reason it is missing, so the doctor can print the whole
 //! inventory without a second table that could disagree with this one.
 //!
@@ -43,7 +43,7 @@
 //! Nothing is spawned and nothing is emulated.  `wl-copy` and `xclip` are programs,
 //! `notify-send` is a second implementation of the notification protocol, and the
 //! desktop portal is a different service with different semantics and a different
-//! permission model; substituting one for the other is precisely what Section 3.5
+//! permission model; substituting one for the other is precisely what the platform model and tiers
 //! forbids.  This crate therefore takes no GTK, D-Bus or portal dependency either:
 //! a build dependency this milestone does not need is worse than a sentence that
 //! says what is missing.
@@ -171,7 +171,7 @@ const CLIPBOARD_REASON: &str = concat!(
     "clipboard means a Wayland (wl_data_device) or X11 (selections) client, and that ",
     "client is part of this crate's platform completion task; wl-copy, xclip and the ",
     "desktop portal are not used in its place, because a different service with ",
-    "different semantics is not a substitute (README.md, Section 3.5)"
+    "different semantics is not a substitute (README.md, the platform model and tiers)"
 );
 
 /// Why notifications refuse.
@@ -180,7 +180,7 @@ const NOTIFICATIONS_REASON: &str = concat!(
     "call to org.freedesktop.Notifications on the session bus, and that client is ",
     "part of this crate's platform completion task; notify-send is not spawned in its ",
     "place, because a program that formats the notification is a different service ",
-    "with different semantics (README.md, Section 3.5)"
+    "with different semantics (README.md, the platform model and tiers)"
 );
 
 /// Why the URL scheme is not registered.
@@ -262,5 +262,5 @@ const SIGNING_HOOKS_REASON: &str = concat!(
 const PEER_CREDENTIALS_REASON: &str = concat!(
     "the peer-credential gate is in place on Linux: every accepted socket carries ",
     "the peer's uid, gid and pid from SO_PEERCRED, and the handshake refuses a peer ",
-    "that is not the user the endpoint belongs to (README.md, Section 5.3)"
+    "that is not the user the endpoint belongs to (README.md, the IPC)"
 );

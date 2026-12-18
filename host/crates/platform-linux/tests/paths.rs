@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! The path rules of README.md, Sections 3.5 and 4.4, proved one scenario at a
+//! The path rules of README.md, the platform model and tiers and the configuration, proved one scenario at a
 //! time: the overrides, the XDG bases, the home-directory fallbacks, the refusal a
 //! process with no home gets, the modes `create` promises, and the file paths that
 //! must stay paths.
@@ -35,7 +35,7 @@
 //! `XDG_RUNTIME_DIR` cannot turn a refusal into a pass.  That scenario is not
 //! hypothetical -- a service unit, a `sudo` that scrubbed the environment and an
 //! `ssh` session into a container all start a browser with no `HOME` -- and README
-//! Section 9 asks for a named reason rather than a silent pass, which is why the
+//! The testing and CI chapter asks for a named reason rather than a silent pass, which is why the
 //! check asserts the *sentence* and not just "it failed".
 
 use std::collections::BTreeMap;

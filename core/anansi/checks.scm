@@ -4,8 +4,8 @@
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 ;; The reading of a bookmarks file's links: the file a check writes, what a
-;; reader makes of it, and the rows a person reads (README.md, Section 11, task
-;; M4-07; Section 4.5's bookmark row).
+;; reader makes of it, and the rows a person reads (README.md, the roadmap, task
+;; M4-07; the trees' bookmark row).
 ;;
 ;; A link check is a *job*, which means two processes: the child asks the
 ;; servers and writes what they said, and the core -- which owns the bookmark

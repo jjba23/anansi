@@ -3,7 +3,7 @@
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; One frame: the split tree a tab shows (README.md, Section 4.2, Section 4.6;
+;; One frame: the split tree a tab shows (README.md, the object model, the tabs;
 ;; task M1-01).
 ;;
 ;; A frame is a value with two jobs.  It *is* the layout -- a root that is either
@@ -16,12 +16,12 @@
 ;; *Why the tree is in the core at all.*  Because `C-x 2' is a decision and not a
 ;; gesture: which pane splits, which way, what the new pane shows and where focus
 ;; stays are all things a mode can change and a user can write Scheme about
-;; (README.md, Section 4.2: "layout, tabs and modes are Lisp data").  The host is
+;; (README.md, the object model: "layout, tabs and modes are Lisp data").  The host is
 ;; told the *result* -- a rectangle and a focus flag per view -- and never the
 ;; tree.
 ;;
-;; *Focus lives on the window, and the frame reads it.*  Section 4.2 gives the
-;; window its focus and Section 4.6 gives a frame exactly one focused window, so
+;; *Focus lives on the window, and the frame reads it.*  The object model gives the
+;; window its focus and the tab tree gives a frame exactly one focused window, so
 ;; the flag is on the pane and `frame-focus' is a walk for the pane that says
 ;; `#t'.  Keeping a second copy of "which window is focused" on the frame would be
 ;; two writers for one fact, and the day they disagreed the host would be told
@@ -211,8 +211,8 @@ the order stable however deeply the frame is split."
 (define (frame-focus frame)
   "Return @var{frame}'s focused window.
 
-Focus is the window's own flag (Section 4.2) and a frame has exactly one focused
-window (Section 4.6), so this is the walk for the pane that says @code{#t}.  A
+Focus is the window's own flag (the object model) and a frame has exactly one focused
+window (the tabs), so this is the walk for the pane that says @code{#t}.  A
 frame whose every window says `#f` -- which nothing in this module can build --
 answers with its first window rather than @code{#f}: a frame with no focused window
 is a frame no command could apply to, and inventing one is better than letting
@@ -229,7 +229,7 @@ not draw it.  Every other window is unfocused in the same pass, so the frame is
 left with one focused window however many it had.
 
 The host is not told: moving focus on the wire is `view.focus', and that is the
-session's to send (Section 5.4)."
+session's to send (the key routing)."
   (check-frame 'frame-focus-window! frame)
   (let ((windows (frame-windows frame)))
     (unless (memq window windows)

@@ -23,7 +23,7 @@
 ;;          `open-url' and `quit-session'.  This is what a user needs to open a
 ;;          URL from Scheme and to quit: buffers and windows describe what is
 ;;          being shown, commands are how everything user-visible is reached
-;;          (Section 4.9), and the session is the state those commands act on;
+;;          (the hackability contract), and the session is the state those commands act on;
 ;;   M1-02  the interactive spec and the `M-x' path: `command-interactive-spec'
 ;;          (what a command asks a user for), `argument-kinds',
 ;;          `argument-kind-prompt' and `argument-value-valid?' (the vocabulary a
@@ -41,7 +41,7 @@
 ;;          report needs (`keymap-ref', `keymap-bindings', `keymap-prefixes',
 ;;          `keymap-passthrough') and `describe-key', which is `C-h k'.
 ;;          `keymap-snapshot' is deliberately *not* here: it is the value the host
-;;          executes (Section 7.3), not something user code has a use for, and a
+;;          executes (compiled policy), not something user code has a use for, and a
 ;;          user who could push one could route a key past the core's own
 ;;          discipline;
 ;;   M1-01  the layout: the frame record and the procedures around it
@@ -151,7 +151,7 @@
 ;;          command behind `C-h k', which reads the sequence in the prompt buffer
 ;;          M2-01 gave the session.  An insert or passthrough snapshot carries no
 ;;          browser grammar, because
-;;          Section 5.4 gives those modes every key but the leader to the page.
+;;          The key routing gives those modes every key but the leader to the page.
 ;;
 ;; M0-07 stopped at the registry on purpose and M1-02 stops at invocation on
 ;; purpose.  Faces arrived with M3-06 and the policy bundle with the rest of it,
@@ -408,7 +408,7 @@
                ;; M6-01: save the focused page as a PDF or a BMP screenshot.  The
                ;; path's suffix chooses the writer; the host writes the file.
                save-page
-               ;; M6-01: Section 3.6's named refusals.  An engine this build
+               ;; M6-01: the engine capability matrix's named refusals.  An engine this build
                ;; cannot drive answers capability-missing, and the sentence is
                ;; the command's refusal.
                devtools
@@ -705,7 +705,7 @@
 ;;          the command and nothing else.
 
 (define %version
-  "1.1.16")
+  "1.1.17")
 
 (define (anansi-version)
   "Return the version of this checkout as a string.

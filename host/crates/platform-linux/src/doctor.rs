@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! The `--doctor` report, as the Linux crate reaches it (README.md, Sections 3.5
+//! The `--doctor` report, as the Linux crate reaches it (README.md, the platform model and tiers
 //! and 11; task M0-04, printed by M0-09, moved to the contract by M8-02).
 //!
 //! The report itself lives in [`anansi_platform::doctor`]: it is the same report

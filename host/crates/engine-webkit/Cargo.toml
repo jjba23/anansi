@@ -39,7 +39,7 @@ gtk4 = { version = "0.11", features = ["v4_18"], optional = true }
 webkit6 = { version = "0.6.1", features = ["v2_42"], optional = true }
 
 # The engine conformance suite, so this adapter is driven by the same checks the
-# scripted double and Chromium pass (README.md, Section 9; task M1-06).
+# scripted double and Chromium pass (README.md, the testing and CI chapter; task M1-06).
 [dev-dependencies]
 anansi-conformance = { path = "../conformance" }
 
@@ -55,7 +55,7 @@ required-features = ["webkit-runtime"]
 doc = false
 
 [[test]]
-# The engine conformance run against real WebKitGTK (README.md, Section 9).
+# The engine conformance run against real WebKitGTK (README.md, the testing and CI chapter).
 # `harness = false` for the same main-thread reason.  `required-features` keeps
 # `maak ci` free of WebKit; `maak conformance-webkit` enables it.
 name = "conformance"

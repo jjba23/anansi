@@ -5,7 +5,7 @@
 
 //! Frames, damage, and the surface a backend presents into.
 //!
-//! README.md, Section 3.3 gives the backend one job in one sentence: *"present a
+//! README.md, the display backends give the backend one job in one sentence: *"present a
 //! frame at a rectangle, scale and damage"*.  This module is those four nouns.
 //!
 //! # A frame carries no pixels
@@ -26,7 +26,7 @@
 //! so a surface that could not be presented into has already failed by then, by
 //! name.  Making `present` fallible would create a per-frame error path that no
 //! caller could do anything with, and the honest place for "the GPU context went
-//! away" is the engine's crash path (README.md, Section 6.5), not the frame loop.
+//! away" is the engine's crash path (README.md, the failure model), not the frame loop.
 
 use std::cell::RefCell;
 use std::fmt;
@@ -184,8 +184,8 @@ pub trait Surface {
 /// A surface that records every present instead of drawing it.
 ///
 /// It is not a stub and not a mock: it is the surface a `frame`/headless backend and
-/// every backend harness present into (README.md, Section 3.3 lists `frame` as a
-/// real backend for CI and SSH, and Section 9 names a recording surface as how "the
+/// every backend harness present into (README.md, the display backends list `frame` as a
+/// real backend for CI and SSH, and the testing and CI chapter names a recording surface as how "the
 /// view backends" layer is tested).  Because it keeps the whole [`Presented`] value,
 /// a test can assert the rectangle, the scale and the damage a backend claims, which
 /// is the only way "present" can be proved without a display.

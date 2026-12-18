@@ -38,28 +38,29 @@
 | [ADR-064](064-the-webkit-adapter-is-an-in-process-gtk-view.md) | the WebKit adapter is an in-process GTK view, off-screen in a minimized window | accepted | 2026-12-15 | M9 (M9-01's spike, and 0.43.0's first slice) |
 | [ADR-065](065-the-engine-runs-document-start-preloads.md) | the engine runs document-start preloads | accepted | 2026-12-15 | M9 (continues the WebKit adapter's first gaps, 0.44.0) |
 | [ADR-066](066-the-webkit-adapter-prints-to-pdf-without-a-dialog.md) | the WebKit adapter prints to PDF without a dialog | accepted | 2026-12-15 | M9 (#34, M9-05; finishes the WebKit adapter's print row) |
-| [ADR-067](067-the-webkit-page-tree-is-read-from-the-at-spi-bus.md) | the WebKit page's accessibility tree is read from the AT-SPI bus | accepted | 2026-12-15 | M9 (#35, M9-06; settles Section 3.6's accessibility row for WebKit) |
-| [ADR-068](068-webkit-request-rules-apply-block-only-and-match-the-host.md) | WebKit applies block rules, and only when the trigger names the host | accepted | 2026-12-15 | M9 (#37, M9-08; settles Section 3.6's request-rules row for WebKit) |
+| [ADR-067](067-the-webkit-page-tree-is-read-from-the-at-spi-bus.md) | the WebKit page's accessibility tree is read from the AT-SPI bus | accepted | 2026-12-15 | M9 (#35, M9-06; settles the engine capability matrix's accessibility row for WebKit) |
+| [ADR-068](068-webkit-request-rules-apply-block-only-and-match-the-host.md) | WebKit applies block rules, and only when the trigger names the host | accepted | 2026-12-15 | M9 (#37, M9-08; settles the engine capability matrix's request-rules row for WebKit) |
 | [ADR-069](069-webkit-sessions-track-and-a-filter-is-compiled-once.md) | a filter is compiled once, and tracking is prevented by default | accepted | 2026-12-15 | M9 (#39, M9-03; finishes WebKit's content-blocker, session and |
 | [ADR-070](070-the-demo-film-drives-either-engine.md) | the demo film drives either engine, and its steps are chords | accepted | 2026-12-15 | M9 (and the demo GIF `maak gif` films; no issue — the film is a tool, |
 | [ADR-071](071-appearance-and-interface-are-scheme-values.md) | appearance and interface are Scheme values | accepted | 2026-12-16 | M3 (the face system's user-facing vocabulary; no issue — the |
-| [ADR-072](072-the-webkit-budgets-are-measured-on-the-host-frame-clock.md) | the WebKit budgets are measured on the host frame clock | accepted | 2026-12-15 | M9 (#38, M9-09; settles Section 7's WebKit budgets row for Linux) |
+| [ADR-072](072-the-webkit-budgets-are-measured-on-the-host-frame-clock.md) | the WebKit budgets are measured on the host frame clock | accepted | 2026-12-15 | M9 (#38, M9-09; settles the performance chapter's WebKit budgets row for Linux) |
 | [ADR-075](075-webkit-video-ime-and-scale-are-probed.md) | WebKit's video, IME and fractional scale are probed, and their limits named | accepted | 2026-12-15 | M9 (#41, M9-10; the first half of the verification, parked with the |
 | [ADR-076](076-webkit-webdriver-is-retired-for-the-real-adapter.md) | `webkit-webdriver` is retired: the real adapter and its named skip are the CI and headless path | accepted | 2026-12-15 | M9 (#40, M9-04's second half) |
 | [ADR-078](078-webkit-churn-is-soaked-and-the-window-composes-nothing.md) | WebKit's attach/destroy churn is soaked, and the chrome window cannot own a composing input method | accepted | 2026-12-15 | M9 (#41, M9-10's remaining half; M7-04's window half stays open) |
 | [ADR-079](079-the-socket-names-its-peer-a-capability-is-granted-and-the-config-is-bounded.md) | The socket names its peer, a mode's capability is granted, and the config language is an allow-list with a clock | accepted | 2026-12-16 | M7 (#42, M7-06's in-tree findings: R-1, R-2, R-3) |
 | [ADR-080](080-the-window-hosts-the-webkit-widget.md) | the window hosts the WebKit widget, and the host drives it over an engine-control wire | accepted | 2026-12-16 | M9 (M9-07, issue #36 — the last task of the WebKit milestone, 1.1.0) |
-| [ADR-081](081-the-chromium-page-tree-is-cefs-accessibility-handler.md) | Chromium's page tree is CEF's windowless accessibility tree | accepted | 2026-12-17 | M7 (#10, M7-03 — settles Section 3.6's accessibility row for Chromium and adds the screen-reader run) |
+| [ADR-081](081-the-chromium-page-tree-is-cefs-accessibility-handler.md) | Chromium's page tree is CEF's windowless accessibility tree | accepted | 2026-12-17 | M7 (#10, M7-03 — settles the engine capability matrix's accessibility row for Chromium and adds the screen-reader run) |
 | [ADR-082](082-the-experimental-servo-adapter-is-opt-in-and-never-a-gate.md) | the experimental Servo adapter is opt-in and never a release gate | accepted | 2026-12-17 | M12 (#21, pulled forward as an opt-in experiment) and M7 (the engine feature presets) |
 | [ADR-083](083-the-editor-client-wire-projects-the-session.md) | the editor client wire projects the session, and the Emacs client is its first caller | accepted | 2026-12-17 | M13 (#22, the first slice in v1.1.9; builds on ADR-049) |
 | [ADR-084](084-the-window-consults-the-keymap-before-its-input-method.md) | the window consults the core's claims before its input method, and pages render at the display's scale | accepted | 2026-12-17 | M7 (#11, M7-04 — settles the last open task in M7) |
 | [ADR-085](085-the-context-menu-is-configurable-and-follows-the-pointer-by-default.md) | the context menu is a pointer menu by default, or the Emacs + Vertico prompt | accepted | 2026-12-17 | M6-05 (the context menu; follows ADR-060) |
-| [ADR-086](086-chromiums-devtools-are-cefs-native-showdevtools-window.md) | Chromium's DevTools are CEF's native ShowDevTools window | accepted | 2026-12-17 | M6-01/Section 3.6 (the devtools row for Chromium) |
+| [ADR-086](086-chromiums-devtools-are-cefs-native-showdevtools-window.md) | Chromium's DevTools are CEF's native ShowDevTools window | accepted | 2026-12-17 | M6-01/the engine capability matrix (the devtools row for Chromium) |
 | [ADR-087](087-smooth-scrolling-is-eased-in-the-host.md) | smooth scrolling is eased in the host, and page keys send one scroll step | accepted | 2026-12-17 | M4/M5 (page input and navigation) |
 | [ADR-088](088-the-pinned-cef-runtime-is-a-package-the-installed-tree-finds.md) | the pinned CEF runtime is a package the installed tree finds without a cache | accepted | 2026-12-18 | M8-06 (#43 — packaging the pinned CEF runtime) |
 | [ADR-089](089-the-film-is-a-short-gif-a-long-video-and-one-feature-at-a-time.md) | the demo film is a short GIF, a long video, and one feature at a time | accepted | 2026-12-18 | documentation (the demo film; follows ADR-070) |
 | [ADR-090](090-the-film-visits-live-sites-moves-and-ships-a-clip-per-feature.md) | the film visits live sites, moves, and ships a clip per feature for the docs | accepted | 2026-12-18 | documentation (the demo film; amends ADR-089) |
 | [ADR-091](091-the-documentation-is-markdown.md) | the documentation is Markdown, and a link says the document's title | accepted | 2026-12-18 | documentation (the docs tree; follows ADR-090) |
+| [ADR-092](092-the-chapters-are-cited-by-name-not-by-number.md) | the chapters are cited by name, not by number | accepted | 2026-12-18 | documentation (the docs tree; follows ADR-091) |
 
 # The numbers that have no file
 
@@ -77,8 +78,8 @@ reference into an empty page knows what it meant:
   budgets no feature may cross, `030` Chromium is required and CEF is the
   portable embedding, `035` the tree and its index have one writer, `040` the
   chrome state's revision.  What was decided is in the chapters that cite them
-  (`docs/architecture.md` Sections 2 and 3, `docs/core.md` Section 4,
-  `docs/host.md` Section 5, `docs/quality.md` Section 7); no file was ever
+  (`docs/architecture.md` the invariants and the architecture, `docs/core.md` the core,
+  `docs/host.md` the host, `docs/quality.md` the performance chapter); no file was ever
   written for them here.
 - **`ADR-073`, `ADR-074` and `ADR-077`** were numbers skipped while M9's
   measurements were being recorded: the decisions they were reserved for were

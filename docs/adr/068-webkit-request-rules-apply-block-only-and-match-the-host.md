@@ -2,14 +2,14 @@
 
 - Status: accepted
 - Date: 2026-12-15
-- Milestone: M9 (#37, M9-08; settles Section 3.6's request-rules row for WebKit)
+- Milestone: M9 (#37, M9-08; settles the engine capability matrix's request-rules row for WebKit)
 - Related: ADR-064 (the WebKit adapter is an in-process GTK view), ADR-065
   (document-start preloads), ADR-067 (the accessibility tree is read from the
   AT-SPI bus), ADR-059 (content rules are applied after load)
 
 ## Context
 
-Section 3.6's `request blocking / header rewrite` row has answered `negotiated`
+the engine capability matrix's `request blocking / header rewrite` row has answered `negotiated`
 for WebKit since v0.43.0: block rules go through
 `WebKitUserContentManager`/`WebKitUserContentFilter`, and `upgrade`, `redirect`
 and `headers` rules are refused by name.  The refusal was written from the
@@ -90,7 +90,7 @@ message channel.  This adapter has no process-side component (ADR-064).
   its own measured reason (`refusal_of`), and a rule set holding one is refused
   **whole** — the block rules in it are not installed either, because a set that
   is half-applied is a policy the person never wrote.
-- **Section 3.6's row stays `negotiated`**, and its reason now says exactly what
+- **the engine capability matrix's row stays `negotiated`**, and its reason now says exactly what
   works: block rules match the host a rule names, subresources included; the
   content blocker's `make-https` and `modify-headers` actions are parsed and not
   applied by WebKitGTK 2.50.3, and there is no redirect action.  The evidence

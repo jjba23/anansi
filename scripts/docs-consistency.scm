@@ -15,7 +15,6 @@
 ;;     exist -- every document in the tree is Markdown now;
 ;;   * an `ADR-NNN' reference to a number with no record in `docs/adr/', or a
 ;;     number that is not one of the gaps `docs/adr/README.md' documents;
-;;   * a `Section N.M' reference with no numbered heading in `docs/';
 ;;   * a tree path, a `maak <task>' or an `ANANSI_*' variable a document names
 ;;     that the tree does not have;
 ;;   * a `--flag' a document names that no anansi binary accepts (another
@@ -24,7 +23,7 @@
 ;;   * the manual's settings table disagreeing with `config/key-specs.scm' (a
 ;;     wrong default, a missing row or an extra row), or its key tables
 ;;     disagreeing with the bindings in `core/anansi/keys.scm';
-;;   * a Section 3.6 matrix row whose answer differs from the adapter's own
+;;   * a capability-matrix row whose answer differs from the adapter's own
 ;;     audit (`capabilities.rs'), or a row missing from the matrix;
 ;;   * an ADR without the standard heading and Status/Date/Milestone header, or
 ;;     one that is missing from `docs/adr/README.md's table.
@@ -262,44 +261,10 @@
            (all-matches rx text)))))
      documents)))
 
-;; ====== Numbered sections ======
-
-(define (numbered-headings)
-  (let ((rx (make-regexp "^#+ ([0-9]+(\\.[0-9]+)?)[ .]")))
-    (append-map
-     (lambda (document)
-       (let ((text (cdr document)))
-         (let loop ((lines (string-split text #\newline)) (headings '()))
-           (if (null? lines)
-             headings
-             (let ((match (regexp-exec rx (car lines))))
-               (loop (cdr lines)
-                     (if match (cons (match:substring match 1) headings) headings)))))))
-     (filter (lambda (document)
-               (string-prefix? "docs/" (car document)))
-             (document-texts)))))
-
-(define (section-reference-findings documents)
-  (let ((rx (make-regexp "(^|[^A-Za-z])Sections? ([0-9]+(\\.[0-9]+)?)"))
-        (headings (numbered-headings)))
-    (append-map
-     (lambda (document)
-       (let ((path (car document))
-             (text (cdr document)))
-         (delete-duplicates
-          (filter-map
-           (lambda (match)
-             (let ((number (match:substring match 2)))
-               (and (not (member number headings))
-                 (finding path
-                          "Section ~a has no numbered heading anywhere in docs/"
-                          number))))
-           (all-matches rx text)))))
-     documents)))
-
 ;; ====== Tree paths, maak tasks and ANANSI_* variables ======
 
 ;; Directories the tasks generate and that a fresh clone does not carry.
+
 (define %generated-prefixes '("reports/" "target/"))
 
 ;; Paths a record names while saying they were never built, with the reason the
@@ -310,8 +275,14 @@
                "ADR-041 names the CEF shim it left unimplemented; "
                "the adapter lives in host/crates/engine-chromium-cef"))))
 
+;; A generated directory is matched with and without its trailing slash: the
+;; layout names `reports/' while a path inside it reads `reports/bench/x', and
+;; the layout check asks about the bare name.
 (define (generated-path? path)
-  (any (lambda (prefix) (string-prefix? prefix path)) %generated-prefixes))
+  (any (lambda (prefix)
+         (or (string-prefix? prefix path)
+           (string=? (string-append path "/") prefix)))
+       %generated-prefixes))
 
 (define (allowed-path? path)
   (any (lambda (entry) (string-prefix? (car entry) path)) %path-allow-list))
@@ -876,7 +847,7 @@
             by-scheme)))
        (reverse rows)))))
 
-;; ====== Section 3.6 against the adapters' own audits ======
+;; ====== The capability matrix against the adapters' own audits ======
 
 ;; Read the `(#:export ...)` style table wording from section36.rs: each
 ;; `Self::Variant => "table wording"' arm inside `fn table`, giving
@@ -977,18 +948,20 @@
           (cond
             [(not expected)
              (add! (finding "docs/architecture.md"
-                            "Section 3.6 row `~a': the ~a adapter's audit has no answer in ~a"
+                            (string-append
+                             "the capability matrix row `~a': the ~a adapter's "
+                             "audit has no answer in ~a")
                             label engine adapter-path))]
             [(not (member answer-cell '("yes" "no" "negotiated")))
              (add! (finding "docs/architecture.md"
                             (string-append
-                             "Section 3.6 row `~a': the ~a column begins with `~a', "
+                             "the capability matrix row `~a': the ~a column begins with `~a', "
                              "not yes, negotiated or no")
                             label engine answer-cell))]
             [(not (string=? answer-cell expected))
              (add! (finding "docs/architecture.md"
                             (string-append
-                             "Section 3.6 row `~a': the ~a column says `~a', "
+                             "the capability matrix row `~a': the ~a column says `~a', "
                              "but the ~a adapter answers `~a' (~a)")
                             label engine answer-cell engine expected adapter-path))]))))
     (for-each
@@ -998,7 +971,7 @@
            [(not (find (lambda (pair) (string=? (car pair) label)) audit-labels))
             (add! (finding "docs/architecture.md"
                            (string-append
-                            "Section 3.6 row `~a' is not a row in "
+                            "the capability matrix row `~a' is not a row in "
                             "host/crates/view/src/section36.rs")
                            label))]
            [else
@@ -1011,7 +984,7 @@
      (lambda (pair)
        (unless (member (car pair) seen)
          (add! (finding "docs/architecture.md"
-                        "Section 3.6 has no row for `~a'" (car pair)))))
+                        "the capability matrix has no row for `~a'" (car pair)))))
      audit-labels)
     (reverse findings)))
 
@@ -1117,7 +1090,6 @@
                        (append
                         (link-findings documents)
                         (adr-reference-findings documents)
-                        (section-reference-findings documents)
                         (inline-path-findings documents)
                         (layout-findings)
                         (maak-task-findings documents)

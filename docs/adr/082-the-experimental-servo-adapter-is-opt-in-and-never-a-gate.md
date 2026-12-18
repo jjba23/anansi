@@ -10,7 +10,7 @@
 
 ## Context
 
-The engine portfolio (README.md Section 1.1) reserves the experimental open-engine
+The engine portfolio (README.md the engine portfolio) reserves the experimental open-engine
 slot for Servo: runtime-detected, version-pinned, never a release gate.  Issue #21
 (M12) asks for a Servo adapter through `libservo`, honest about every gap, with the
 adapter removable without touching the browser.
@@ -61,7 +61,7 @@ release gate.**
   always queues one; a `load` sent while it is in flight can be lost.  `attach`
   spins with the delegate's events suppressed until the blank reports complete, then
   takes the core's navigations.
-- **What is honest about the gaps.**  Section 3.6's Servo column and
+- **What is honest about the gaps.**  The engine capability matrix's Servo column and
   `EngineCapabilities` answer the measured truth: navigate, reload, URL/title/load
   events, zoom, evaluate, forwarded input, frames, create/destroy and screenshot are
   `yes`; navigate/reload/stop/back/forward, find and print/PDF/screenshot are

@@ -3,7 +3,7 @@
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; One site, walked politely, as a tree (README.md, Sections 4.3 and 11, task
+;; One site, walked politely, as a tree (README.md, the event loop and the roadmap, task
 ;; M6-06).
 ;;
 ;; The crawl is a *job*: a child process the host owns, so it never shares a

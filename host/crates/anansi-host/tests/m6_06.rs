@@ -12,7 +12,7 @@
 //! the core directory and the sibling checkout are the caller's, because the
 //! Guile that carries `(json)` and araneola is a property of the machine's
 //! environment.  A machine without them prints a named skip and nothing else:
-//! README.md, Section 9, "a test that cannot run on a runner is skipped with a
+//! README.md, the testing and CI chapter, "a test that cannot run on a runner is skipped with a
 //! named reason, never silently passed."
 
 use std::ffi::OsString;

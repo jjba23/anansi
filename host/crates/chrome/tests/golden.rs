@@ -39,7 +39,7 @@
 //! # Skipping, never a flaky red job
 //!
 //! A machine with no ImageMagick (`import` and `convert`) or no `Xvfb` skips by name and
-//! exits successfully, as README.md Section 9 asks.  Font files change glyph metrics
+//! exits successfully, as README.md the testing and CI chapter asks.  Font files change glyph metrics
 //! and anti-aliasing between machines; when the pinned font's fontconfig identity
 //! differs from the recorded one and a region does not match, the test prints a named
 //! skip that names both identities instead of failing.  A mismatch with the recorded

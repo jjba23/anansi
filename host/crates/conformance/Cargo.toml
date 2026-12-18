@@ -11,7 +11,7 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-description = "The engine conformance suite: navigate, evaluate, events, input and capabilities, run against the scripted double and against Chromium (README.md, Section 9; task M1-06)"
+description = "The engine conformance suite: navigate, evaluate, events, input and capabilities, run against the scripted double and against Chromium (README.md, the testing and CI chapter; task M1-06)"
 publish = false
 
 [lib]

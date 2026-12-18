@@ -145,7 +145,7 @@ anansi --capabilities
 ```
 
 `--capabilities` answers a different question from `--engines`: it prints the
-rows of Section 3.6's engine capability matrix as this build answers them, with
+rows of the engine capability matrix as this build answers them, with
 the evidence behind every `yes` and a sentence behind every `no` or
 `negotiated`.  Chromium, WebKit and the experimental Servo each have an adapter
 here, so all three have rows; `available` still says whether this binary can
@@ -424,7 +424,7 @@ over seven release runs the first-frame p95 ranged 251–578 ms while input to p
 stayed 32.4–37.3 ms.  The input-to-paint sample starts at the wire's `text` call;
 the off-screen `webkit.input-to-frame` row also includes the host's 16 ms frame
 clock, so the like-for-like comparison is about 48 ms against 66.1 ms.
-`docs/quality.md` Section 7.5 has the full table and named gaps.
+`docs/quality.md` the gates have the full table and named gaps.
 
 A machine without `webkitgtk-6.0.pc`, with no display and no `xvfb-run`, or
 without `Xvfb` or Xlib gets a named skip and writes no artifact, and the task
@@ -1395,7 +1395,7 @@ prints them as `chrome` lines, and a window draws them below the page from
 A visit records the URL verbatim (canonicalisation is araneola's), the title when
 the buffer had one, the time the navigation was asked for, the engine as the
 symbol a file writes, and a visit count that is 1 until M4-04 merges repeated
-visits to one canonical URL.  The tree's canonical form is README Section 4.5's
+visits to one canonical URL.  The tree's canonical form is README the trees'
 versioned adjacency list, and it round-trips through `tree->sexp` and
 `sexp->tree`; nothing writes it to a file yet -- the history file is M4-02's, and
 until then the tree lives in memory for the session.
@@ -1898,7 +1898,7 @@ moves to one with another scale; this machine has one monitor, so a hardware
 dual-monitor run is a named skip.  A Wayland or X11 session with no
 input-method service still composes dead keys through GTK's simple context; a
 real ibus or fcitx session drives the same multicontext through its own module.
-The M7-04 matrix in `docs/quality.md` Section 7.5 names every row and what
+The M7-04 matrix in `docs/quality.md` the gates name every row and what
 proves it.
 
 ## The policy bundle
@@ -2145,7 +2145,7 @@ and two sessions never see each other's definitions.
 the same module, and leaves both the form and its answer in the `*REPL*` buffer,
 an internal page at `anansi:repl`.  `M-x repl` shows the buffer, which works with
 the socket off.  The round trip is measured at p95 well under the 5 ms budget of
-Section 7.1 of the quality document, because the event loop's maintenance interval
+the budgets of the quality document, because the event loop's maintenance interval
 drops to one millisecond while a REPL is open.
 
 Two limits are known and not hidden: the socket is bound at start-up, so a reload
@@ -2474,7 +2474,7 @@ On WebKit both writers work since `v0.45.0`: the BMP comes from the snapshot and
 the PDF from `WebKitPrintOperation::print()` driven to GTK's "Print to File"
 backend, with the settings naming the printer, the `pdf` format and a `file://`
 output URI so no dialog opens (ADR-066).  The probe requires the printed file to
-begin with `%PDF-`, and `print/PDF/screenshot` is `yes` in Section 3.6's WebKit
+begin with `%PDF-`, and `print/PDF/screenshot` is `yes` in the engine capability matrix's WebKit
 column.
 
 ## Inspector and accessibility tree
@@ -2515,12 +2515,12 @@ Chromium's devtools works since `v1.1.11`: `open_devtools` calls CEF's
 message loop until `HasDevTools` reports the window, which is a native DevTools
 window whose target is the page (ADR-086).  The probe requires the opened
 DevTools handle and `cef_capture` opens DevTools through `view.command devtools`
-and requires the empty successful answer; Section 3.6's devtools row is `yes` on
+and requires the empty successful answer; the engine capability matrix's devtools row is `yes` on
 both engines.
 
 An engine that does not answer a capability gets `capability-missing` with the
 capability's name as the reason in the echo area, never a silent no-op.  That
-refusal is the documented behavior and not a missing command.  Section 3.6 asks a
+refusal is the documented behavior and not a missing command.  The engine capability matrix asks a
 row to be implemented or to fail with a reason and a test, and both commands have
 one at the host and in the core's suite.  A key that did nothing would leave a
 person unsure the key arrived.  When an adapter arrives the command keeps its
@@ -2688,7 +2688,7 @@ rm -rf ~/.cache/guile/ccache/*/$(pwd)/core
 ```
 
 The packaged browser ships compiled modules and runs with auto-compilation off
-(Section 7.4 of [the core](core.md)), so this only affects a checkout read from source.
+(the Scheme playbook of [the core](core.md)), so this only affects a checkout read from source.
 The client endpoint's handshake and its spec both resolve the version at run time
 for this reason, so a bare version bump no longer trips on it; a stale string
 anywhere else is still cleared by the command above.

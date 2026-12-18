@@ -22,7 +22,7 @@ path = "src/lib.rs"
 # reasoning for each absence is as important as the one for each presence.
 #
 # serde is here because the doctor report is the JSON `--doctor` prints
-# (README.md, Section 11, M0-09): the type derives `Serialize` once, in the
+# (README.md, the roadmap, M0-09): the type derives `Serialize` once, in the
 # crate that owns the report, instead of the CLI growing a hand-written mirror of
 # it that could drift.  It is a workspace dependency, so this crate picks no
 # version and no feature of its own.
@@ -39,7 +39,7 @@ path = "src/lib.rs"
 # syscall of its own), any GTK/D-Bus/portal client (a build dependency this
 # milestone does not need is worse than an honest refusal), and any crate that
 # would let a service be emulated by shelling out to another program
-# (README.md, Section 3.5).
+# (README.md, the platform model and tiers).
 [dependencies]
 anansi-platform = { path = "../platform" }
 serde.workspace = true

@@ -11,7 +11,7 @@
 //!
 //! [`ViewId`] is the host's handle for one engine view: minted where the view is
 //! created, stable for the view's life, and never reused while the host runs.  The
-//! IPC layer spells it to the core as an opaque string (README.md, Section 5.3),
+//! IPC layer spells it to the core as an opaque string (README.md, the IPC),
 //! which is why nothing outside this crate may do arithmetic on the number: a handle
 //! is identity, not an index.
 //!

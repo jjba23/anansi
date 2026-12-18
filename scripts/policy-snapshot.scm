@@ -5,8 +5,8 @@
 
 ;; The core's half of M1-03, made visible.
 ;;
-;; README.md Section 5.4 says the core owns keymaps and pushes a *compiled
-;; snapshot* on every change, and Section 7.3 says the host executes that snapshot
+;; README.md the key routing says the core owns keymaps and pushes a *compiled
+;; snapshot* on every change, and compiled policy says the host executes that snapshot
 ;; per key and never evaluates Scheme.  This program prints the snapshot for one
 ;; key scheme as the JSON the host decodes:
 ;;
@@ -14,12 +14,12 @@
 ;;
 ;; SCHEME is `emacs` (the default) or `cua`; MODE is the engine mode the bindings
 ;; apply in -- `normal` (the default), `insert` or `passthrough` -- because the
-;; same map answers differently depending on which mode the page is in (Section
-;; 5.4's routing table).
+;; same map answers differently depending on which mode the page is in (the key
+;; routing's table in `docs/host.md`).
 ;;
 ;; It has two readers, and that is why it is a program and not a test fixture
 ;; alone.  A human runs it to see what the browser will actually do with a key
-;; (`--dump-policy` of Section 7.3 will print this once the bundle has its other
+;; (`--dump-policy` of compiled policy will print this once the bundle has its other
 ;; sections).  And the gate compares its output for the emacs scheme, byte for
 ;; byte, with `protocol/fixtures/keys-emacs.json` -- the file the host crate
 ;; `anansi-input` decodes in its own tests.  So the two halves of the keymap
@@ -34,7 +34,7 @@
              (anansi keys))
 
 ;; Everything the program prints, as one JSON string: the snapshot the host
-;; decodes, keyed in the order Section 5.4 lists its fields.
+;; decodes, keyed in the order the key routing lists its fields.
 (define (snapshot-json scheme mode)
   (scm->json-string (keymap-snapshot (key-scheme scheme) #:mode mode)))
 

@@ -5,7 +5,7 @@
 
 //! The three node shapes and one search row.
 //!
-//! Each struct is the column list of one table in `docs/core.md` Section 4.5,
+//! Each struct is the column list of one table in `docs/core.md` the trees,
 //! field for field and in the same order, because that is the tuple the protocol
 //! carries: a reader comparing the table, the struct and a wire message should be
 //! able to do it line by line.  The structs are plain data -- public fields, no
@@ -15,7 +15,7 @@
 
 /// One navigation: a row of the visit tree.
 ///
-/// `canonical` is the URL used for sibling merging (Section 4.5 rule 5) and is
+/// `canonical` is the URL used for sibling merging (the trees rule 5) and is
 /// `None` in this build, because the canonicaliser arrives with M4-04; the column
 /// exists now so that adding it later is not a migration of the index but a value
 /// in a row.

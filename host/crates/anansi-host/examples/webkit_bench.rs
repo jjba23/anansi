@@ -5,7 +5,7 @@
 
 //! The WebKitGTK adapter's own paths, measured and written down (M9-09).
 //!
-//! README.md Section 7's M9 gate asks for WebKit budgets on Linux, and the
+//! README.md the performance chapter's M9 gate asks for WebKit budgets on Linux, and the
 //! walking-skeleton bench (`maak bench`) cannot supply them: it measures the host
 //! seams with the scripted double.  This harness drives the real
 //! `anansi_engine_webkit::WebKitEngine` -- each view a `WebKitWebView` in a

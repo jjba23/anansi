@@ -8,7 +8,7 @@
 //! libtest runs every `#[test]` on a worker thread it spawns, and Guile is
 //! thread-affine: an interpreter started on the main thread must be called from
 //! the main thread, so a libtest binary either aborts or corrupts memory
-//! (README.md, Section 16, rule 1).  Each test target here is declared with
+//! (README.md, the guile-safe rules, rule 1).  Each test target here is declared with
 //! `harness = false` and has its own `main`, which means one process, one main
 //! thread and one interpreter.
 //!
@@ -72,7 +72,7 @@ impl Cases {
 
     /// Record a case that could not run, with the reason and not silently.
     ///
-    /// README.md, Section 9: a test that cannot run on a runner is skipped with
+    /// README.md, the testing and CI chapter: a test that cannot run on a runner is skipped with
     /// a named reason, never passed quietly.
     pub fn skip(&mut self, what: &str, reason: &str) {
         println!("skip {}: {what}: {reason}", self.name);
