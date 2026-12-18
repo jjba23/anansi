@@ -313,7 +313,11 @@ Vertico style (ADR-085).  =v1.1.12= eases wheel notches and page-key scrolls ove
 the host's 16 ms frame clock (ADR-087), binds =C-v= / =M-v= in emacs and
 =PGDN= / =PGUP= in every scheme to =scroll-page-down= / =scroll-page-up=, and
 gives the prompt the completion-list movement, paging, abort and reverse-find
-keys (ADR-087).
+keys (ADR-087).  =v1.1.13= makes the pinned CEF runtime a package of its own
+(=anansi-cef=, ADR-088): the chromium column of the matrix below is what an
+*installed* browser answers, not only what a checkout with a filled cache does,
+because both recipes compile the adapter in and name the distribution as
+=ANANSI_CEF=.
 
 ** 3.6 Engine capability matrix
 

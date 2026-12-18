@@ -59,6 +59,7 @@ cites =ADR-064= means the file whose name begins =064-=.
 | [[file:085-the-context-menu-is-configurable-and-follows-the-pointer-by-default.md][ADR-085]] | the context menu is a pointer menu by default, or the Emacs + Vertico prompt | accepted | 2026-12-17 | M6-05 (the context menu; follows ADR-060) |
 | [[file:086-chromiums-devtools-are-cefs-native-showdevtools-window.md][ADR-086]] | Chromium's DevTools are CEF's native ShowDevTools window | accepted | 2026-12-17 | M6-01/Section 3.6 (the devtools row for Chromium) |
 | [[file:087-smooth-scrolling-is-eased-in-the-host.md][ADR-087]] | smooth scrolling is eased in the host, and page keys send one scroll step | accepted | 2026-12-17 | M4/M5 (page input and navigation) |
+| [[file:088-the-pinned-cef-runtime-is-a-package-the-installed-tree-finds.md][ADR-088]] | the pinned CEF runtime is a package the installed tree finds without a cache | accepted | 2026-12-18 | M8-06 (#43 — packaging the pinned CEF runtime) |
 
 * The numbers that have no file
 

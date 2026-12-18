@@ -25,6 +25,7 @@
 ;;   maak tor-exit  the Chromium Tor exit check, or a named skip when Tor is absent
 ;;   maak conformance  the engine conformance suite with no engine at all
 ;;   maak conformance-chromium  the same suite against real Chromium, or a named reason
+;;   maak packaged-conformance  that suite against the CEF distribution the recipes build (#43)
 ;;   maak webkit    the real engine through WebKitGTK, with no CEF and no window
 ;;   maak webkit-probe the WebKit adapter's own probe, or a refusal naming what is missing
 ;;   maak conformance-webkit  the same suite against real WebKitGTK, or a named skip
@@ -65,7 +66,8 @@
            build-all-engines build-chromium build-servo build-webkit cef
            cef-fetch cef-stop ci conformance conformance-chromium conformance-webkit demo docs
            docs-consistency emacs
-           fmt fmt-check gif guix-package lint nix-package release release-check
+           fmt fmt-check gif guix-package lint nix-package packaged-conformance
+           release release-check
            release-dry-run release-publish servo servo-probe soak tiers
            toolchain tor-exit siblings siblings-fetch siblings-test unit webkit
            webkit-probe window)
@@ -670,7 +672,17 @@ mistaken for a red test."
                  ;; job child) must use the one that can load `(json)', and the
                  ;; first `guile' on PATH is not always it.
                  #:env (list "GUILE_LOAD_PATH=./core:."
-                             (string-append "ANANSI_GUILE=" guile))
+                             (string-append "ANANSI_GUILE=" guile)
+                             ;; The specs hold characters that are not ASCII --
+                             ;; an emoji, an em dash -- and a Guile that cannot
+                             ;; install a UTF-8 locale (the one `veritas' runs
+                             ;; on prints "failed to install locale" when it
+                             ;; cannot) reads them as bytes and fails an
+                             ;; assertion about the echo area's own text.  The
+                             ;; locale is named for the same reason %sift-env
+                             ;; names it for the reader: the gate must not pass
+                             ;; or fail by the locale of the shell it runs in.
+                             "LC_ALL=C.UTF-8")
                  #:verbose? #t
                  #:allow-failure? #t))
            (lines (read-file-lines status-file))
@@ -919,7 +931,7 @@ names the half, so it can be run and read on its own."
   (run (list "cargo" "test" "--locked" "-p" "anansi-conformance")
        #:verbose? #t))
 
-(define (conformance-chromium)
+(define* (conformance-chromium #:optional (root (cef-root)))
   "Run the same conformance suite against real Chromium.
 
 The driver is @code{host/crates/engine-chromium-cef/tests/conformance.rs}, a
@@ -954,9 +966,13 @@ succeeds: a CI runner may have no browser, and a red job has to mean the engine
 started and failed, not that the runner never had one.  The skip names what is
 missing and how to fill it, so a green log with the skip says no browser ran;
 @code{maak conformance} is the half that needs no browser at all.  A direct run
-of the test binary prints the same skip (README.org, Section 9)."
-  (let ((root (cef-root)))
-    (if (not root)
+of the test binary prints the same skip (README.org, Section 9).
+
+ROOT is the distribution to drive, defaulting to the one this machine names
+(@code{cef-root}).  Passing it is what @code{maak packaged-conformance} does:
+the same suites, against the CEF package a distribution's recipe built rather
+than a developer's cache (M8-06, ADR-088)."
+  (if (not root)
         (log-info "skipped: no pinned CEF distribution is named and the standard cache root does not exist, so the Chromium conformance suite cannot run (ADR-041; `maak cef-fetch' fills the standard cache)~%")
         (begin
           (run (append (conformance-display)
@@ -1055,7 +1071,59 @@ of the test binary prints the same skip (README.org, Section 9)."
                            ;; load `(json)', as the popup check already does.
                            (string-append "ANANSI_GUILE=" (core-interpreter))
                            (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/cef_content"))
-               #:verbose? #t)))))
+               #:verbose? #t))))
+
+;; M8-06 (#43, ADR-088): the pinned CEF runtime became a package -- `cef.scm' for
+;; Guix, `cef.nix' for Nix -- and `maak guix-package' / `maak nix-package' ask the
+;; installed launcher whether it can see it.  The real-browser half is this task:
+;; the same conformance suites `maak conformance-chromium' drives, against the
+;; distribution the *package recipe* built rather than a developer's cache.
+;;
+;; It asks the package manager rather than a path in the environment because that
+;; is the claim: a package built from this checkout fetches the archive by hash
+;; once and the browser reads it from the store with no cache and no network.
+;; Either tool may be absent, and a machine with neither gets a named skip.
+
+(define (packaged-cef-root)
+  "The CEF store path this tree's package recipes built, or @code{#f}.
+
+The Guix recipe is asked first -- @code{guix build -f cef.scm}, a cache hit after
+@code{maak guix-package} built the browser -- and the Nix recipe second
+(@code{nix build .#anansi-cef}), because a machine may have one or the other.
+An answer that is not a store path is not an answer: a build that failed and a
+tool that is absent are both @code{#f}, and the caller names the skip."
+  (or (and (program-on-path? "guix")
+           (let ((path (captured-line "guix" "time-machine" "--channels=channels.scm" "--"
+                                      "build" "-f" "cef.scm")))
+             (and (string-prefix? "/gnu/store/" path) path)))
+      (and (program-on-path? "nix")
+           (let ((path (captured-line "nix" "build" ".#anansi-cef" "--no-link"
+                                      "--print-out-paths")))
+             (and (string-prefix? "/nix/store/" path) path)))
+      #f))
+
+(define (packaged-conformance)
+  "Drive the Chromium conformance suite against the packaged CEF distribution.
+
+This is M8-06's second half (#43, ADR-088): @code{maak conformance-chromium}
+drives whatever distribution this machine names or keeps in the standard cache,
+while this task drives the one the packaging recipe built -- @code{anansi-cef}
+from @code{cef.scm} or @code{cef.nix}.  The difference is the claim: a package
+built from this checkout unpacks the pinned archive into a store path, links the
+adapter against it, and an installed browser finds it there with no
+@code{~/.cache/anansi/cef} and no network.
+
+Both package managers are optional, as they are everywhere else in this file: a
+machine with neither prints a named skip and passes.  The suites themselves,
+their display wrapper and their own named skips are
+@code{conformance-chromium}'s -- this task only chooses the root.  CEF's sandbox
+stays at CEF's default (README.org, invariant 7): nothing here turns it off."
+  (let ((root (packaged-cef-root)))
+    (if (not root)
+        (log-info "skipped: neither guix nor nix answered with the anansi-cef package this tree's recipes build, so the Chromium conformance suite was not driven against a packaged runtime (#43; `maak guix-package' or `maak nix-package' builds one)~%")
+        (begin
+          (log-info "the packaged CEF distribution is ~a~%" root)
+          (conformance-chromium root)))))
 
 ;; `maak bench-webkit-native' is issue #48's follow-up to `maak bench-webkit': it
 ;; builds the windowed WebKit latency harness (host/crates/chrome/examples/
@@ -2105,13 +2173,41 @@ which is a better sentence than \"exit 1\"."
     (close-pipe port)
     (if (eof-object? line) "" (string-trim-both line))))
 
+(define (captured-output program . arguments)
+  "Run PROGRAM with ARGUMENTS and return its whole output as one string.
+
+@code{captured-line} reads the first line, which is what a version answer is;
+this reads all of it, which is what a JSON report is."
+  (let* ((port (apply open-pipe* OPEN_READ program arguments))
+         (text (get-string-all port)))
+    (close-pipe port)
+    text))
+
+(define (chromium-available? engines-json)
+  "Return #t when an @code{anansi --engines} report says chromium is available.
+
+The report is a JSON list of one object per engine, each with @code{name},
+@code{available} and a @code{reason}; the question is whether the chromium entry
+answers @code{true}.  It is read as text rather than as JSON because the answer
+this task wants is one field of one object, and a report that cannot be parsed
+is a report that does not say chromium is available."
+  (let ((marker (string-contains engines-json "\"name\": \"chromium\"")))
+    (and marker
+         (let ((entry (substring engines-json marker
+                                 (min (string-length engines-json)
+                                      (+ marker 400)))))
+           (and (string-contains entry "\"available\": true") #t)))))
+
 (define (package-smoke package out)
   "Check that the installed PACKAGE at OUT answers as this tree declares.
 
-Three questions, each of which fails for a different reason: the launcher's
+Four questions, each of which fails for a different reason: the launcher's
 version (which runs the core, so it proves the wrapper and the load path), the
-host's version (which proves the sibling binary), and the doctor report (which
-proves the platform report answers from a store path)."
+host's version (which proves the sibling binary), the doctor report (which proves
+the platform report answers from a store path), and @code{anansi --engines}
+(which proves the packaged launcher ships an engine -- chromium, since M8-06 made
+the pinned CEF runtime a package, ADR-088 -- out of the store it was installed
+from, with no cache and no network)."
   (let* ((anansi (string-append out "/bin/anansi"))
          (host (string-append out "/bin/anansi-host"))
          (expected (declared-version)))
@@ -2133,6 +2229,15 @@ proves the platform report answers from a store path)."
     (unless (zero? (status:exit-val (system* anansi "--doctor")))
       (task-error (string-append package ": the installed `anansi --doctor` refused")
                   #:hint "The doctor report is the host's; a refusal here is a sentence to read above."))
+    ;; M8-06 (#43, ADR-088): the packaged launcher must ship a browser.  The
+    ;; question is asked of the installed `anansi`, whose wrapper names the CEF
+    ;; distribution the package depends on; a run answered by ~/.cache/anansi/cef
+    ;; would be the cache answering, not the package.
+    (let ((engines (captured-output anansi "--engines")))
+      (unless (chromium-available? engines)
+        (task-error (string-append package ": the installed launcher does not report Chromium available")
+                    #:hint (string-append "The package links `anansi-host/cef-runtime' and its wrapper exports ANANSI_CEF pointing at the anansi-cef input (ADR-088).  What `anansi --engines` answered:\n" engines)))
+      (log-info "anansi --engines: chromium is available from ~a" out))
     (log-info "anansi --doctor answered from ~a" out)))
 
 (define (guix-package)
@@ -2146,10 +2251,16 @@ MSRV), and a Guix release that still ships 1.85 stops in the build phase with
 
 What it installs: @code{bin/anansi}, @code{bin/anansi-host} and
 @code{bin/anansi-window}; the core and the configuration vocabulary on Guile's
-site path under @code{share/guile/site/3.0}; a desktop entry and an icon; and a
-wrapper for the launcher that names the store's core, interpreter and load path.
+site path under @code{share/guile/site/3.0}; a desktop entry and an icon; the
+pinned CEF runtime's resources beside the binaries (links into the
+@code{anansi-cef} store path, M8-06, ADR-088); and a wrapper for the launcher
+that names the store's core, interpreter, load path and the CEF distribution
+(@code{ANANSI_CEF}).
 
-A machine without @code{guix} gets a named skip."
+The smoke test then asks the installed program four questions -- its version,
+the host's version, @code{--doctor}, and @code{--engines} reporting Chromium
+available from the store, with no cache in the picture (ADR-088) -- and a
+machine without @code{guix} gets a named skip."
   (if (not (program-on-path? "guix"))
       (log-info "skipped: guix is not on PATH, so the Guix package cannot be built here (the recipe is guix.scm)~%")
       (let* ((build-log "reports/packaging/guix-build.log")
@@ -2177,9 +2288,10 @@ A machine without @code{guix} gets a named skip."
   "Build the Nix package and smoke the installed launcher.
 
 @code{nix build .#anansi} builds @code{default.nix} -- the same tree the Guix
-package installs -- and the smoke test is the same three questions.  The flake's
-own @code{checks.anansi-smoke} asks the first two from inside a derivation, so a
-machine that runs @code{nix flake check} gets them without this task.
+package installs -- and the smoke test is the same four questions.  The flake's
+own @code{checks.anansi-smoke} asks the versions and the @code{--engines}
+question from inside a derivation, so a machine that runs @code{nix flake check}
+gets them without this task.
 
 A machine without @code{nix} gets a named skip."
   (if (not (program-on-path? "nix"))

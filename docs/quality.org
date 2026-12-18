@@ -562,6 +562,15 @@ skipped: a green =maak ci= says the contract and the declarations hold, and a
 green =maak conformance-chromium= or =maak conformance-webkit= with no skip line
 in its output says the engine ran.
 
+The packaged tree is held to the same rule (M8-06, ADR-088).  =maak
+guix-package= and =maak nix-package= build the installed program and ask it four
+questions -- the launcher's version, the host's version, =--doctor=, and =anansi
+--engines= answering Chromium available out of the store, with no cache in the
+picture -- and =maak packaged-conformance= drives the Chromium conformance suite
+against the distribution the recipes built rather than a developer's cache, with
+CEF's sandbox on.  Both print a named skip on a machine without their tool: a
+green run *without* the skip is the proof, and the gate still runs neither.
+
 =v0.44.0='s additions are held to the same split.  The new engine capability
 (=EngineCapability::Preload=, ADR-065) has host tests that the gate runs against
 the scripted double -- the refusal, the forwarding on =view.create=, the absence
@@ -737,6 +746,16 @@ drop on navigation; Veritas tests pin the bindings, the registry, the step for
 a pane's height and the prompt keys; schema fixtures pin the valid scroll
 request and two refusals.  The UI was not re-run by hand for this release's
 scrolling.
+
+=v1.1.13= makes the pinned CEF runtime a package (M8-06, #43, ADR-088) and gives
+that path its own two proofs: the packaging smoke in =maak guix-package= and
+=maak nix-package= now asks a fourth question -- =anansi --engines= reporting
+chromium available from the installed store path, with no cache in the picture
+-- and =maak packaged-conformance= drives the whole Chromium conformance suite
+against the distribution the recipe built (the Guix =anansi-cef= store path)
+with CEF's sandbox on.  Neither is part of the gate: like every engine task it
+prints a named skip on a machine without its tool, and =maak ci= still builds
+and tests with =cef-runtime= off.
 
 =v1.1.11= makes the right-click context menu configurable (ADR-085) and gives
 Chromium its DevTools window through CEF's =ShowDevTools= (ADR-086).  The new

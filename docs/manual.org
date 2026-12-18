@@ -76,6 +76,21 @@ If it is not, name the one that is: =export ANANSI_GUILE=/path/to/guile=.
 
 ** Chromium (only if you want the real engine)
 
+An *installed* anansi already has it.  Both package recipes -- =guix.scm= and
+=default.nix= (M8-01) -- take the pinned distribution as the package
+=anansi-cef= (M8-06, [[file:adr/088-the-pinned-cef-runtime-is-a-package-the-installed-tree-finds.md][ADR-088]]),
+compile the Chromium adapter in, and name the distribution from the launcher's
+wrapper, so =anansi --engines= answers chromium available out of the store it
+came from, with no cache, no =maak cef-fetch= and no network:
+
+#+begin_src shell
+guix time-machine --channels=channels.scm -- build -f guix.scm   # or: nix build .#anansi
+guix time-machine --channels=channels.scm -- build -f cef.scm    # the runtime alone (or: nix build .#anansi-cef)
+#+end_src
+
+A *checkout* is the other case: it builds against the pinned distribution out of
+a cache, and =maak cef-fetch= fills it.
+
 #+begin_src shell
 maak cef-fetch
 #+end_src
@@ -203,7 +218,12 @@ shown in =--doctor= as a discovery, not as the engine the loader opens.
 A binary built with =cef-runtime= links =libcef.so=, and the loader resolves it
 before =main= runs.  Put the distribution's directory on =LD_LIBRARY_PATH= (what
 =maak cef= does) even for =--doctor=; without it the binary cannot start,
-which is a packaging fact and not a report.
+which is a packaging fact and not a report.  A *packaged* binary is the case
+where nothing has to be set: the link step puts the distribution's directory in
+the binary's RUNPATH, the wrapper names the same package as =ANANSI_CEF=, and
+the runtime's resources are installed beside the binaries, so an installed
+=anansi= starts and reports Chromium with no =LD_LIBRARY_PATH= and no cache
+(M8-06, ADR-088).
 
 * The tasks you will actually run
 
@@ -221,6 +241,7 @@ which is a packaging fact and not a report.
 | =maak ci= | the gate: format, lint, docs, build, test | no | no |
 | =maak conformance= | the engine conformance suite against the scripted double | no | no |
 | =maak conformance-chromium= | the same suite against real Chromium | CEF (skips) | yes (or =xvfb-run=) |
+| =maak packaged-conformance= | the same suite against the CEF distribution the packages build (#43) | CEF from =guix= or =nix= (skips) | yes (or =xvfb-run=) |
 | =maak conformance-webkit= | the same suite against real WebKitGTK 6.0, the frame backend and the windowed native session | WebKitGTK (skips) | yes (or =xvfb-run=) |
 | =maak fmt= | writes the formatting the gate checks for | no | no |
 | =maak lint= | clippy, sift, and the portability lint | no | no |

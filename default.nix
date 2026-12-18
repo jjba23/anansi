@@ -21,19 +21,18 @@
 # `maak release-check` refuses a release whose copies disagree, and
 # `maak nix-package' compares the built `anansi --version' with that number.
 #
-# What the build does *not* do, both on purpose:
+# Both engines are compiled in.  WebKitGTK 6.0 is a system library this package
+# links; Chromium's runtime is `cef.nix` -- the same pinned archive `cef.scm`
+# pins (M8-06, ADR-088), fetched once by Nix and taken here as an input, with
+# `CEF_PATH` naming it for the build and `ANANSI_CEF` naming it for the
+# installed launcher.  The distribution's resources land beside the binaries,
+# because CEF resolves its .pak files, locales and icudtl.dat from the
+# executable's own directory.
 #
-# - No CEF.  The engine is a pinned 340 MB runtime the adapter fetches into a
-#   cache of its own (`maak cef-fetch`, ADR-041); a package that vendored a
-#   browser would be a different program's release schedule.  WebKit is not CEF:
-#   WebKitGTK 6.0 is a system library this package links, and the adapter that
-#   drives it is compiled in by the `anansi-host/webkit-runtime` feature this
-#   file passes to cargo.  Nothing is fetched for it and the sandbox is never
-#   turned off; a machine whose store has no WebKitGTK can still build the tree
-#   without the feature, and `maak ci` does.
-# - No test suite.  `cargo test --workspace' starts real processes, wants a
-#   display for the window's checks and a Guile with guile-json on a load path
-#   the sandbox does not set up: `maak ci` is the gate that runs it.
+# One thing the build does *not* do: the test suite.  `cargo test --workspace`
+# starts real processes, wants a display for the window's checks and a Guile
+# with guile-json on a load path the sandbox does not set up: `maak ci` is the
+# gate that runs it.
 
 { lib
 , rustPlatform
@@ -54,11 +53,12 @@
 , guile_3_0
 , guile-json
 , sqlite
+, cef
 }:
 
 rustPlatform.buildRustPackage {
   pname = "anansi";
-  version = "1.1.12";
+  version = "1.1.13";
 
   src = ./.;
 
@@ -87,11 +87,11 @@ rustPlatform.buildRustPackage {
     libsysprof-capture
     libselinux
     libsepol
-    # WebKitGTK 6.0, the second engine (M9, ADR-064): a system library, unlike
-    # CEF, so it is linked rather than fetched, and `libsoup_3' is beside it
-    # because `webkitgtk-6.0.pc' requires `libsoup-3.0.pc'.  The adapter that
-    # drives it is compiled in by `cargoBuildFlags' below; the feature is off by
-    # default and nothing the gate runs needs either package.
+    # WebKitGTK 6.0, the second engine (M9, ADR-064): a system library, so it is
+    # linked rather than fetched, and `libsoup_3' is beside it because
+    # `webkitgtk-6.0.pc' requires `libsoup-3.0.pc'.  The adapter that drives it
+    # is compiled in by `cargoBuildFlags' below; the feature is off by default
+    # and nothing the gate runs needs either package.
     webkitgtk_6_0
     libsoup_3
     guile_3_0
@@ -102,11 +102,16 @@ rustPlatform.buildRustPackage {
     sqlite
   ];
 
-  # `anansi-host` answers WebKit when the build carries the feature (ADR-064):
-  # the packaged launcher is the program a person installs, and a browser that
-  # ships an engine it was built without is not that.  CEF stays out (the header
-  # says why), so this is the one engine the package turns on.
-  cargoBuildFlags = [ "--features" "anansi-host/webkit-runtime" ];
+  # Both engines: WebKit (ADR-064) and Chromium (M8-06, ADR-088).  The packaged
+  # launcher is the program a person installs, and a browser that ships an
+  # engine it was built without is not that; both features are off by default in
+  # the workspace, so `maak ci` still builds and tests with neither.
+  cargoBuildFlags = [ "--features" "anansi-host/webkit-runtime,anansi-host/cef-runtime" ];
+
+  # `cef-dll-sys` resolves `<CEF_PATH>/<cef-version>/cef_linux_x86_64`, reads its
+  # `archive.json` and links the library from there: pointed at `cef`'s store
+  # path that is a hit, and the build fetches nothing (ADR-088).
+  env.CEF_PATH = "${cef}";
 
   # The suite is `maak ci`'s job (see the header).
   doCheck = false;
@@ -130,9 +135,27 @@ rustPlatform.buildRustPackage {
     install -m644 resources/anansi.jpeg "$out/share/icons/hicolor/256x256/apps/anansi.jpeg"
     install -m644 README.org LICENSE "$out/share/doc/anansi/"
 
+    # Chromium's resources, beside the binaries: CEF resolves its .pak files,
+    # icudtl.dat and the locales from the executable's own directory, and
+    # `cef-dll-sys` copied them into target/release before this phase ran.  They
+    # are links into `cef`'s store path rather than copies: libcef.so is 1.4 GB,
+    # the binaries already name that directory in their RUNPATH (so the loader
+    # reads the library from there), and a second copy would be hundreds of
+    # megabytes duplicated for nothing.  `ln -sf` because `cargoInstallHook` has
+    # already put some of these files in `bin/`.  The distribution's own
+    # `libvulkan.so.1` and `libvk_swiftshader.so` are left out on purpose: they
+    # are the one part of the runtime whose dependencies (`libgcc_s`, the loader)
+    # are not in a store RUNPATH, and nothing this tree does loads them.
+    for name in locales chrome_100_percent.pak chrome_200_percent.pak \
+                resources.pak icudtl.dat v8_context_snapshot.bin \
+                chrome-sandbox vk_swiftshader_icd.json libcef.so; do
+      ln -sf "${cef}/158.0.6/cef_linux_x86_64/$name" "$out/bin/$name"
+    done
+
     wrapProgram $out/bin/anansi \
       --set ANANSI_CORE_DIR "$siteDir/anansi" \
       --set ANANSI_GUILE "${guile_3_0}/bin/guile" \
+      --set ANANSI_CEF "${cef}" \
       --prefix GUILE_LOAD_PATH : "$siteDir:${guile_3_0}/share/guile/site/3.0:${guile-json}/share/guile/site/3.0" \
       --prefix GUILE_LOAD_COMPILED_PATH : "$out/lib/guile/3.0/site-ccache:${guile_3_0}/lib/guile/3.0/site-ccache:${guile-json}/lib/guile/3.0/site-ccache"
   '';

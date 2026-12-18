@@ -259,3 +259,29 @@ real-engine proof is allowed to be absent.  A named root still runs rather than
 skipping, even an empty one: naming a root is a claim that there is a
 distribution to fetch or use.  An existing standard cache directory gets the same
 treatment, so the skip means no root at all.
+
+## Update 2026-12-18: the packaged path (M8-06, ADR-088)
+
+The decision above left the *installed* program out of the pinned path: a package
+built by `guix.scm` or `default.nix` had the `cef-runtime` feature off, so an
+installed anansi answered WebKit and no Chromium, and the only way to have one was
+`maak cef-fetch` into a developer's cache.  ADR-088 settles that half: the pinned
+archive is now a package of its own, `anansi-cef` in `cef.scm` and `cef.nix`, an
+`origin`/`fetchurl` fixed by the same SHA-256 the archive has
+(`01yvcdlvpwsv08dy0yiyi05mlgy8qrl9grfm82cy85dwy0ncgfn0`, 339,902,305 bytes),
+unpacked and arranged into `<root>/158.0.6/cef_linux_x86_64/` exactly as
+`cef-dll-sys` expects -- `Release/` and `Resources/` beside each other, the
+headers and the CMake project beside them, and the `archive.json` its build
+script reads.  Both recipes take it as an input, compile
+`anansi-host/cef-runtime` in, set `CEF_PATH` for the build (so nothing is fetched
+from the CDN) and export `ANANSI_CEF` from the launcher's wrapper (so
+`anansi --engines` and `--doctor` read the store path, with no cache in the
+picture).
+
+What that leaves unchanged is the record's own rule: no unpinned download, the
+sandbox never disabled, and `maak ci` still browserless -- `cef-runtime` stays off
+by default in the workspace, so a checkout without a package manager and without
+`~/.cache/anansi/cef` still builds everything the gate runs.  `maak cef-fetch`
+stays for checkouts, and the release SBOM keeps recording the pin, which is now
+the same hash the recipes name.  What is still outside this record's scope is the
+other platforms' archives (M10, M11) and a distribution-repository recipe (M8-07).

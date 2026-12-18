@@ -1,3 +1,83 @@
+* v1.1.13 -- the pinned CEF runtime is a package the installed browser finds
+
+This is =v1.1.13=.  It closes the last in-tree packaging blocker for 1.0: an
+installed anansi ships Chromium, out of the store it was installed from, with
+no cache and no network (ADR-088, M8-06, #43).
+
+** =anansi-cef=, the distribution as a package
+
+Both package recipes now carry the pinned CEF runtime as a package of their own
+-- =cef.scm= for Guix and =cef.nix= for Nix, exposed as =packages.anansi-cef=.
+It is one fixed-output source, the archive the bindings pin
+(=cef_binary_158.0.6+g23f1736+chromium-158.0.8127.89_linux64_minimal.tar.bz2=,
+339,902,305 bytes, SHA-256
+=01yvcdlvpwsv08dy0yiyi05mlgy8qrl9grfm82cy85dwy0ncgfn0=), unpacked and arranged
+into =158.0.6/cef_linux_x86_64/= exactly as =cef-dll-sys= expects to find a
+distribution: =Release/= and =Resources/= side by side with the headers, the
+CMake project and an =archive.json= naming the archive and its SHA-1.  CEF's
+own =LICENSE.txt= (BSD-3-Clause) and =CREDITS.html= install under
+=share/doc/anansi-cef=.  Nothing is downloaded by a build phase and CEF's
+sandbox stays at its default.
+
+** The packages link Chromium and name it
+
+=guix.scm= and =default.nix= take =anansi-cef= as an input and compile
+=anansi-host/cef-runtime= in beside =webkit-runtime=: the packaged launcher is
+the program a person installs, and a browser that ships an engine it was built
+without is not that.  =CEF_PATH= is set to the store path for the build, so the
+bindings link the library from there; the binaries' RUNPATH names the same
+directory; the runtime's resources (locales, the =.pak= files, =icudtl.dat=,
+=chrome-sandbox=) are installed beside the three binaries as links into that
+store path; and the launcher's wrapper exports =ANANSI_CEF=, which is what
+=anansi --engines= and =--doctor= read.  An installed =anansi --engines= now
+answers =chromium: available= with no =~/.cache/anansi/cef= and no network.
+=maak cef-fetch= stays for checkouts, and =maak ci= stays browserless:
+=cef-runtime= is still off by default in the workspace.
+
+** Two new proofs
+
+The packaging smoke asks a fourth question: after the launcher's version, the
+host's version and the doctor report, =maak guix-package= and =maak nix-package=
+require =anansi --engines= to report Chromium available from the installed
+tree, and the flake's =checks.anansi-smoke= asks the same.  The new =maak
+packaged-conformance= drives the whole Chromium conformance suite -- the
+scenarios, the popup and permission process trees, M6-01's proxy/block/storage/
+save-page checks, M7-03's accessibility tree, and the packaged find script --
+against the distribution the recipes built rather than a developer's cache, with
+CEF's sandbox on.  Both print a named skip on a machine without their tool.
+
+** Checks
+
+=guix time-machine --channels=channels.scm -- build -f cef.scm= built
+=anansi-cef-158.0.6=, and its store path was inspected against what
+=cef-dll-sys= reads: the =158.0.6/cef_linux_x86_64= layout, its =archive.json=,
+and a RUNPATH on =libcef.so= that resolves every one of its DT_NEEDED entries.
+=maak guix-package= built the browser from =guix.scm= and smoked the installed
+program: =anansi --version= (=anansi-core 1.1.13=), =anansi-host --version=
+(=1.1.13=), =anansi --doctor=, and =anansi --engines= answering chromium
+available at 158.0.6 from =/gnu/store/…-anansi-1.1.13=, with the CEF
+distribution named at =/gnu/store/…-anansi-cef-158.0.6=.  =maak nix-package=
+asked the same four questions of the Nix package and got the same answers.
+=maak packaged-conformance= drove every Chromium suite -- the scenarios, the
+popup and permission process trees, M6-01's proxy/block/storage/save-page
+checks, M7-03's accessibility tree and the packaged find script -- against the
+packaged distribution with the sandbox on.  =maak ci= (format, lint, docs,
+docs-consistency, build, tiers, the Rust and Veritas suites, the Emacs client,
+the sibling suites) was green.  The window was not driven by hand for this
+release: the packaging changed, not the chrome.  Two docstring lines =v1.1.12=
+left over sift's 96-column limit in =core/anansi/keys.scm= are reflowed, so
+=maak lint= is green again, and the Veritas run names =LC_ALL=C.UTF-8= (as
+=sift= already did): a Guile that cannot install a UTF-8 locale read the emoji
+in =session.scm='s echo-area assertion as bytes, so the gate's result depended
+on the shell's locale.
+
+** What is still open
+
+M8-07 (#44, a distribution-repository recipe beyond Guix and Nix), the CI runner
+image that would let the packaging and conformance jobs run rather than skip
+(#28, #2), and the other platforms' CEF archives (M10, M11).
+
+
 * v1.1.12 -- smoothly eased scrolling, page keys and prompt traversal keys
 
 This is =v1.1.12=.  It makes wheel and page-key scrolling glide instead of

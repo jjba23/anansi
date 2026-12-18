@@ -113,6 +113,9 @@ resources/                  the demo film and its manifest and checksum, the ima
 guix.scm default.nix        the package, one recipe for each of the two package
                             managers (M8-01): the same tree under $out, the
                             launcher wrapped, a smoke test each
+cef.scm cef.nix             the pinned CEF runtime as a package of its own
+                            (M8-06, ADR-088): the archive by hash, unpacked into
+                            the layout the bindings read
 flake.nix flake.lock        the Nix dev shell and packages.anansi, the smoke check, and the
                             locked flake inputs
 maak.scm                    one task file for the whole gate
@@ -125,7 +128,9 @@ Tooling: =maak.scm= is the only task file (=maak ci= formats, lints, builds
 and tests; =maak conformance= runs the engine conformance suite against the
 scripted double, =maak conformance-chromium= against real Chromium and =maak
 conformance-webkit= against real WebKitGTK 6.0, both real-engine tasks printing
-a named skip when their engine is absent; =maak
+a named skip when their engine is absent, and =maak packaged-conformance= runs
+the Chromium suite against the CEF distribution the packaging recipes build
+(M8-06, ADR-088); =maak
 cef-fetch= fetches the pinned CEF distribution into the cache root and =maak cef=
 runs the real Chromium adapter when one is there, and
 =maak browse= visits a page in it (=ANANSI_URL=, default

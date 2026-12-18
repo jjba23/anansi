@@ -35,7 +35,7 @@ It puts a Lisp machine to the world wide web at your fingertips.
 🧪 *Experimental.*  anansi is already a browser to live in: two real engines behind
 one contract, a Guile core that owns the browser state and reloads from source
 while the window stays up, and a Rust host that owns the platform.  The last tag is
-=v1.1.12=; the [[file:docs/release-notes.org][release notes]] say what each tag
+=v1.1.13=; the [[file:docs/release-notes.org][release notes]] say what each tag
 added and the [[file:docs/roadmap.org][roadmap]] says what is next.  No tag
 promises a stable API yet.
 
@@ -139,7 +139,7 @@ settings page.
 | Rust 1.92+, edition 2024                      | the host, the adapter, the tests                                                 | =rustup= or the Guix manifest                                                                                                                                                   |
 | Guile 3 with =guile-json=                     | the core                                                                         | the gate picks an interpreter that can =(use-modules (json))=                                                                                                                   |
 | GTK 4.18 or newer, with its development files | the browser window, and the =anansi-chrome= crate every workspace build compiles | =gtk4-devel= on Void and Fedora, =libgtk-4-dev= on Debian, =gtk4= on Arch; 4.16 is too old for =gtk4-rs=' =v4_18= feature.  Build-time only, no display is needed to compile it |
-| A CEF distribution                            | only for the real engine                                                         | =maak cef-fetch= fetches and checksum-verifies the pinned one; see below                                                                                                        |
+| A CEF distribution                            | only for the real engine                                                         | the Guix and Nix packages carry it as =anansi-cef= (M8-06, ADR-088); a checkout fetches and checksum-verifies the pinned one with =maak cef-fetch=; see below                           |
 | WebKitGTK 6.0 development files (=webkitgtk-6.0.pc=), optional | only for the WebKit engine                                             | =webkitgtk6.0-devel= on Void and Fedora, =libwebkitgtk-6.0-dev= on Debian, =webkitgtk-6.0= on Arch; =maak ci= and =maak build= never need it, and =maak conformance-webkit= prints a named skip when the file is absent.  It is also what =ANANSI_ENGINE=webkit maak browse= and =ANANSI_ENGINE=webkit maak window= need |
 | About 3.5 GB of disk                          | the pinned CEF runtime                                                           | not needed for =maak demo= or =maak ci=                                                                                                                                         |
 | libservo 0.9 (crates.io), optional            | only for the experimental Servo engine (`--features servo`)                       | compiled from the pinned crates on first build; no display and no system library; =maak ci= never builds it (ADR-082)                                                             |
@@ -182,10 +182,14 @@ guix time-machine --channels=channels.scm -- install -f guix.scm
 
 =guix.scm= installs the three binaries, the core and the configuration
 vocabulary on Guile's site path, a desktop entry, and a wrapper for the launcher
-that names the store's core and interpreter -- so =anansi= runs from anywhere.
+that names the store's core, interpreter and -- since M8-06 (ADR-088) -- the
+pinned CEF distribution its =anansi-cef= input built -- so =anansi= runs, and
+reports Chromium, from anywhere with no cache and no network.
 The =time-machine= is not decoration: the package needs Rust 1.92 or newer, and
 the pin in =channels.scm= is the toolchain the gate itself runs in.
-=maak guix-package= builds it and smokes the result.
+=maak guix-package= builds it and smokes the result: the installed launcher's
+version, the host's version, the doctor report, and =anansi --engines= answering
+Chromium available.
 
 ** As a Nix package
 
@@ -196,8 +200,9 @@ nix flake check                    # the smoke check of the installed launcher
 #+end_src
 
 =default.nix= installs the same tree as the Guix package, and the flake exposes
-it as =packages.<system>.anansi= and =apps=.=anansi=.  =maak nix-package= builds
-it and runs the same three smoke questions.
+it as =packages.<system>.anansi= and =apps=.=anansi=, with the pinned CEF runtime
+as =packages.<system>.anansi-cef= (=cef.nix=).  =maak nix-package= builds it and
+runs the same four smoke questions.
 
 ** With Guix, as the environment the gate itself uses
 
@@ -241,6 +246,9 @@ its own probe; `maak ci` builds none of them.
 
 ** Getting a CEF distribution (real Chromium only)
 
+A package installs it as =anansi-cef= (=cef.scm=, =cef.nix=) and names it, so
+this section is about a *checkout*.
+
 #+begin_src shell
 maak cef-fetch
 #+end_src
@@ -249,7 +257,9 @@ It fills the standard cache, =~/.cache/anansi/cef=, verifies the pinned
 archive, and copies the runtime beside the binaries.  A second run over a
 complete cache downloads nothing.  The CEF tasks look in =ANANSI_CEF=, then
 =CEF_PATH=, then that cache.  See [[file:docs/adr/041-cef-distribution.md][ADR-041]]
-for why the distribution is pinned and fetched rather than vendored.
+for why the distribution is pinned and fetched rather than vendored, and
+[[file:docs/adr/088-the-pinned-cef-runtime-is-a-package-the-installed-tree-finds.md][ADR-088]]
+for the packaged path.
 
 * Quick start
 :PROPERTIES:
@@ -335,6 +345,7 @@ maak.scm              the one task file: fmt, lint, docs, build, unit, cef, webk
 manifest.scm          the Guix environment those tasks run in
 channels.scm          the channel pin that makes the gate reproducible
 guix.scm default.nix  the package for Guix and for Nix (the flake exposes it)
+cef.scm cef.nix       the pinned CEF runtime as a package of its own (M8-06, ADR-088)
 #+end_example
 
 The full tree, and what each directory is allowed to know, is in

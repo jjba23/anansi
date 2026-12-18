@@ -467,7 +467,8 @@ tab and `C-x t p' pins it.  `C-g' stops the load in progress in normal mode, and
 is the Emacs `keyboard-quit' reflex everywhere else: it aborts an open prompt,
 cancels a pending prefix without running it, and leaves insert or passthrough
 mode through the same `escape' command the leader runs.  The leader is `ESC', so
-the browser's stop key is not the key an insert mode uses to leave the page.  `C-x C-+' zooms the page,
+the browser's stop key is not the key an insert mode uses to leave the page.
+`C-x C-+' zooms the page,
 spelled as Emacs spells text scale; it is compiled, but a chord carries no factor,
 so it refuses by name -- `M-x zoom 1.5' is the way to give it one.
 `C-z' is passed through to the page, so a site that binds it keeps it --
@@ -477,7 +478,8 @@ starts or continues a search forward, `C-r' opens the find prompt in reverse,
 `M-n' moves to the next match, and `M-c' and `M-r' flip the two match options.
 Inside the find prompt, `C-r' and `C-s' walk backward and forward while the
 prompt stays open.  All are modifier chords, so no page letter is taken, and
-none of them stands in a prefix relation with a binding already here.  M3-03 adds `C-h k', Emacs's key
+none of them stands in a prefix relation with a binding already here.  M3-03
+adds `C-h k', Emacs's key
 description, which reads a sequence in a prompt and names the command it runs.
 Scrolling is bound the way Emacs binds it and the way a CUA browser does:
 `C-v' and `M-v' scroll the focused page down and up by most of a pane, and

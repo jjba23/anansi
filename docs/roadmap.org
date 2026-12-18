@@ -23,7 +23,7 @@ The [[https://github.com/jjba23/anansi/milestones][milestone list]] is the
 progress view.  A tracking issue opens with the goal, the task checklist and
 the exit criteria; each task issue holds its scope and its "done when".
 
-* The active plan (2026-12-17, v1.1.12)
+* The active plan (2026-12-18, v1.1.13)
 
 M9 is closed; the Linux 1.0 blockers in M6/M7/M8 are what stands between this
 tree and 1.0.0.
@@ -60,7 +60,7 @@ criteria are verified; the milestone's release is 1.1.0.
 | [[https://github.com/jjba23/anansi/issues/10][#10]] | M7-03: accessibility | Settled in =v1.1.8= (ADR-081): Chromium's page tree comes from CEF's windowless accessibility handler (the =m7_03= real-browser check requires a heading, a link and a button by role and name), Section 3.6's accessibility row and =--capabilities= are =yes=, and the chrome's smoke test walks the accessibility bus the way a screen reader does (a named skip without one) |
 | [[https://github.com/jjba23/anansi/issues/11][#11]] | M7-04: IME, scaling, monitors, bidi | Settled (ADR-084): two-pass composition in a page (the host sends the core's claimed chords with every window state; the window's =GtkIMMulticontext= sees only unclaimed keys and WebKit draws the pre-edit and inserts the commit through a page-owned =WebKitInputMethodContext=), the window reports its surface's scale and monitors (=display <json>=) so pages render at device pixels, the monitor model, and =resources/fixtures/bidi.html= |
 | [[https://github.com/jjba23/anansi/issues/42][#42]] | M7-06: security follow-ups | Settled in =v0.54.0= (ADR-079): the socket reads =SO_PEERCRED= through =anansi-platform= and refuses a peer from another user before the hello (R-2); a mode's capabilities are the closed five, a prompt on first enable and a session grant =describe-mode= prints (R-3); the configuration language is a positive allow-list and its evaluation has a wall-clock bound (R-1). R-4's client-wire half is tracked in #22 (M13); module-level capability enforcement stays a later decision |
-| [[https://github.com/jjba23/anansi/issues/43][#43]] | M8-06: package the pinned CEF runtime | A reproducible package carries the runtime and helper binaries; installed =--engines= finds Chromium without a cache fetch |
+| [[https://github.com/jjba23/anansi/issues/43][#43]] | M8-06: package the pinned CEF runtime | Settled in =v1.1.13= (ADR-088): =anansi-cef= in =cef.scm= and =cef.nix= pins the archive by SHA-256, unpacks it into the layout =cef-dll-sys= reads, and both browser packages link =cef-runtime=, install the runtime's resources beside the binaries and name it as =ANANSI_CEF=, so an installed =anansi --engines= answers chromium available with no cache and no network -- proved by the extended =maak guix-package=/=nix-package= smoke and by =maak packaged-conformance= |
 | [[https://github.com/jjba23/anansi/issues/44][#44]] | M8-07: distribution repository package | At least one of Debian/RPM/Arch/Void/Flatpak installs the same layout and passes the same smoke questions |
 
 ** Follow-ups filed after v1.1.1
@@ -93,6 +93,25 @@ evidence.  Beside it `anansi-host` names one feature preset per engine --
 `build-webkit`, `build-servo` and `build-all-engines` tasks; the default build
 and the gate still carry no engine.  What is still M12's is the next slice:
 multiprocess, devtools, native find and the other gaps ADR-082 names.
+
+** Settled in v1.1.13: the pinned CEF runtime is a package (#43)
+
+M8-06 ([[https://github.com/jjba23/anansi/issues/43][#43]], ADR-088) was the last
+in-tree packaging blocker for 1.0: both package recipes left the
+=cef-runtime= feature off, so an *installed* anansi answered WebKit and no
+Chromium -- the pinned runtime reached only a developer's cache, through
+=maak cef-fetch=.  It is now a package of its own, =anansi-cef= in =cef.scm= and
+=cef.nix=: the same archive by SHA-256, unpacked into the layout the bindings
+read (=<root>/158.0.6/cef_linux_x86_64/= with its =archive.json=), with its
+licence and credits under =share/doc/anansi-cef=.  =guix.scm= and =default.nix=
+take it as an input, compile the Chromium adapter in, set =CEF_PATH= for the
+build and export =ANANSI_CEF= from the launcher's wrapper, and the runtime's
+resources are installed beside the binaries as links into the store path, so an
+installed =anansi --engines= answers chromium available with no cache and no
+network.  The packaging smoke asks that fourth question; the new
+=maak packaged-conformance= drives the Chromium conformance suite against the
+distribution the recipes built, with the sandbox on; =maak ci= stays
+browserless, and =maak cef-fetch= stays for checkouts.
 
 ** Settled in v1.1.12: eased scrolling and page keys
 
@@ -169,6 +188,7 @@ control rather than a renderer; its first slice is =v1.1.9='s).
 
 | Tag | What it is | Installable |
 |-----+------------+-------------|
+| =1.1.13= | M8-06 (#43, ADR-088): the pinned CEF runtime is a package -- =cef.scm= and =cef.nix= pin the archive by SHA-256 and unpack it into the layout the bindings read; =guix.scm= and =default.nix= compile =cef-runtime= in, set =CEF_PATH= for the build, install the runtime's resources beside the binaries and export =ANANSI_CEF= from the wrapper, so an installed =anansi --engines= answers chromium available with no cache and no network; the packaging smoke asks that question and the new =maak packaged-conformance= drives the Chromium conformance suite against the packaged distribution with the sandbox on | yes |
 | =1.1.12= | Smooth scrolling in the host: unmodified wheel notches (80 logical points) and =view.command scroll= are eased over the 16 ms frame clock in capped steps that sum exactly, while trackpad gestures and modified wheels keep the engine's path (ADR-087); =scroll-page-down= / =scroll-page-up= move the focused page by 90% of the pane and are bound to =C-v= / =M-v= in Emacs and =PGDN= / =PGUP= in every scheme; prompts gain =C-n= / =C-p=, =TAB= / =S-TAB=, =M-n= / =M-p=, =C-g=, =PGDN= / =PGUP=, =HOME= / =END= and =C-r= / =C-s= with canonical =prompt.input= keys; =C-r= opens backward find in Emacs | yes |
 | =1.1.11= | The right-click context menu is configurable: =context-menu= is =traditional= by default (a pointer-anchored menu whose selection follows the mouse) or =emacs= (the Emacs + Vertico bottom prompt), while =M-x context-menu= is always the ordinary prompt (ADR-085); Chromium's devtools row is =yes= through CEF's =ShowDevTools= and =HasDevTools=, opened by =M-x devtools= and proved by =cef-probe= and =cef_capture= (ADR-086); the README demo GIF adds both menu styles and Chrome DevTools | yes |
 | =1.1.10= | Issue #48 (#48, ADR-080): =maak bench-webkit-native= measures the windowed native WebKit session at 1280×720 through the engine-control wire -- first frame, typed input to the page's repaint and one =evaluate= round trip -- into =reports/bench/webkit-native.json=; the release run measured p95 251.3 / 32.4 / 6.4 ms, the rows are gated against =config/budgets.scm='s =webkit-native-scenarios= with ceilings 1000 / 160 / 40 ms through =scripts/budget-gate.scm --webkit-native= (seeded by =maak budget-seed= and proved by =host/crates/anansi-host/tests/budget.rs=), the harness reads pixels via Xlib off a private Xvfb, names its gaps and skips by name without WebKitGTK, display, Xvfb or Xlib, and the CI WebKit budgets job runs the task beside =maak bench-webkit= | yes |
@@ -247,9 +267,10 @@ permission handler (#30, M6-01c) settled in =v1.1.7=; M7 has every task
 settled -- #10 (M7-03, accessibility) in =v1.1.8= and #11 (M7-04) with ADR-084
 -- with #42 closed in =v0.54.0= (its
 client-wire half tracked in #22); M8 has #13
-open with its remaining work split into #43 and #44; ADR-080's one named gap,
-#45 (a per-view accessible name so the native shape exports the page tree), is
-closed.  Outside the 1.0 line, M12's first slice (#21, the experimental Servo
+open with its remaining work split into #43 (settled in =v1.1.13=, ADR-088) and
+#44, and its packaging smoke waits on the runner image (#28); ADR-080's one
+named gap, #45 (a per-view accessible name so the native shape exports the page
+tree), is closed.  Outside the 1.0 line, M12's first slice (#21, the experimental Servo
 adapter) landed in =v1.1.8= as an opt-in experiment (ADR-082), and the engine
 build presets came with it.  The full
 release history is

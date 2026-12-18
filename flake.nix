@@ -25,9 +25,10 @@
 #
 # Two deliberate omissions, both the same rule as manifest.scm's:
 #
-# - CEF is not here.  It is a pinned 340 MB runtime the `cef' crates fetch into a
-#   cache root of their own (ADR-041), and `maak cef-fetch' fills it; putting a
-#   browser in a dev shell would make `nix develop' a download nobody asked for.
+# - CEF is not in the shell.  It is a pinned 340 MB runtime (ADR-041): the
+#   *package* carries it as `cef.nix` (M8-06, ADR-088), while a checkout fetches
+#   the same archive into its own cache with `maak cef-fetch'; putting a browser
+#   in a dev shell would make `nix develop' a download nobody asked for.
 # - No test suite in the package's build (M8-01).  `cargo test --workspace'
 #   starts real processes and needs a display: `maak ci' is the gate, and
 #   `checks' here is the smoke test of the *installed* launcher, not the suite.
@@ -56,13 +57,16 @@
       };
     in
     {
-      # The package (M8-01): `default.nix`, the same tree `guix.scm` installs.
+      # The package (M8-01): `default.nix`, the same tree `guix.scm` installs,
+      # with the pinned CEF runtime (M8-06, ADR-088) as its own package beside
+      # it -- `cef.nix`, the same distribution `cef.scm` pins.
       packages = forAllSystems (system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
         in
         {
-          anansi = pkgs.callPackage ./default.nix { };
+          anansi-cef = pkgs.callPackage ./cef.nix { };
+          anansi = pkgs.callPackage ./default.nix { cef = self.packages.${system}.anansi-cef; };
           default = self.packages.${system}.anansi;
         });
 
@@ -78,9 +82,10 @@
 
       # The smoke test of the installed program, as a check: the packaged
       # launcher answers its version, that version is the one the tree declares,
-      # and the host -- which the launcher runs as a sibling -- answers its own.
-      # It needs no display, no network and no engine: `maak nix-package' is the
-      # same check from the other side.
+      # the host -- which the launcher runs as a sibling -- answers its own, and
+      # `anansi --engines` answers chromium available from the store it was
+      # installed from (M8-06, ADR-088).  It needs no display and no network:
+      # `maak nix-package' is the same four questions from the other side.
       checks = forAllSystems (system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
@@ -102,6 +107,10 @@
               *${declared}*) ;;
               *) echo "the host says '$host_version' and Cargo.toml says '${declared}'" >&2; exit 1 ;;
             esac
+            engines="$(${anansi}/bin/anansi --engines)"
+            echo "anansi --engines: $engines"
+            echo "$engines" | grep -A1 '"name": "chromium"' | grep -q '"available": true' ||
+              { echo "the installed launcher does not report Chromium available (ADR-088)" >&2; exit 1; }
             touch $out
           '';
         });
