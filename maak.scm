@@ -17,8 +17,11 @@
 ;;   maak nix-package   build default.nix through the flake and smoke it (M8-01)
 ;;   maak demo      the pipeline, run once end to end with the scripted double
 ;;   maak window    the browser window: a page in Chromium, its mode line, its frame
-;;   maak gif       film the window and the config as the short demo GIF (ADR-089)
+;;   maak gif       film the window, the live sites and the config as the short GIF
 ;;   maak video     the same film as the long, high-quality video
+;;   maak film      both cuts from one session
+;;   maak doc-gifs  one short GIF per feature into resources/docs, for the manual
+;;   maak reshot    re-record every published film (the README's and the manual's)
 ;;   maak bakeoff   measure both display backends and write M0-11's artifact
 ;;   maak cef       the real browser: adapter checks (including stop) and the pipeline
 ;;   maak cef-fetch fetch the pinned CEF distribution into the cache root, no browser
@@ -67,7 +70,8 @@
            build-all-engines build-chromium build-servo build-webkit cef
            cef-fetch cef-stop ci conformance conformance-chromium conformance-webkit demo docs
            docs-consistency emacs
-           fmt fmt-check gif guix-package lint nix-package packaged-conformance
+           doc-gifs film fmt fmt-check gif guix-package lint nix-package
+           packaged-conformance reshot
            release release-check
            release-dry-run release-publish servo servo-probe soak tiers
            toolchain tor-exit siblings siblings-fetch siblings-test unit video
@@ -1715,7 +1719,7 @@ directly rather than through this task."
        #:verbose? #t))
 
 (define (video)
-  "Film the window, its chrome and the config as the long demo video.
+  "Film the window, the live sites and the config as the long demo video.
 
 This is `scripts/demo-gif.scm --format video' as a task: the same session `maak
 gif' films, assembled into the *long cut* -- every scene, each held a little
@@ -1726,9 +1730,73 @@ beside it.  The README shows this film; `maak gif' is its short version, and
 `docs/adr/089-the-film-is-a-short-gif-a-long-video-and-one-feature-at-a-time.md'
 says why there are two.
 
+The film visits live sites -- Hacker News, a Wikipedia article, SRFI and
+guix.gnu.org -- so a run needs the network, and the script checks them before
+it starts and names the one that did not answer.  A run that keeps no web scene
+(`ANANSI_FILM_FEATURE=devtools maak video') stays local and needs none.
+
 @env{ANANSI_FILM_FEATURE} and @env{ANANSI_FILM_SCENES} film one feature or a
 list of scenes alone, as they do for `maak gif'."
   (run (list (core-interpreter) "scripts/demo-gif.scm" "--format" "video")
+       #:verbose? #t))
+
+(define (film)
+  "Film both cuts in one session: the short GIF and the long video.
+
+This is `scripts/demo-gif.scm --format both' as a task.  One session is driven
+once and both outputs are assembled from the same captures -- the GIF from the
+short cut at 960 pixels, the video from the long cut at the window's width --
+each with its own manifest and SHA-256 in `reports/demo-gif/'.  `maak gif' and
+`maak video' are the two halves when only one is wanted."
+  (run (list (core-interpreter) "scripts/demo-gif.scm" "--format" "both")
+       #:verbose? #t))
+
+(define (doc-gifs)
+  "Film one short GIF per feature into `resources/docs/, for the manual.
+
+This is `scripts/demo-gif.scm --by-feature resources/docs --gif-width 720' as a
+task: one session drives every scene once and the assembler writes a GIF per
+feature -- `which-key.gif', `buffers.gif', `context-menu.gif', `config.gif',
+`devtools.gif', `find.gif', `history.gif', `palette.gif', `start.gif',
+`tabs.gif', `web.gif', `zoom.gif' -- each at 720 pixels wide with its manifest
+and SHA-256 beside it.  They are the clips `docs/manual.org' embeds where a
+paragraph describes something easier to show than to say (ADR-090).
+
+A feature with one scene is a two-second loop; `buffers' is the long one, a
+split, an independent buffer and the four `C-x 4' commands in one clip.  The
+same script films one feature into wherever with `--by-feature DIR', and one
+feature as a GIF or a video with `--feature NAME'."
+  (run (list (core-interpreter) "scripts/demo-gif.scm"
+             "--by-feature" "resources/docs" "--gif-width" "720"
+             "--work" "reports/doc-gifs")
+       #:verbose? #t))
+
+(define (reshot)
+  "Re-record every film the tree publishes: the README's and the manual's.
+
+This is the two runs a release's media needs, in order:
+
+1. `scripts/demo-gif.scm --format both --out resources/anansi-demo.gif --video
+   resources/anansi-demo.mp4' -- the long video the README embeds and the short
+   GIF beside it, from one session;
+2. `scripts/demo-gif.scm --by-feature resources/docs --gif-width 720' -- the
+   per-feature GIFs `docs/manual.org' embeds.
+
+Each output is written with its manifest and SHA-256, and the manifests record
+the commit and the sites the film visited, so a re-shot film says when and from
+what it was made.  Run it after a change a viewer would see (a chrome change, a
+new command, a new engine behaviour), then `maak ci', then `maak release' and
+`maak release-publish' -- `docs/hacking.org' has the checklist.  It is not part
+of `maak ci': a film needs a display, a browser and the network, and the gate
+needs none of the three."
+  (run (list (core-interpreter) "scripts/demo-gif.scm"
+             "--format" "both"
+             "--out" "resources/anansi-demo.gif"
+             "--video" "resources/anansi-demo.mp4")
+       #:verbose? #t)
+  (run (list (core-interpreter) "scripts/demo-gif.scm"
+             "--by-feature" "resources/docs" "--gif-width" "720"
+             "--work" "reports/doc-gifs")
        #:verbose? #t))
 
 (define (bench)

@@ -1,0 +1,37 @@
+anansi demo gif
+================
+output: resources/docs/tabs.gif
+sha256: 9dd94496e0393624ff96453effdc1d63c31b3d3cebcf06df40a1267a96bddfc8
+bytes: 254685
+format: gif
+cut: feature tabs
+scenes: 4
+captured: 29 of 29 (selected: web-wiki, web-srfi, settings-tab, second-tab)
+duration-seconds: 8.0
+speed: 30 fps motion frames
+film:
+  scene 01  Wikipedia, in a child tab (2.2s)
+  scene 02  srfi.schemers.org, a third site (2.0s)
+  scene 03  the settings, in a child tab (1.8s)
+  scene 04  the second tab's independent buffers, kept (2.0s)
+  (frames are kept under reports/doc-gifs)
+engine: chromium
+frame-rate: 12
+gif-width: 720
+gif-palette: per-film, from the film's own colours
+window: 1280x1080+0,0
+display: :160
+network: live pages: https://news.ycombinator.com/ https://en.wikipedia.org/wiki/Guile_(programming_language) https://srfi.schemers.org/ https://guix.gnu.org/ https://example.org/
+script: scripts/demo-gif.scm
+script-sha256: cb533c3771d5bfeaa801313c000c22636f25bd694195219eef69bb3e96715fda
+config: reports/doc-gifs/config.scm
+config-sha256: 4ae7423f4adda0bac96a040af4fe2c6f130d20f91dd8e2fc7c0f84db9c545ecb
+git-commit: c392e98b1865603d4e2808d6266cd7f738780834
+
+git-status: dirty
+tools:
+  guile (core): guile (GNU Guile) 3.0.11
+  maak: maak 1.6.8
+  ffmpeg: ffmpeg version 6.1.6 Copyright (c) 2000-2026 the FFmpeg developers
+  xdotool: xdotool version 4.20260303.1
+  xvfb: /nix/store/l6m31fblckwsq4nbqpcwq23zhw8alga2-xvfb-21.1.25/bin/Xvfb

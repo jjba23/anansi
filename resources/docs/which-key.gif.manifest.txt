@@ -1,0 +1,35 @@
+anansi demo gif
+================
+output: resources/docs/which-key.gif
+sha256: b1c8d45b81eeed97359de3bbd501b9123690d49611ba1aecc91e0f1eba7aa6d4
+bytes: 89976
+format: gif
+cut: feature which-key
+scenes: 2
+captured: 29 of 29 (selected: which-key, which-key-cx4)
+duration-seconds: 2.9
+speed: 30 fps motion frames
+film:
+  scene 01  which-key: what C-x leads to (1.4s)
+  scene 02  which-key: the C-x 4 independent-buffer prefix (1.5s)
+  (frames are kept under reports/doc-gifs)
+engine: chromium
+frame-rate: 12
+gif-width: 720
+gif-palette: per-film, from the film's own colours
+window: 1280x1080+0,0
+display: :160
+network: none (no web scene plays in this cut)
+script: scripts/demo-gif.scm
+script-sha256: cb533c3771d5bfeaa801313c000c22636f25bd694195219eef69bb3e96715fda
+config: reports/doc-gifs/config.scm
+config-sha256: 4ae7423f4adda0bac96a040af4fe2c6f130d20f91dd8e2fc7c0f84db9c545ecb
+git-commit: c392e98b1865603d4e2808d6266cd7f738780834
+
+git-status: dirty
+tools:
+  guile (core): guile (GNU Guile) 3.0.11
+  maak: maak 1.6.8
+  ffmpeg: ffmpeg version 6.1.6 Copyright (c) 2000-2026 the FFmpeg developers
+  xdotool: xdotool version 4.20260303.1
+  xvfb: /nix/store/l6m31fblckwsq4nbqpcwq23zhw8alga2-xvfb-21.1.25/bin/Xvfb

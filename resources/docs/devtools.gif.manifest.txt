@@ -1,0 +1,35 @@
+anansi demo gif
+================
+output: resources/docs/devtools.gif
+sha256: cb9fa780d3ba8e6e6c91b6fced637bad6f51fc331f64eebf03d26119c7cde227
+bytes: 126314
+format: gif
+cut: feature devtools
+scenes: 2
+captured: 29 of 29 (selected: devtools-prompt, devtools)
+duration-seconds: 3.7
+speed: 30 fps motion frames
+film:
+  scene 01  M-x devtools (1.3s)
+  scene 02  M-x devtools: Chrome DevTools for the page (2.4s)
+  (frames are kept under reports/doc-gifs)
+engine: chromium
+frame-rate: 12
+gif-width: 720
+gif-palette: per-film, from the film's own colours
+window: 1280x1080+0,0
+display: :160
+network: none (no web scene plays in this cut)
+script: scripts/demo-gif.scm
+script-sha256: cb533c3771d5bfeaa801313c000c22636f25bd694195219eef69bb3e96715fda
+config: reports/doc-gifs/config.scm
+config-sha256: 4ae7423f4adda0bac96a040af4fe2c6f130d20f91dd8e2fc7c0f84db9c545ecb
+git-commit: c392e98b1865603d4e2808d6266cd7f738780834
+
+git-status: dirty
+tools:
+  guile (core): guile (GNU Guile) 3.0.11
+  maak: maak 1.6.8
+  ffmpeg: ffmpeg version 6.1.6 Copyright (c) 2000-2026 the FFmpeg developers
+  xdotool: xdotool version 4.20260303.1
+  xvfb: /nix/store/l6m31fblckwsq4nbqpcwq23zhw8alga2-xvfb-21.1.25/bin/Xvfb

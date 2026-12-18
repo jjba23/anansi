@@ -257,8 +257,11 @@ the runtime's resources are installed beside the binaries, so an installed
 | =maak bench-webkit= | the WebKit budget artifact and its gate (M9-09) | WebKitGTK (skips) | yes (or =xvfb-run=) |
 | =maak bench-webkit-native= | the windowed WebKit session's latency artifact and its gate (#48) | WebKitGTK (skips) | yes (or =xvfb-run=, plus =Xvfb= for the private display) |
 | =maak bakeoff= | both display backends measured; writes ADR-034's artifact | no | no |
-| =maak gif= | films the window and the config as the short demo GIF (ADR-089); =ANANSI_FILM_FEATURE== narrows it to one feature | the chosen engine (CEF by default) | yes (or =xvfb-run=) |
-| =maak video= | the same session as the long, high-quality video (H.264, 30 fps) | the chosen engine (CEF by default) | yes (or =xvfb-run=) |
+| =maak gif= | films the window, the live sites and the config as the short demo GIF (ADR-089, ADR-090); =ANANSI_FILM_FEATURE== narrows it to one feature | the chosen engine (CEF by default) and the network for a web scene | yes (or =xvfb-run=) |
+| =maak video= | the same session as the long, high-quality video (H.264, 30 fps, 1280 wide) | the chosen engine (CEF by default) and the network | yes (or =xvfb-run=) |
+| =maak film= | both cuts from one session | the same | yes (or =xvfb-run=) |
+| =maak doc-gifs= | one GIF per feature into =resources/docs/=, the clips this manual embeds | the same | yes (or =xvfb-run=) |
+| =maak reshot= | re-records every published film: the README's video and GIF and the manual's clips | the same | yes (or =xvfb-run=) |
 
 ** =maak demo= — the pipeline, no browser
 
@@ -504,6 +507,14 @@ type =C-x C-c= in it, and the session
 ends the way every session ends: the host closes the socket, the core stops
 through its =closed= path, and the launcher stops the other processes.
 
+
+
+#+caption: The start page anansi builds from SXML: the keys, and nothing fetched.
+#+attr_html: :width 640
+#+attr_org: :width 640
+[[../resources/docs/start.gif]]
+
+
 This is the one task whose *build* needs something the others do not: GTK 4.18 or
 newer, with its development files, because the window and the chrome crate are
 =gtk4-rs= with the =v4_18= feature.  A runtime library is not enough — =pkg-config=
@@ -617,6 +628,11 @@ clamping a request nobody made.  A page that is not at its own size says so in t
 mode line (=1.5x=, or =2x= for a whole factor); a page at 100% has no zoom span at
 all.  Zoom is how the page is drawn, not what the page is: it changes no URL and
 no load state.
+
+#+caption: zoom, 160%: the same article drawn larger, with the factor on the mode line.
+#+attr_html: :width 640
+#+attr_org: :width 640
+[[../resources/docs/zoom.gif]]
 
 =scroll-page-down= (=C-v= or =PGDN=) and =scroll-page-up= (=M-v= or =PGUP=) move
 the focused page by 90% of the focused pane's height, rounded to a whole pixel;
@@ -761,6 +777,11 @@ shows its choices.  The panel floats over the page's bottom-left corner, so it
 neither resizes the window nor moves the page.  Completing the sequence,
 pressing a key the prefix does not know, clicking the page, moving focus, or
 opening a prompt hides the panel.
+
+#+caption: which-key: pause after =C-x= and the panel shows what can follow, floating over the page.
+#+attr_html: :width 640
+#+attr_org: :width 640
+[[../resources/docs/which-key.gif]]
 
 The pause is 600 milliseconds by default.  These rows change it:
 
@@ -1050,40 +1071,65 @@ declaration does not narrow what the host sends yet -- forwarding only what
 somebody listens to is the bundle's remaining work -- and today a mode
 subscribes by adding its handler.
 
-* The demo film: =maak gif= and =maak video=
+* The demo film: =maak gif=, =maak video= and =maak reshot=
 
 #+begin_src shell
-maak gif                          # the short film, as a GIF
-maak video                        # the long film, as a video
+maak gif                                 # the short film, as a GIF
+maak video                               # the long film, as a video
+maak film                                # both cuts from one session
 ANANSI_FILM_FEATURE=devtools maak gif    # one feature's scenes alone
+maak doc-gifs                            # one GIF per feature into resources/docs
+maak reshot                              # re-record everything the tree publishes
 guile scripts/demo-gif.scm --list        # every scene, feature and cut
 #+end_src
 
 One scripted session, filmed once, in two cuts.  The *short cut* is what a
-README embeds: fourteen scenes, 960 pixels wide, 12 frames a second, a palette
+README embeds: thirteen scenes, 960 pixels wide, 12 frames a second, a palette
 built from the film's own colours.  The *long cut* is the whole session,
-twenty-four scenes, each held a little longer, written as H.264 at the window's
-own width and 30 frames a second ([[file:adr/089-the-film-is-a-short-gif-a-long-video-and-one-feature-at-a-time.md][ADR-089]]).
+twenty-nine scenes, each held a little longer, written as H.264 at the window's
+own width and 30 frames a second ([[file:adr/089-the-film-is-a-short-gif-a-long-video-and-one-feature-at-a-time.md][ADR-089]],
+[[file:adr/090-the-film-visits-live-sites-moves-and-ships-a-clip-per-feature.md][ADR-090]]).
 `--format both` writes both from the same captures; each output gets its own
 manifest and SHA-256 beside it, naming the format, the cut, the scenes and
 holds that played, the codec or palette parameters, the window rectangle, the
-engine, the git commit and the tools that made it.
+engine, the sites the film visited, the git commit and the tools that made it.
+
+The film *visits real sites*: Hacker News, the Wikipedia article on GNU Guile,
+=guix.gnu.org=, =srfi.schemers.org= and =example.org=, each scene waiting for
+that page's own finished load, so a slow network slows the film down rather than
+breaking it.  Because those scenes need the network, a run that keeps one probes
+the sites at start-up and refuses by name when one does not answer; a run that
+keeps only local scenes (=ANANSI_FILM_FEATURE=devtools maak gif=) needs no
+network at all.  One scene is *motion*: a scroll through the front page is
+recorded frame by frame at 30 a second while the host eases the wheel over its
+frame clock, so the video shows the page gliding and the GIF samples it.
+
+#+caption: The web scenes on their own: a live front page gliding under the wheel, a Wikipedia article in reader mode, a third site, and the visit tree across all three.
+#+attr_html: :width 640
+#+attr_org: :width 640
+[[../resources/docs/web.gif]]
 
 Every scene has an id and belongs to one or more *features* — =which-key=,
 =palette=, =buffers=, =tabs=, =context-menu=, =config=, =zoom=, =history=,
-=find=, =devtools=.  =--scenes ID,ID= and =--feature NAME= pick the scenes a
-run keeps; the session still plays every step, because a scene's state is the
-one the scenes before it built, and only the selected ones are captured.  A
-`maak` task takes no arguments of its own, so the same choices come from
-=ANANSI_FILM_FEATURE=, =ANANSI_FILM_SCENES= and =ANANSI_FILM_FORMAT= —
+=find=, =web=, =devtools=, =start=.  =--scenes ID,ID= and =--feature NAME= pick
+the scenes a run keeps; the session still plays every step, because a scene's
+state is the one the scenes before it built, and only the selected ones are
+captured.  A `maak` task takes no arguments of its own, so the same choices come
+from =ANANSI_FILM_FEATURE=, =ANANSI_FILM_SCENES= and =ANANSI_FILM_FORMAT= —
 =ANANSI_FILM_FEATURE=devtools maak gif= is a two-second GIF of the DevTools
-scenes.
+scenes.  =--by-feature DIR= writes one GIF per feature from a single session,
+and that is what the clips embedded in this manual are: =maak doc-gifs= writes
+them into =resources/docs/= at 720 pixels wide.
 
 The script needs =maak=, =cargo=, =ffmpeg= (with =x11grab=, the GIF filters and
-=libx264=), =xdotool=, a Guile that can load =(json)= and the engine it films
-(=ANANSI_ENGINE=, =chromium= by default); a private =Xvfb= is preferred, and a
-machine without one is told so by name.  Neither task is part of =maak ci=: a
-film needs a browser and a display, and the gate needs neither.
+=libx264=), =xdotool=, a Guile that can load =(json)=, the engine it films
+(=ANANSI_ENGINE=, =chromium= by default) and — for the web scenes — the network.
+A private =Xvfb= is preferred, and a machine without one is told so by name.
+None of the film tasks is part of =maak ci=: a film needs a browser, a display
+and a network, and the gate needs none of the three.  =maak reshot= is the task
+that re-records everything the tree publishes (the README's long video and short
+GIF, then the manual's clips); =docs/hacking.org= says when a change calls for
+it.
 
 * Completion
 
@@ -1110,6 +1156,12 @@ number of matches.
 | =insert-emoji= (=C-x 8 e=) | curated emoji, searched by name, group, alias word or code point |
 | =context-menu= | Open link in new tab and Search selected text when the click found them, then Back, Forward, Reload, Stop, Find in page, Bookmark this page, Open address, Reader mode, Small web, Dark mode, Close tab and every command |
 
+
+#+caption: The =M-x= palette: every command, narrowed by typing, each row carrying its key and its docstring.
+#+attr_html: :width 640
+#+attr_org: :width 640
+[[../resources/docs/palette.gif]]
+
 =context-menu= is a right click or =M-x context-menu=.  The =context-menu=
 setting chooses the right click's presentation: =traditional= (the default) opens
 a menu at the pointer and selects the row under the mouse as the pointer moves,
@@ -1131,6 +1183,14 @@ every command and not a fixed list.  Right-clicking the page no longer opens
 Chromium's own menu: the page's actions are the core's, as its other policy is.
 A click in one pane of a split focuses that pane before the menu opens, so its
 rows act on the page that was clicked.
+
+
+
+#+caption: A right click on a live page: the menu opens at the pointer, the row under the mouse is selected, and the link rows name the page's own target.
+#+attr_html: :width 640
+#+attr_org: :width 640
+[[../resources/docs/context-menu.gif]]
+
 
 =consult= is =M-x consult=.  =M-s l= is =consult-open=, the same prompt over the
 four sources that are places to open -- buffers, bookmarks, history and finished
@@ -1243,6 +1303,12 @@ user can reach the same pickers by name.
 | =M-c= | =M-c= | =find-toggle-case= | tell upper and lower case apart, or fold case again |
 | =M-r= | =M-r= | =find-toggle-regex= | read the query as a regular expression, or as literal text |
 
+
+#+caption: Find in page on a real article: the query, the engine's count, and the match the mode line names.
+#+attr_html: :width 640
+#+attr_org: :width 640
+[[../resources/docs/find.gif]]
+
 =C-s= opens the =Find in page= prompt and =C-r= opens it searching backward, as
 Emacs' forward and reverse isearch do.  What you type there *is* the search:
 every character replaces the buffer's query and asks the page again, so the
@@ -1299,7 +1365,14 @@ as it draws the visit tree's rows.
 History is a tree, not a stack.  A node is one navigation; opening a page from
 the page you are on makes the new visit its child, and going back before opening
 another page makes that visit a sibling of the branch you left, so neither is
-lost.  The whole session shares one tree, and each buffer holds a cursor: the id
+lost.
+
+#+caption: The visit tree, drawn as echo rows below the page: every page the session visited, across three sites.
+#+attr_html: :width 640
+#+attr_org: :width 640
+[[../resources/docs/history.gif]]
+
+The whole session shares one tree, and each buffer holds a cursor: the id
 of the visit it is on.  =back= moves the cursor to the parent and =forward= to
 the newest child, navigating every pane showing that buffer and recording no new
 visit -- the page was already visited.  A buffer that has not navigated, a cursor
@@ -1332,6 +1405,11 @@ pane has its own engine view).  Tabs and buffers are independent: a tab's panes
 may hold the same buffer or different ones, and the same buffer can be pointed
 at by any pane of any tab, so the panes of a split can be combined with any
 buffers the session holds.
+
+#+caption: A split, an independent buffer, a live site in the bottom pane and the four =C-x 4= commands that give a pane a buffer of its own.
+#+attr_html: :width 640
+#+attr_org: :width 640
+[[../resources/docs/buffers.gif]]
 
 | Key | Command | What it does |
 |-----+---------+--------------|
@@ -1396,6 +1474,11 @@ tree.  The workspace holds the tabs as a forest: a tab opened from another tab
 is its child, and that parent link is the record of where a page came from.
 Switching tabs destroys nothing -- the tab you leave keeps its panes, views,
 pages and scroll positions, and the tab you enter puts its own back.
+
+#+caption: Tabs as a forest: a child tab opened by name, and the strip redrawn as the config moves it.
+#+attr_html: :width 640
+#+attr_org: :width 640
+[[../resources/docs/tabs.gif]]
 
 | Key | Command | What it does |
 |-----+---------+--------------|
@@ -1603,6 +1686,11 @@ the file every half second, waits until a save has settled, and then applies it;
 only: the key scheme, the idle policy and the new-tab policy.  Buffers, tabs, the
 visit tree, scroll positions and an open prompt stay exactly as they were, so a
 key scheme can be tried without losing the page you were reading.
+
+#+caption: The config file, the settings it resolves to in a child tab, and a reload that flips the theme, moves the strip and rebuilds the chrome.
+#+attr_html: :width 640
+#+attr_org: :width 640
+[[../resources/docs/config.gif]]
 
 A file that cannot be read whole -- an unclosed form, or a form that raises --
 changes nothing.  The configuration in force stays, and the report names the line
@@ -2386,6 +2474,11 @@ column.
 =M-x devtools= asks the focused page's engine for an inspector, and
 =M-x accessibility-tree= asks it for the page's accessibility tree (reported as
 its size, because the tree is the page's and the core does not re-render it).
+
+#+caption: =M-x devtools=: CEF's own DevTools window, opened for the focused page.
+#+attr_html: :width 640
+#+attr_org: :width 640
+[[../resources/docs/devtools.gif]]
 
 On WebKit the inspector works since =v0.44.0=: the adapter enables WebKit's
 developer extras and =open_devtools= calls =WebKitWebInspector::show()=, which

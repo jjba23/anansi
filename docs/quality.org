@@ -757,6 +757,13 @@ with CEF's sandbox on.  Neither is part of the gate: like every engine task it
 prints a named skip on a machine without its tool, and =maak ci= still builds
 and tests with =cef-runtime= off.
 
+=v1.1.14= makes the published media a thing a release re-records (ADR-090): the
+film visits live sites and records motion, so =maak reshot= is two film sessions
+-- the README's long video and short GIF, then one clip per feature for
+=docs/manual.org= -- and =maak ci= still runs neither.  A film that visits a live
+site is not reproducible to the byte, which is why each output's manifest
+records the commit, the sites and the tools instead of a promise.
+
 =v1.1.11= makes the right-click context menu configurable (ADR-085) and gives
 Chromium its DevTools window through CEF's =ShowDevTools= (ADR-086).  The new
 =context-menu= setting row (choices =traditional= and =emacs=, default

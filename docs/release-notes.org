@@ -1,3 +1,90 @@
+* v1.1.14 -- the film visits live sites, moves, and the manual gets clips
+
+This is =v1.1.14=.  The demo film now browses: it fetches real pages over the
+network, glides a page down under the wheel, and the manual embeds a short GIF
+for each feature that prose cannot carry (ADR-090).
+
+** The README's film is a real browser on real sites
+
+The long film (74 s, H.264, 1280x1080, 30 fps) opens on the start page and then
+*browses*: Hacker News fetched live, the front page glided down on the host's
+frame clock, a right click on a page full of links, the Wikipedia article on GNU
+Guile in a child tab, find in page counted by the engine, a zoom, reader mode's
+quiet column, a third site (=srfi.schemers.org=) in a tab of its own, and the
+visit tree across all three.  Then the browser's own chrome: which-key under a
+held =C-x= and under =C-x 4=, the =M-x= palette and its narrowing, the config
+file and the settings it resolves to, a split with =guix.gnu.org= in the bottom
+pane and the gold accent, =C-x 4 n= / =C-x 4 b= / =C-x 4 o=, the config reloaded
+under the running browser (the theme flips to light, the strip moves left, the
+context menu becomes the Emacs + Vertico prompt) and Chrome DevTools opened with
+=M-x devtools=.  Twenty-nine scenes.  The short cut -- thirteen of them, 25 s --
+is the GIF beside it.
+
+** What changed in the script =scripts/demo-gif.scm=
+
+- *Live sites.*  =%web-sites= names the pages the film visits and each scene
+  waits for that page's own =view.load-changed ... finished= line, so a slow
+  network slows the film rather than breaking it.  A run that keeps a web scene
+  probes the sites at start-up (one =curl= each) and refuses with a sentence
+  naming the site and the way out; a run that keeps only local scenes
+  (=ANANSI_FILM_FEATURE=devtools maak gif=) needs no network at all.
+- *Motion.*  A motion scene records the display with =x11grab= at 30 frames a
+  second while its action runs, and appends each frame to the film with a
+  one-frame hold: the video plays the real motion, the GIF samples it, and a
+  cut decides how long a page is shown and never how fast it moves.
+- *A clip per feature.*  =--by-feature DIR= films the whole session once and
+  writes one GIF per feature into DIR (at =--gif-width=, 720 for the docs), each
+  with its own manifest and SHA-256.  Every output's manifest also names the
+  sites the film visited in a =network:= line and a motion scene's frame count.
+- The scene table carries the new scenes and features (=web= joins the list);
+  =--list= marks a scene as =still= or =motion=.
+
+** The manual's clips**
+
+=maak doc-gifs= writes twelve clips into =resources/docs/= --
+=buffers=, =config=, =context-menu=, =devtools=, =find=, =history=, =palette=,
+=start=, =tabs=, =web=, =which-key= and =zoom= -- and =docs/manual.org= embeds
+each where a paragraph describes something easier to show than to say: a split,
+an independent buffer and the four =C-x 4= commands in one clip; the config file
+and its reload; which-key; the pointer menu on a live page; find's count on a
+real article; the visit tree; zoom; DevTools.
+
+** Tasks for a release's media
+
+| Task | What it does |
+|------+--------------|
+| =maak gif= | the short film, as a GIF, into =reports/demo-gif/= |
+| =maak video= | the long film, as an H.264 video, into =reports/demo-gif/= |
+| =maak film= | both cuts from one session |
+| =maak doc-gifs= | one GIF per feature into =resources/docs/= |
+| =maak reshot= | every published film: the README's video and GIF, then the manual's clips |
+
+=maak reshot= is what a contributor (or an agent) runs when a change is one a
+viewer would see, before =maak ci=, =maak release= and =maak release-publish=;
+=docs/hacking.org= has the checklist and =docs/roadmap.org='s "Taking a task"
+names it.  None of the film tasks is in =maak ci=: a film needs a display, a
+browser and the network, and the gate needs none of the three.
+
+** Checks
+
+=maak reshot= ran both sessions on a private Xvfb with the packaged CEF: 29 of
+29 scenes captured, the long video (74.2 s, 9.8 MB, h264 30 fps 1280x1080) and
+the short GIF (25.3 s, 2.0 MB, 960 wide, 13 scenes) written with their manifests
+and checksums, then the twelve feature clips (720 wide, 3.0 MB with their
+records).  =maak ci= (format, lint, docs, docs-consistency, build, tiers, the
+Rust and Veritas suites, the Emacs client, the sibling suites) was green.
+=--feature devtools --format gif= and =ANANSI_FILM_FEATURE=devtools maak gif=
+were run and produced a two-scene, 3.9 s clip.  The window was not driven by
+hand: the film *is* the hand-driven check, and it ran.
+
+** What this costs
+
+The film is no longer reproducible to the byte: the pages it visits are live, so
+the manifest records the commit, the hash, the sites and the tools instead of a
+promise.  The published media grew -- 9.8 MB of video, 2.0 MB of GIF and 3.0 MB
+of clips -- and a film run needs the network unless it keeps only local scenes.
+
+
 * v1.1.13 -- the pinned CEF runtime is a package the installed browser finds
 
 This is =v1.1.13=.  It closes the last in-tree packaging blocker for 1.0: an

@@ -21,6 +21,12 @@ members = ["host/crates/*"]
 # The version of this checkout, and the only one: the git tag says it too, and a
 # test compares the two rather than keeping a second copy.  The tree is still
 # experimenting, so every number here but 1.0.0 is an experimental snapshot --
+# 1.1.14 makes the demo film visit live sites and move (ADR-090): the long
+# film browses real pages -- Hacker News, a Wikipedia article, SRFI and
+# guix.gnu.org -- with a scroll recorded frame by frame on the host's frame
+# clock, the README embeds that video, `maak doc-gifs` writes one clip per
+# feature for the manual, and `maak reshot` re-records everything published.
+#
 # 1.1.13 makes the pinned CEF runtime a package of its own (M8-06, #43,
 # ADR-088): `cef.scm` and `cef.nix` pin the archive by SHA-256 and unpack it
 # into the layout `cef-dll-sys` reads, both package recipes compile
@@ -306,7 +312,7 @@ members = ["host/crates/*"]
 # view has its own request context and proxy, and block, upgrade and redirect
 # rules are applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-version = "1.1.13"
+version = "1.1.14"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

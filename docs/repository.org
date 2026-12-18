@@ -111,6 +111,8 @@ editors/                    the editor clients, one directory per editor (M13, A
 resources/                  the demo film -- the short GIF the README links and the long
                             MP4 it embeds, each with its manifest and checksum (ADR-089) --
                             the images and badges the README shows, anansi.desktop
+  docs/                     one GIF per feature for the manual, with manifests and
+                            checksums (maak doc-gifs, ADR-090)
 guix.scm default.nix        the package, one recipe for each of the two package
                             managers (M8-01): the same tree under $out, the
                             launcher wrapped, a smoke test each
@@ -142,10 +144,12 @@ adapter's own probe and =maak
 webkit= the whole pipeline with WebKitGTK 6.0 (=ANANSI_ENGINE=webkit=), neither
 of them a requirement of the gate -- all of them run from the tree's own shell --
 =guix time-machine --channels=channels.scm -- shell -m manifest.scm=, or any shell
-with the same tools; =maak bench= writes artifacts; =maak gif= and =maak video= film the window
-(ADR-089): one reproducible session assembled as the short GIF a README embeds
-and the long H.264 video it plays, with =--feature= or =--scenes= (or
-=ANANSI_FILM_FEATURE==) filming one feature alone; =maak emacs= byte-compiles
+with the same tools; =maak bench= writes artifacts; =maak gif=, =maak video= and =maak film= film the window, the live sites and the
+config (ADR-089, ADR-090): one session assembled as the short GIF a README
+embeds and the long H.264 video it plays, with =--feature= or =--scenes= (or
+=ANANSI_FILM_FEATURE==) filming one feature alone; =maak doc-gifs= writes one
+clip per feature into =resources/docs/= and =maak reshot= re-records everything
+the tree publishes; =maak emacs= byte-compiles
 the Elisp client in a temporary directory (warnings are errors) and runs its ERT
 suite against an in-Emacs protocol double, so the client needs no core; =maak
 release= runs the ritual

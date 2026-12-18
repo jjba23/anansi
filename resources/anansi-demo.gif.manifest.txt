@@ -1,28 +1,28 @@
 anansi demo gif
 ================
 output: resources/anansi-demo.gif
-sha256: 8d97be03e8cc8413273e7cdf5bcaabdfa2ee6d5c708114a13b0d1d48560ca9f5
-bytes: 950095
+sha256: 9e6d37eeef2c1b983e72b2a8217849d0bfdd5772b46ab661853f2f1443eb97a9
+bytes: 1919380
 format: gif
 cut: short
-scenes: 14
-captured: 24 of 24
-duration-seconds: 25.0
+scenes: 13
+captured: 29 of 29
+duration-seconds: 25.3
+speed: 30 fps motion frames
 film:
-  scene 01  the start page (2.0s)
-  scene 02  which-key: what C-x leads to (1.6s)
-  scene 03  which-key: the C-x 4 independent-buffer prefix (1.8s)
-  scene 04  M-x, every command (1.2s)
-  scene 05  M-x, narrowed to the independent-buffer commands (1.6s)
-  scene 06  the config file (1.9s)
-  scene 07  right click: a traditional menu at the pointer (1.9s)
-  scene 08  a split: one buffer in two panes (1.5s)
-  scene 09  independent: navigating forked a new buffer (2.2s)
-  scene 10  zoom, 160% (1.4s)
-  scene 11  find in page (1.5s)
-  scene 12  the config reloaded: light theme, strip left (2.0s)
-  scene 13  right click, emacs style: the Vertico prompt (1.9s)
-  scene 14  M-x devtools: Chrome DevTools for the page (2.5s)
+  scene 01  the start page (1.8s)
+  scene 02  news.ycombinator.com, fetched live (2.2s)
+  scene 03  scrolling a real page on the host's frame clock (2.1s), 63 frames
+  scene 04  right click on a real page: links at the pointer (1.9s)
+  scene 05  Wikipedia, in a child tab (2.2s)
+  scene 06  reader mode: the article, quiet (2.2s)
+  scene 07  which-key: what C-x leads to (1.4s)
+  scene 08  M-x, every command (1.2s)
+  scene 09  the config file (1.8s)
+  scene 10  independent: live page in the bottom pane, gold accent (2.2s)
+  scene 11  the config reloaded: light theme, strip left (2.0s)
+  scene 12  right click, emacs style: the Vertico prompt (1.9s)
+  scene 13  M-x devtools: Chrome DevTools for the page (2.4s)
   (frames are kept under reports/demo-gif)
 engine: chromium
 frame-rate: 12
@@ -30,11 +30,12 @@ gif-width: 960
 gif-palette: per-film, from the film's own colours
 window: 1280x1080+0,0
 display: :160
+network: live pages: https://news.ycombinator.com/ https://en.wikipedia.org/wiki/Guile_(programming_language) https://srfi.schemers.org/ https://guix.gnu.org/ https://example.org/
 script: scripts/demo-gif.scm
-script-sha256: a59f24ee8b84bcbfb6109cd5974dc79bfb76e254dc66875f4f017cdd8de7208f
+script-sha256: cb533c3771d5bfeaa801313c000c22636f25bd694195219eef69bb3e96715fda
 config: reports/demo-gif/config.scm
 config-sha256: 4ae7423f4adda0bac96a040af4fe2c6f130d20f91dd8e2fc7c0f84db9c545ecb
-git-commit: 030272fa3da55e5628c2d41bc262f47e14f6f882
+git-commit: c392e98b1865603d4e2808d6266cd7f738780834
 
 git-status: dirty
 tools:

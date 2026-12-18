@@ -545,7 +545,9 @@
     ;; and the repository layout where they say how to film one feature, a cut or
     ;; one format.
     ("--allow-shared-display" . "scripts/demo-gif.scm")
+    ("--by-feature" . "scripts/demo-gif.scm")
     ("--config" . "scripts/demo-gif.scm")
+    ("--gif-width" . "scripts/demo-gif.scm")
     ("--cut" . "scripts/demo-gif.scm")
     ("--display" . "scripts/demo-gif.scm")
     ("--feature" . "scripts/demo-gif.scm")

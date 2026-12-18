@@ -21,12 +21,12 @@ It puts a Lisp machine to the world wide web at your fingertips.
 [[./resources/badges/rust-edition-2024.svg]] [[./resources/badges/gtk4.svg]] [[./resources/badges/scheme-guile.svg]] [[./resources/badges/gnu-guix.svg]] [[./resources/badges/nix-flake.svg]]
 [[./resources/badges/maak.svg]] [[./resources/badges/i18n-gnu-gettext.svg]] [[./resources/badges/license-mit.svg]] [[./resources/badges/jointhefreeworld-org.svg]]
 
-#+caption: anansi's window in motion -- the long film (61 s): the start page, the which-key panel under a held C-x, the M-x palette and its narrowing, the config file, a traditional right-click context menu following the pointer, the settings it resolves to in a child tab, a split, a zoom, the visit tree, find in page, the config edited and reloaded under the running browser -- the chrome flips from dark to light, the tab strip moves from above the page to the left and the right-click menu becomes the Emacs+Vertico bottom prompt -- and Chrome DevTools opened with M-x devtools.  The [[file:resources/anansi-demo.gif][short film]] is the same session's highlights as a GIF.
+#+caption: anansi's window in motion -- the long film (74 s), on live sites: Hacker News fetched over the network and glided down under the wheel, a Wikipedia article searched, zoomed and set in reader mode, a third site in its own tab, the visit tree across all three, the which-key panel under a held C-x, the M-x palette and its narrowing, the config file, a right click on a live page with the pointer menu, a split with guix.gnu.org on one side and the gold accent, a right click again after a reload with the Emacs+Vertico prompt, the Emacs side of the browser where the chrome flips from dark to light and the tab strip moves to the left, and Chrome DevTools opened with M-x devtools.  The [[file:resources/anansi-demo.gif][short film]] is the same session's highlights as a GIF, and [[file:resources/docs/buffers.gif][one clip per feature]] lives in the manual.
 #+name: fig:demo
 #+begin_html
 <video src="resources/anansi-demo.mp4" controls="controls" muted="muted" playsinline="playsinline" width="720"></video>
 #+end_html
-[[file:resources/anansi-demo.mp4][anansi in motion: the long film (MP4, 61 s, 1280x1080)]] · [[file:resources/anansi-demo.gif][the short film (GIF, 25 s)]]
+[[file:resources/anansi-demo.mp4][anansi in motion: the long film (MP4, 74 s, 1280x1080)]] · [[file:resources/anansi-demo.gif][the short film (GIF, 25 s)]] · [[file:resources/docs/buffers.gif][a clip per feature (GIF)]] · [[file:docs/manual.org][the manual, with clips]]
 
 * Status
 :PROPERTIES:
@@ -36,7 +36,7 @@ It puts a Lisp machine to the world wide web at your fingertips.
 🧪 *Experimental.*  anansi is already a browser to live in: two real engines behind
 one contract, a Guile core that owns the browser state and reloads from source
 while the window stays up, and a Rust host that owns the platform.  The last tag is
-=v1.1.13=; the [[file:docs/release-notes.org][release notes]] say what each tag
+=v1.1.14=; the [[file:docs/release-notes.org][release notes]] say what each tag
 added and the [[file:docs/roadmap.org][roadmap]] says what is next.  No tag
 promises a stable API yet.
 
@@ -381,7 +381,10 @@ the question down in an issue or an ADR rather than guessing.
 =maak ci= runs formatting, linting, the docs gate, the build and both test
 suites.  =maak conformance-chromium= and =maak conformance-webkit= drive the real
 engines and name their skip when the pinned distribution or =webkitgtk-6.0.pc= is
-absent.
+absent.  A change a viewer would see -- a command, a key, a face, an engine
+behaviour -- also re-records the film above: =maak reshot= writes the long video,
+the short GIF and the manual's per-feature clips, and
+[[file:docs/hacking.org][hacking.org]] has the checklist a release follows.
 
 * License
 :PROPERTIES:

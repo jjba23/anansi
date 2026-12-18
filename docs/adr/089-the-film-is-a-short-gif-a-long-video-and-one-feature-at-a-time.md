@@ -123,3 +123,14 @@ which is what keeps it deterministic and reviewable.  The `<video>` is raw HTML
 in a `#+begin_html` block: a reader that keeps HTML plays it, one that does not
 ignores the block, so the figure links both files in plain Org markup underneath
 it as well.
+
+## Update 2026-12-18: live sites, motion, and a clip per feature
+
+ADR-090 amends this record's "no network" property and its "slideshow of settled
+scenes": the film now visits named live sites (Hacker News, a Wikipedia article,
+SRFI, guix.gnu.org, example.org), a *motion* scene records the display while the
+wheel glides a page on the host's frame clock (ADR-087), and `--by-feature DIR`
+writes one GIF per feature so the manual can embed the clip a paragraph cannot
+carry.  The two cuts and the two formats this record settled are unchanged; what
+changed is what the scenes contain and how many places the same film is cut
+into.  A run that keeps no web scene still films with no network at all.

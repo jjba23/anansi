@@ -317,7 +317,10 @@ keys (ADR-087).  =v1.1.13= makes the pinned CEF runtime a package of its own
 (=anansi-cef=, ADR-088): the chromium column of the matrix below is what an
 *installed* browser answers, not only what a checkout with a filled cache does,
 because both recipes compile the adapter in and name the distribution as
-=ANANSI_CEF=.
+=ANANSI_CEF=.  =v1.1.14= makes the demo film browse (ADR-090): it visits live
+sites, records a scroll frame by frame on the host's frame clock, and the manual
+embeds a clip per feature -- the film is what the matrix above looks like in a
+window.
 
 ** 3.6 Engine capability matrix
 

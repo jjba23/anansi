@@ -96,7 +96,7 @@
 (define-public anansi
   (package
     (name "anansi")
-    (version "1.1.13")
+    (version "1.1.14")
     (source
      (local-file %source-dir
                  #:recursive? #t

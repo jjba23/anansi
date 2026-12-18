@@ -206,6 +206,42 @@ milestones.
   tab/frame hierarchy, a breaking IPC schema change, the public Scheme API after
   M3, a new engine or platform, a performance budget.
 
+* Re-record the film when a viewer would see your change
+
+The demo film and the manual's clips are generated artifacts that live in the
+tree: =resources/anansi-demo.mp4= (the long video the README embeds),
+=resources/anansi-demo.gif= (its short cut) and =resources/docs/<feature>.gif=
+(the clips =docs/manual.org= embeds), each with its manifest and SHA-256
+(ADR-089, ADR-090).  They are not part of =maak ci= — a film needs a display, a
+browser and the network — so nothing in the gate will tell you they are stale.
+
+Re-shoot them whenever a change is something a person *watching* the browser
+would notice: a new command or key, a chrome or face change, a new engine
+behaviour, a new overlay or panel, a new menu row, a default that changes what
+the window shows.  Add or update the scene in =scripts/demo-gif.scm='s
+=%scene-table= when the change deserves a moment of its own, and re-shoot with:
+
+#+begin_src shell
+maak reshot        # the README's film and the manual's clips, twice over
+maak ci            # the gate still has to be green
+maak release       # the tag and the notes, from docs/release-notes.org
+maak release-publish
+#+end_src
+
+=maak reshot= is two film sessions: the long cut and the short cut into
+=resources/=, then one GIF per feature into =resources/docs/=.  It needs a
+private =Xvfb= (or =--allow-shared-display=), =ffmpeg= with =x11grab= and
+=libx264=, =xdotool=, a CEF distribution and the network — the film visits live
+sites, and the script refuses by name when one does not answer.  A clip for one
+feature alone is =ANANSI_FILM_FEATURE=<name> maak gif= (or =--feature <name>= in
+the script), and =guile scripts/demo-gif.scm --list= prints every scene, feature
+and cut.
+
+The release notes say what the film now shows; the manifests beside each output
+record the commit, the sites and the tools that made it.  An agent that ships a
+visible feature is expected to do this before it cuts the release — the gate
+proves the code, the film is what a person sees first.
+
 * Commit messages
 
 Explain *why*, not *what* — the diff says what.  Name the task id when there is

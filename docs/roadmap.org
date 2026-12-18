@@ -23,7 +23,7 @@ The [[https://github.com/jjba23/anansi/milestones][milestone list]] is the
 progress view.  A tracking issue opens with the goal, the task checklist and
 the exit criteria; each task issue holds its scope and its "done when".
 
-* The active plan (2026-12-18, v1.1.13)
+* The active plan (2026-12-18, v1.1.14)
 
 M9 is closed; the Linux 1.0 blockers in M6/M7/M8 are what stands between this
 tree and 1.0.0.
@@ -93,6 +93,20 @@ evidence.  Beside it `anansi-host` names one feature preset per engine --
 `build-webkit`, `build-servo` and `build-all-engines` tasks; the default build
 and the gate still carry no engine.  What is still M12's is the next slice:
 multiprocess, devtools, native find and the other gaps ADR-082 names.
+
+** Settled in v1.1.14: the film browses, moves, and the manual gets clips
+
+ADR-090 amends the film ADR-089 settled: the demo film visits live sites
+(Hacker News, the Wikipedia article on GNU Guile, SRFI, guix.gnu.org,
+example.org), records a scroll frame by frame on the host's frame clock, and
+writes one GIF per feature from a single session (=--by-feature DIR=) so
+=docs/manual.org= can embed the clip a paragraph cannot carry.  The README's
+figure is the long video (74 s, 29 scenes, 1280x1080) with the short GIF beside
+it; the manual embeds twelve 720-wide clips in =resources/docs/=; =maak film=,
+=maak doc-gifs= and =maak reshot= are the tasks a release's media needs, and
+=docs/hacking.org='s checklist says when a visible change calls for them.  The
+film is no longer reproducible to the byte -- the pages are live -- so each
+output's manifest records the commit, the sites and the tools.
 
 ** Settled in v1.1.13: the pinned CEF runtime is a package (#43)
 
@@ -188,6 +202,7 @@ control rather than a renderer; its first slice is =v1.1.9='s).
 
 | Tag | What it is | Installable |
 |-----+------------+-------------|
+| =1.1.14= | the demo film visits live sites, moves and ships a clip per feature (ADR-090): =scripts/demo-gif.scm= gains live-site scenes (Hacker News, the Wikipedia article on GNU Guile, =srfi.schemers.org=, =guix.gnu.org=, =example.org=, each waited on and probed at start-up with a named refusal), a *motion* scene recorded with =x11grab= at 30 frames a second while the host eases the wheel, =--by-feature DIR= (one GIF per feature from one session) and =--gif-width=; =maak film=, =maak doc-gifs= and =maak reshot= join =maak gif= and =maak video=; the README embeds the 74-second video, the manual embeds twelve 720-wide clips from =resources/docs/=, and =docs/hacking.org= says a visible change re-shoots the film before it cuts the release | yes |
 | =1.1.13= | M8-06 (#43, ADR-088): the pinned CEF runtime is a package -- =cef.scm= and =cef.nix= pin the archive by SHA-256 and unpack it into the layout the bindings read; =guix.scm= and =default.nix= compile =cef-runtime= in, set =CEF_PATH= for the build, install the runtime's resources beside the binaries and export =ANANSI_CEF= from the wrapper, so an installed =anansi --engines= answers chromium available with no cache and no network; the packaging smoke asks that question and the new =maak packaged-conformance= drives the Chromium conformance suite against the packaged distribution with the sandbox on | yes |
 | =1.1.12= | Smooth scrolling in the host: unmodified wheel notches (80 logical points) and =view.command scroll= are eased over the 16 ms frame clock in capped steps that sum exactly, while trackpad gestures and modified wheels keep the engine's path (ADR-087); =scroll-page-down= / =scroll-page-up= move the focused page by 90% of the pane and are bound to =C-v= / =M-v= in Emacs and =PGDN= / =PGUP= in every scheme; prompts gain =C-n= / =C-p=, =TAB= / =S-TAB=, =M-n= / =M-p=, =C-g=, =PGDN= / =PGUP=, =HOME= / =END= and =C-r= / =C-s= with canonical =prompt.input= keys; =C-r= opens backward find in Emacs | yes |
 | =1.1.11= | The right-click context menu is configurable: =context-menu= is =traditional= by default (a pointer-anchored menu whose selection follows the mouse) or =emacs= (the Emacs + Vertico bottom prompt), while =M-x context-menu= is always the ordinary prompt (ADR-085); Chromium's devtools row is =yes= through CEF's =ShowDevTools= and =HasDevTools=, opened by =M-x devtools= and proved by =cef-probe= and =cef_capture= (ADR-086); the README demo GIF adds both menu styles and Chrome DevTools | yes |
@@ -285,3 +300,7 @@ in the [[https://github.com/jjba23/anansi/releases][GitHub releases]].
 - The definition of done is in [[file:hacking.org][hacking.org]] and in the task
   issue itself: code, tests at the owning layer, a docstring and manual entry
   for user-visible behaviour, =maak ci= green.
+- A task a viewer would see — a command, a key, a chrome or face change, an
+  engine behaviour — also re-records the film (`maak reshot`, ADR-089, ADR-090)
+  and says so in the release notes; the gate cannot see a stale GIF, so the
+  person or agent cutting the release has to.

@@ -61,6 +61,7 @@ cites =ADR-064= means the file whose name begins =064-=.
 | [[file:087-smooth-scrolling-is-eased-in-the-host.md][ADR-087]] | smooth scrolling is eased in the host, and page keys send one scroll step | accepted | 2026-12-17 | M4/M5 (page input and navigation) |
 | [[file:088-the-pinned-cef-runtime-is-a-package-the-installed-tree-finds.md][ADR-088]] | the pinned CEF runtime is a package the installed tree finds without a cache | accepted | 2026-12-18 | M8-06 (#43 — packaging the pinned CEF runtime) |
 | [[file:089-the-film-is-a-short-gif-a-long-video-and-one-feature-at-a-time.md][ADR-089]] | the demo film is a short GIF, a long video, and one feature at a time | accepted | 2026-12-18 | documentation (the demo film; follows ADR-070) |
+| [[file:090-the-film-visits-live-sites-moves-and-ships-a-clip-per-feature.md][ADR-090]] | the film visits live sites, moves, and ships a clip per feature for the docs | accepted | 2026-12-18 | documentation (the demo film; amends ADR-089) |
 
 * The numbers that have no file
 
