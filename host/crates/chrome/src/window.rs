@@ -313,7 +313,7 @@ const OPEN_DEADLINE: Duration = Duration::from_secs(5);
 /// The version of the state line this host writes and this window reads.
 ///
 /// The state line is the port contract a chrome backend written for another
-/// platform implements (M8-03, `docs/port-contract.org`): the chrome state plus
+/// platform implements (M8-03, `docs/port-contract.md`): the chrome state plus
 /// the frame's panes, one JSON object per line.  A receiver refuses a version it
 /// does not speak by name rather than guessing at a shape, and unknown fields are
 /// ignored so an additive change within this version does not need a bump.
@@ -1683,7 +1683,7 @@ mod tests {
 
     #[test]
     fn the_window_state_fixture_is_the_line_this_writer_makes() {
-        // The canonical state line `docs/port-contract.org` documents and a port's
+        // The canonical state line `docs/port-contract.md` documents and a port's
         // own tests parse.  It is pinned byte for byte: adding a field to the
         // chrome state or a pane without updating the fixture and the contract
         // fails here, which is what makes the document a contract instead of a

@@ -223,7 +223,7 @@ fn a_distribution_without_the_adapter_is_still_reported_absent() {
 #[test]
 fn capabilities_answers_every_section_3_6_row_for_the_engine_that_has_an_adapter() {
     let report = printed_json(&["--capabilities"]);
-    assert_eq!(report["source"], "docs/architecture.org#3.6");
+    assert_eq!(report["source"], "docs/architecture.md#3.6");
     assert!(
         report["note"]
             .as_str()

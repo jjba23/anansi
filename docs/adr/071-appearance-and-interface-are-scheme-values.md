@@ -92,7 +92,7 @@ places the tree still had no Scheme name for.
 - **The window state line grows one optional field.**  `layout` is additive
   within window-state version 1 and defaults to the browser arrangement, so an
   older window reads a newer line and an older host's line is still drawable;
-  the fixture and `docs/port-contract.org` move with it.
+  the fixture and `docs/port-contract.md` move with it.
 - **GTK's CSS parser is the floor.**  `backdrop-filter` is a GTK 4.22 property;
   on an older GTK the declaration is ignored, the rest of the stylesheet still
   applies, and the glass falls back to a translucent background with no blur.

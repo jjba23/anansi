@@ -705,7 +705,7 @@
 ;;          the command and nothing else.
 
 (define %version
-  "1.1.15")
+  "1.1.16")
 
 (define (anansi-version)
   "Return the version of this checkout as a string.

@@ -155,7 +155,7 @@
     (refuse procedure "a mode's ~a names something twice: ~s" slot value))
   value)
 
-;; The five capabilities a mode may declare (docs/quality.org Section 8; M7-06's
+;; The five capabilities a mode may declare (docs/quality.md Section 8; M7-06's
 ;; R-3).  A closed vocabulary: a declaration is what the core prompts for and a
 ;; person grants, so a name nobody can grant -- a typo, or a word from a later
 ;; release -- would be a capability that is silently never asked about.  The list
@@ -166,8 +166,8 @@
 (define (mode-capability-vocabulary)
   "Return the capabilities a mode may declare, as a list of symbols.
 
-It is the closed vocabulary of `docs/quality.org' Section 8 and
-`docs/security.org': @code{network}, @code{filesystem}, @code{clipboard},
+It is the closed vocabulary of `docs/quality.md' Section 8 and
+`docs/security.md': @code{network}, @code{filesystem}, @code{clipboard},
 @code{page-write} and @code{process}.  `make-mode' refuses a capability outside
 it by name, and the grant a person gives is asked for by one of these words.
 

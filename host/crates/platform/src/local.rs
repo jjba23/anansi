@@ -59,7 +59,7 @@ pub trait LocalStream: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> LocalStream for T {}
 
 /// What the operating system said about the process on the other end of a local
-/// stream (M7-06's R-2, `docs/security.org`).
+/// stream (M7-06's R-2, `docs/security.md`).
 ///
 /// Three numbers and no OS type: the uid and gid the peer runs as, and its pid when
 /// the tier reports one (Linux does through `SO_PEERCRED`; a tier whose socket has

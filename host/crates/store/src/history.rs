@@ -5,7 +5,7 @@
 
 //! The reader for the one file shape a rebuild accepts: `anansi-history`.
 //!
-//! `docs/core.org` Section 4.5 rule 1 makes an s-expression the canonical form of
+//! `docs/core.md` Section 4.5 rule 1 makes an s-expression the canonical form of
 //! the visit tree, and rule 3 makes a rebuild the only path that writes the index
 //! from a file.  That path starts here: this module reads the file the core wrote,
 //! and it reads *exactly* that shape and nothing else, because a permissive reader
@@ -335,7 +335,7 @@ impl<'a> Reader<'a> {
                     self.bump();
                     let head_at = self.at();
                     let name = self.read_name("a form's head")?;
-                    // The header comes first in the shape `docs/core.org` writes, so a
+                    // The header comes first in the shape `docs/core.md` writes, so a
                     // file that starts with a node is refused here rather than after
                     // its nodes have been read and the missing header found at the end:
                     // the sentence a person gets should point at the top of the file.

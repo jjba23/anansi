@@ -101,7 +101,7 @@ impl LocalListener for LinuxListener {
         Box::pin(async move {
             let (stream, _) = self.listener.accept().await?;
             // `SO_PEERCRED` through tokio: the kernel's answer about the process on
-            // the other end, which is the check `docs/security.org`'s R-2 asks for.
+            // the other end, which is the check `docs/security.md`'s R-2 asks for.
             // A socket whose credentials cannot be read is a stream with no claim
             // attached, not a refusal here: the protocol crate decides what to do
             // with `None`, and this tier's service row says it reports them.

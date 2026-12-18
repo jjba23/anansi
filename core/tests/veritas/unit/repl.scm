@@ -253,7 +253,7 @@
                               #:name "the second module says the name is unbound"))))))
 
     (test "a round trip is measured, and a pathological one fails the suite"
-      ;; The 5 ms budget lives in docs/quality.org and belongs to a benchmark, not
+      ;; The 5 ms budget lives in docs/quality.md and belongs to a benchmark, not
       ;; to this gate: `maak' says a gate that timed things would fail on a busy
       ;; machine, and this suite runs beside the Rust workspace's processes.  The
       ;; measurement is printed on every run so a regression is visible, and the

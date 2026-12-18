@@ -12,7 +12,7 @@
 
 ## Context
 
-M7-04's matrix (`docs/quality.org` 7.5) records what stands where.  Four rows
+M7-04's matrix (`docs/quality.md` 7.5) records what stands where.  Four rows
 were open when M7-03 settled:
 
 - **Composition in a page.**  The IME wire, the host and both real adapters
@@ -202,7 +202,7 @@ storage clear (a fresh cache directory passes it).
   `InsertText`.
 - The window state line gains one additive field (`claims`) and the window's
   output gains one additive line (`display`); both are named in
-  `docs/port-contract.org`, and an older peer on either side keeps working.
+  `docs/port-contract.md`, and an older peer on either side keeps working.
 - `manifest.scm` names `libxtst`, which the windowed test loads at run time to
   inject XTest events; before it, the X11 input proof skipped in the pinned
   shell.

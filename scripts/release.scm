@@ -14,7 +14,7 @@
 ;;   dry-run  write the artifacts twice and require them to be byte-identical,
 ;;            so a release that cannot be reproduced fails before a tag exists;
 ;;   cut      check, dry-run, and create the annotated tag and the Markdown
-;;            notes from `docs/release-notes.org';
+;;            notes from `docs/release-notes.md';
 ;;   publish  push the trunk and the tag and create the GitHub release with the
 ;;            notes `cut' wrote.
 ;;
@@ -37,7 +37,7 @@
 ;; in the four files reads the clock, the user or the machine: the commit id is
 ;; the only identity, the gzip header carries no timestamp, the JSON is emitted
 ;; with a fixed key order and components sorted by name and version, and the
-;; notes are a function of `docs/release-notes.org' at that commit.
+;; notes are a function of `docs/release-notes.md' at that commit.
 ;;
 ;; The artifacts are written under `reports/release/', which git ignores: a
 ;; release is a product of the tree, not a file the tree carries.
@@ -195,15 +195,15 @@ the tag exists, and a release task should not print an error it expects."
               (string-split text #\newline)))))
 
 (define (release-notes-path)
-  (repo-path "docs/release-notes.org"))
+  (repo-path "docs/release-notes.md"))
 
 (define (release-notes-heading version)
   "Return the release-notes entry's heading for VERSION, or #f when there is none."
   (let ((text (read-text (release-notes-path))))
     (and text
       (find (lambda (line)
-              (or (string-prefix? (string-append "* " (tag-name version) " ") line)
-                (string=? line (string-append "* " (tag-name version)))))
+              (or (string-prefix? (string-append "# " (tag-name version) " ") line)
+                (string=? line (string-append "# " (tag-name version)))))
             (string-split text #\newline)))))
 
 (define (version-findings)
@@ -231,7 +231,7 @@ the tag exists, and a release task should not print an error it expects."
                          (or nix "no version") cargo)))
          (if (release-notes-heading cargo)
            '()
-           (list (format #f "docs/release-notes.org has no entry for v~a" cargo)))
+           (list (format #f "docs/release-notes.md has no entry for v~a" cargo)))
          ;; A tag for this version, when there is one, has to name this commit:
          ;; a tag that points somewhere else is the disagreement the issue names.
          (let ((tagged (tag-commit cargo))
@@ -255,7 +255,7 @@ the tag exists, and a release task should not print an error it expects."
               (length findings) (if (= 1 (length findings)) "" "s")))
     (format #t (string-append "release: version ~a agrees in Cargo.toml, "
                               "core/anansi/api.scm, guix.scm, default.nix and "
-                              "docs/release-notes.org~%")
+                              "docs/release-notes.md~%")
             version)
     version))
 
@@ -277,61 +277,35 @@ the tag exists, and a release task should not print an error it expects."
     (let loop ((rest lines))
       (cond
         [(null? rest) '()]
-        [(or (string-prefix? (string-append "* " (tag-name version) " ") (car rest))
-           (string=? (car rest) (string-append "* " (tag-name version))))
-         ;; Collect until the next top-level heading (`* ...').
+        [(or (string-prefix? (string-append "# " (tag-name version) " ") (car rest))
+           (string=? (car rest) (string-append "# " (tag-name version))))
+         ;; Collect until the next top-level heading (`# ...').
          (let collect ((rest rest) (kept '()))
            (cond
              [(null? rest) (reverse kept)]
-             [(and (pair? kept) (string-prefix? "* " (car rest))) (reverse kept)]
+             [(and (pair? kept) (string-prefix? "# " (car rest))) (reverse kept)]
              [else (collect (cdr rest) (cons (car rest) kept))]))]
         [else (loop (cdr rest))]))))
 
-(define (inline-markup line)
-  "Render the inline Org markup this tree uses as Markdown: =code= and ~code~."
-  (let ((code (regexp-substitute/global #f "=([^=\n]+)=" line 'pre "`" 1 "`" 'post)))
-    (regexp-substitute/global #f "~([^~\n]+)~" code 'pre "`" 1 "`" 'post)))
-
-(define (table-separator? line)
-  "Return #t when LINE is an Org table's rule (`|----+----|')."
-  (and (string-prefix? "|" (string-trim-both line))
-    (let ((cells (string-trim-both line)))
-      (and (every (lambda (character)
-                    (or (char=? character #\|)
-                      (char=? character #\-)
-                      (char=? character #\+)
-                      (char=? character #\space)))
-                  (string->list cells))
-        (string-index cells #\-)))))
-
-(define (org->markdown lines)
-  "Return LINES (an Org entry) as the Markdown a release body can carry."
-  (let loop ((rest lines) (kept '()))
-    (define (emit text) (loop (cdr rest) (cons text kept)))
-    (cond
-      [(null? rest) (string-join (reverse kept) "\n")]
-      [(string-prefix? "#+begin_src" (string-trim (car rest)))
-       (let ((language (string-trim
-                        (string-join (cdr (string-split (string-trim (car rest)) #\space))
-                                     " "))))
-         (loop (cdr rest) (cons (string-append "```" language) kept)))]
-      [(string-prefix? "#+end_src" (string-trim (car rest)))
-       (emit "```")]
-      [(or (string-prefix? "#+begin_quote" (string-trim (car rest)))
-         (string-prefix? "#+end_quote" (string-trim (car rest))))
-       (loop (cdr rest) kept)]
-      [(string-prefix? "** " (car rest))
-       (emit (string-append "### " (inline-markup (substring (car rest) 3))))]
-      [(string-prefix? "* " (car rest))
-       (emit (string-append "## " (inline-markup (substring (car rest) 2))))]
-      [(table-separator? (car rest))
-       (emit (regexp-substitute/global #f "\\+" (string-trim-both (car rest))
-                                       'pre "|" 'post))]
-      [else (emit (inline-markup (car rest)))])))
+;; A heading one level deeper, so the entry's `# v1.1.16 ...' is the release
+;; body's `## v1.1.16 ...' and its `## ...' sections become `### ...' -- the
+;; shape every release on the forge has carried.  Fenced code is left alone: a
+;; shell comment that starts with `#' is not a heading.
+(define (entry-as-body lines)
+  (let loop ((rest lines) (in-fence? #f) (kept '()))
+    (if (null? rest)
+      (reverse kept)
+      (let ((line (car rest)))
+        (cond
+          [(string-prefix? "```" (string-trim line))
+           (loop (cdr rest) (not in-fence?) (cons line kept))]
+          [(and (not in-fence?) (regexp-exec (make-regexp "^#+ ") line))
+           (loop (cdr rest) in-fence? (cons (string-append "#" line) kept))]
+          [else (loop (cdr rest) in-fence? (cons line kept))])))))
 
 (define (notes-markdown version)
   (let* ((entry (release-notes-entry version))
-         (text (org->markdown entry)))
+         (text (string-join (entry-as-body entry) "\n")))
     ;; One trailing newline, and no blank run at the end.
     (string-append (string-trim-both text) "\n")))
 
@@ -348,17 +322,17 @@ the tag exists, and a release task should not print an error it expects."
 (define (tag-body version)
   "Return the tag's paragraph(s): the entry's prose before its first section, as text.
 
-The prose is converted with the same inline pass the Markdown notes use, so a
-`=code=` span in the release notes becomes a backtick span in the tag message
-instead of leaving Org markup in a forge's tag page."
+The notes are Markdown, so the body is the prose as written: the entry's lines
+after its heading up to the first `## ' section.  Code fences inside it stay as
+they are."
   (let loop ((rest (if (pair? (release-notes-entry version))
                      (cdr (release-notes-entry version))
                      '()))
              (kept '()))
     (cond
       [(null? rest) (string-join (reverse kept) "\n")]
-      [(string-prefix? "** " (car rest)) (string-join (reverse kept) "\n")]
-      [else (loop (cdr rest) (cons (inline-markup (car rest)) kept))])))
+      [(string-prefix? "## " (car rest)) (string-join (reverse kept) "\n")]
+      [else (loop (cdr rest) (cons (car rest) kept))])))
 
 ;; ====== The artifacts ======
 

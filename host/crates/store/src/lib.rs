@@ -27,7 +27,7 @@
 //!
 //! # The shape
 //!
-//! One table per tree, exactly the columns `docs/core.org` Section 4.5 names,
+//! One table per tree, exactly the columns `docs/core.md` Section 4.5 names,
 //! plus one FTS5 table over the titles and URLs of the visits:
 //!
 //! ```sql

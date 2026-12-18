@@ -87,7 +87,7 @@ each decides how its number has to be taken:
   too; `maak budget-seed` seeds both.
 - **The ceilings sit beside a measured run with roughly three times the
   headroom the walking skeleton's do**, and the numbers are recorded in
-  `docs/quality.org` Section 7.5 rather than only in this file.  They are
+  `docs/quality.md` Section 7.5 rather than only in this file.  They are
   ceilings for the path, not a claim that a WebKit snapshot costs what this
   machine measured.
 - **A machine without WebKit or a display gets a named skip, never a number.**
@@ -129,4 +129,4 @@ those workloads (M9-10/#41); whether the WebKit view is embedded as a native
 widget in the chrome window (M9-07/#36); `webkit-webdriver` as a CI fallback
 (M9-04/#40); or any Chromium or platform budget row.  A change to a ceiling is
 still a pull request that edits `config/budgets.scm`, with the measured numbers
-updated in `docs/quality.org`.
+updated in `docs/quality.md`.

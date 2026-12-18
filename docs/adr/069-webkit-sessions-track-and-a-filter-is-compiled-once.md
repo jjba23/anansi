@@ -64,10 +64,10 @@ The filter store:
 - **Every view's `NetworkSession` is created with `set_itp_enabled(true)`**, in
   `attach`, right after the session is made — ephemeral or not, because the
   ephemeral session is the default one and it is where tracking prevention
-  matters most.  The reason is `docs/security.org`'s: the blocklist is the user's
+  matters most.  The reason is `docs/security.md`'s: the blocklist is the user's
   explicit policy, ITP is the engine's own cross-site tracking prevention, it
   needs no policy bundle to work, and it is what Safari ships on by default.
-  The trade-off WebKit documents is stated in `docs/security.org` rather than
+  The trade-off WebKit documents is stated in `docs/security.md` rather than
   discovered later: while ITP is on, a `NO_THIRD_PARTY` accept policy is ignored
   and ITP's statistics decide.  This tree sets no accept policy of its own.
 - **The policy is checkable.**  `WebKitEngine::tracking_prevention_enabled(view)`

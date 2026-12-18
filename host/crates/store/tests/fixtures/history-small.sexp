@@ -1,6 +1,6 @@
 ;; anansi-store -- a small canonical history file.
 ;;
-;; The shape is `docs/core.org' Section 4.5's: one `anansi-history' form, one
+;; The shape is `docs/core.md' Section 4.5's: one `anansi-history' form, one
 ;; `(version 1)' header, and a `(node ...)' per navigation with the plainest
 ;; possible fields.  It is deliberately the smallest file that still has a branch
 ;; reader's questions: a root, a child, and a grandchild, so a subtree has an

@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! `docs/quality.org` says "every crash path has a recovery test" (M7-05's
+//! `docs/quality.md` says "every crash path has a recovery test" (M7-05's
 //! `Done-when` is that the drills pass for the core, an engine view and the
 //! window).  The engine view's drill already exists and is cited rather than
 //! copied: `core/tests/veritas/unit/core.scm` asserts what the core does when an

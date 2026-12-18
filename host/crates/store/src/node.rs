@@ -5,7 +5,7 @@
 
 //! The three node shapes and one search row.
 //!
-//! Each struct is the column list of one table in `docs/core.org` Section 4.5,
+//! Each struct is the column list of one table in `docs/core.md` Section 4.5,
 //! field for field and in the same order, because that is the tuple the protocol
 //! carries: a reader comparing the table, the struct and a wire message should be
 //! able to do it line by line.  The structs are plain data -- public fields, no
@@ -38,7 +38,7 @@ pub struct Visit {
     pub title: String,
     /// When the visit happened, in seconds since the Unix epoch, on the core's clock.
     pub visited_at: i64,
-    /// The engine that rendered it, named as `docs/core.org` writes it ("chromium").
+    /// The engine that rendered it, named as `docs/core.md` writes it ("chromium").
     pub engine: String,
     /// The visit count of this node, as the core's merge decided it.
     pub visits: i64,

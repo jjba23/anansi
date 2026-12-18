@@ -142,7 +142,7 @@ harness = false
 # under `tests/golden/`.  A binary of its own for the same reason as `windowed`; it
 # skips with a named reason where `Xvfb` or ImageMagick is missing, and skips by name
 # when the pinned chrome font's identity differs from the one the goldens recorded.
-# See `tests/golden.rs` and `tests/golden/README.org`.
+# See `tests/golden.rs` and `tests/golden/README.md`.
 # The window reports the display it is on: a private Xvfb with GDK_SCALE=2, the
 # real window, and the `display` line it writes must name scale two and its
 # monitor layout (M7-04, ADR-083).  A machine with no Xvfb prints a named skip.

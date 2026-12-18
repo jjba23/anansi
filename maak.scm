@@ -330,10 +330,10 @@ rather than aspirational (README.md, Section 2)."
   (run (list "guile" %portability-lint) #:verbose? #t))
 
 (define (api-docs)
-  "Write `docs/api.org' from the live `(anansi api)' module.
+  "Write `docs/api.md' from the live `(anansi api)' module.
 
 The writing half of the docs gate's reference check: the gate refuses a stale
-`docs/api.org', and this task regenerates it from the running module (the names
+`docs/api.md', and this task regenerates it from the running module (the names
 and the docstrings the image holds, sorted), so the reference a reader opens is
 the docstrings themselves and cannot drift from them."
   (run (list (core-interpreter) %docs-gate "--write-api")
@@ -374,7 +374,7 @@ a top-level entry the repository layout omits; a manual settings or key table
 row missing or disagreeing with `config/key-specs.scm` or
 `core/anansi/keys.scm`; a Section 3.6 matrix cell that disagrees with the
 adapter's own capability audit; and an ADR missing its standard heading,
-Status/Date/Milestone header or index row.  `docs/release-notes.org` is
+Status/Date/Milestone header or index row.  `docs/release-notes.md` is
 history and is not scanned for current-tree claims.
 
 The locale is named for the same reason it is named for sift: this tree's
@@ -1761,7 +1761,7 @@ feature -- `which-key.gif', `buffers.gif', `context-menu.gif', `config.gif',
 `devtools.gif', `find.gif', `glass.gif', `history.gif', `palette.gif',
 `preset.gif', `start.gif', `tabs.gif', `vertical.gif', `web.gif', `zoom.gif' --
 each at 720 pixels wide with its manifest and SHA-256 beside it.  They are the
-clips `docs/manual.org' embeds where a paragraph describes something easier to
+clips `docs/manual.md' embeds where a paragraph describes something easier to
 show than to say (ADR-090).
 
 A feature with one scene is a two-second loop; `buffers' is the long one, a
@@ -1782,13 +1782,13 @@ This is the two runs a release's media needs, in order:
    resources/anansi-demo.mp4' -- the long video the README embeds and the short
    GIF beside it, from one session;
 2. `scripts/demo-gif.scm --by-feature resources/docs --gif-width 720' -- the
-   per-feature GIFs `docs/manual.org' embeds.
+   per-feature GIFs `docs/manual.md' embeds.
 
 Each output is written with its manifest and SHA-256, and the manifests record
 the commit and the sites the film visited, so a re-shot film says when and from
 what it was made.  Run it after a change a viewer would see (a chrome change, a
 new command, a new engine behaviour), then `maak ci', then `maak release' and
-`maak release-publish' -- `docs/hacking.org' has the checklist.  It is not part
+`maak release-publish' -- `docs/hacking.md' has the checklist.  It is not part
 of `maak ci': a film needs a display, a browser and the network, and the gate
 needs none of the three."
   (run (list (core-interpreter) "scripts/demo-gif.scm"
@@ -1831,7 +1831,7 @@ against `config/budgets.scm': startup and the IPC round trip on the input and
 command side, prompt ranking and its handler, and each present backend, so a
 regression names the path that moved instead of a summary.  A scenario more than
 10% over its number fails; the number is a ceiling, and a pull request that means
-to move it edits the baseline, which is the re-approval docs/quality.org Section
+to move it edits the baseline, which is the re-approval docs/quality.md Section
 7.5 asks for.
 
 It is not part of `ci': the gate runs on a machine with no browser and no reason
@@ -2214,7 +2214,7 @@ nothing is tagged or pushed."
   "Cut the release: checks, dry run, and the annotated tag and notes.
 
 The tag's subject and body come from the version's entry in
-@code{docs/release-notes.org}; the notes are rendered to Markdown for the forge
+@code{docs/release-notes.md}; the notes are rendered to Markdown for the forge
 release.  Nothing is pushed: @code{maak release-publish} is the step that
 publishes."
   (release-step "cut"))

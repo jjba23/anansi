@@ -10,7 +10,7 @@
 //! that the host has no query to get wrong and the schema has exactly one author.
 //! The three appends are the delta path the core drives one navigation at a time;
 //! the three queries are what a prompt asks; the rebuild is the one path that
-//! writes from a file (`docs/core.org` Section 4.5, rule 3).
+//! writes from a file (`docs/core.md` Section 4.5, rule 3).
 //!
 //! # Why the write statements are upserts
 //!
@@ -69,7 +69,7 @@ pub const MAX_DEPTH: u32 = 512;
 /// uses `IF NOT EXISTS` as well, because a database someone deleted a migration
 /// record from is better repaired than refused.
 const MIGRATIONS: [&str; 1] = [r"
--- The visit tree: one row per navigation, exactly `docs/core.org' Section 4.5's
+-- The visit tree: one row per navigation, exactly `docs/core.md' Section 4.5's
 -- columns.  `parent` is deliberately not a foreign key: a rebuild may be handed a
 -- tree whose nodes arrive in any order, and the adjacency check belongs to the
 -- reader that read the whole file, not to each insert.

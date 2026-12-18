@@ -37,15 +37,15 @@ on, the Emacs+Vertico prompt -- and Chrome DevTools opened with `M-x devtools`.*
 [anansi in motion: the long film (MP4, 77 s, 1280x1080)](resources/anansi-demo.mp4) ·
 [the short film (GIF, 36 s)](resources/anansi-demo.gif) ·
 [a clip per feature (GIF)](resources/docs/buffers.gif) ·
-[the manual, with clips](docs/manual.org)
+[the manual, with clips](docs/manual.md)
 
 ## Status
 
 🧪 **Experimental.** anansi is already a browser to live in: two real engines
 behind one contract, a Guile core that owns the browser state and reloads from
 source while the window stays up, and a Rust host that owns the platform. The
-last tag is `v1.1.15`; the [release notes](docs/release-notes.org) say what each
-tag added and the [roadmap](docs/roadmap.org) says what is next. No tag promises
+last tag is `v1.1.16`; the [release notes](docs/release-notes.md) say what each
+tag added and the [roadmap](docs/roadmap.md) says what is next. No tag promises
 a stable API yet.
 
 ### What works today
@@ -125,8 +125,8 @@ and webs.
   own, and no browser policy branches on which engine is rendering the page.
 
 The full vision, what runs today and the named gaps are in
-[design.org](docs/design.org) Section 1; the release line and the ordered next
-tasks are in [roadmap.org](docs/roadmap.org).
+[the design](docs/design.md) Section 1; the release line and the ordered next
+tasks are in [the roadmap](docs/roadmap.md).
 
 The core reloads from source without the window disappearing. A mode is a file
 you can read and rewrite while the browser runs.
@@ -298,27 +298,27 @@ distribution, `maak conformance-webkit`, `maak bench-webkit` and
 listens at `127.0.0.1:9050`. None of those skips is silent, and none is a pass.
 
 The full command list, the key schemes and the modes are in the
-[manual](docs/manual.org).
+[manual](docs/manual.md).
 
 ## Documentation
 
-| File | Answers |
+| Document | Answers |
 | --- | --- |
-| [manual.org](docs/manual.org) | install, run, configure, keys, modes, troubleshoot |
-| [design.org](docs/design.org) | what we are building, for whom, non-goals and success criteria |
-| [architecture.org](docs/architecture.org) | invariants, planes, processes, display, chrome, tiers, capabilities |
-| [core.org](docs/core.org) | the Guile core: object model, event loop, config, trees, tabs, REPL |
-| [host.org](docs/host.org) | the Rust host, IPC, key routing and the engine layer |
-| [port-contract.org](docs/port-contract.org) | the window state line, the page surface and the policy bundle, for ports |
-| [api.org](docs/api.org) | the public Scheme surface and its docstrings, generated (M8-04) |
-| [migration.org](docs/migration.org) | what a v0.4 (navigisto) config, script or habit has to change |
-| [quality.org](docs/quality.org) | budgets, security and privacy, testing and CI |
-| [repository.org](docs/repository.org) | repository layout and the task runner |
-| [roadmap.org](docs/roadmap.org) | the release line and links to the GitHub milestones |
-| [hacking.org](docs/hacking.org) | the gate, the conventions, your first patch |
-| [glossary.org](docs/glossary.org) | the words this project uses in a fixed sense |
-| [docs/adr](docs/adr) | the decision records, one file each |
-| [release-notes.org](docs/release-notes.org) | what the current release added and what it still lacks |
+| [the manual](docs/manual.md) | install, run, configure, keys, modes, troubleshoot |
+| [the design](docs/design.md) | what we are building, for whom, non-goals and success criteria |
+| [the architecture](docs/architecture.md) | invariants, planes, processes, display, chrome, tiers, capabilities |
+| [the core](docs/core.md) | the Guile core: object model, event loop, config, trees, tabs, REPL |
+| [the host](docs/host.md) | the Rust host, IPC, key routing and the engine layer |
+| [the port contract](docs/port-contract.md) | the window state line, the page surface and the policy bundle, for ports |
+| [the API reference](docs/api.md) | the public Scheme surface and its docstrings, generated (M8-04) |
+| [the migration notes](docs/migration.md) | what a v0.4 (navigisto) config, script or habit has to change |
+| [quality](docs/quality.md) | budgets, security and privacy, testing and CI |
+| [the repository layout](docs/repository.md) | repository layout and the task runner |
+| [the roadmap](docs/roadmap.md) | the release line and links to the GitHub milestones |
+| [the hacking guide](docs/hacking.md) | the gate, the conventions, your first patch |
+| [the glossary](docs/glossary.md) | the words this project uses in a fixed sense |
+| [the ADR records](docs/adr) | the decision records, one file each |
+| [the release notes](docs/release-notes.md) | what the current release added and what it still lacks |
 
 The source tree cites stable section numbers. A comment that says "README.md,
 Section 5.3" means the IPC subsection, wherever it now lives.
@@ -341,7 +341,7 @@ cef.scm cef.nix       the pinned CEF runtime as a package of its own (M8-06, ADR
 ```
 
 The full tree, and what each directory is allowed to know, is in
-[repository.org](docs/repository.org).
+[the repository layout](docs/repository.md).
 
 ## Contributing
 
@@ -350,7 +350,7 @@ reports are all useful: open an issue, or send a patch.
 
 Before your first patch:
 
-1. Read the [invariants](docs/architecture.org). They are the design's spine, and
+1. Read the [invariants](docs/architecture.md). They are the design's spine, and
    a patch that violates one is a design conversation.
 2. Get the gate green on a clean checkout:
 
@@ -359,8 +359,8 @@ Before your first patch:
     maak ci
     ```
 
-3. Read [hacking.org](docs/hacking.org): how a task is taken, how a command is
-   added, and what the gate refuses.
+3. Read [the hacking guide](docs/hacking.md): how a task is taken, how a command
+   is added, and what the gate refuses.
 
 The work queue is the
 [GitHub milestones and issues](https://github.com/jjba23/anansi/milestones),
@@ -374,7 +374,7 @@ engines and name their skip when the pinned distribution or `webkitgtk-6.0.pc` i
 absent. A change a viewer would see -- a command, a key, a face, an engine
 behaviour -- also re-records the film above: `maak reshot` writes the long video,
 the short GIF and the manual's per-feature clips, and
-[hacking.org](docs/hacking.org) has the checklist a release follows.
+[the hacking guide](docs/hacking.md) has the checklist a release follows.
 
 ## License
 

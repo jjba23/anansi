@@ -9,7 +9,7 @@
 ;; manual, the key-specs and the adapters are the live ones, so a test changes
 ;; one sentence or one table cell and asks the gate whether it notices.  A clean
 ;; copy must pass first -- a gate that only ever fails proves nothing -- and
-;; `docs/release-notes.org' must stay outside the scan because its old references
+;; `docs/release-notes.md' must stay outside the scan because its old references
 ;; are history.
 
 (define-module (veritas unit docs-consistency)
@@ -172,9 +172,9 @@
       (with-gate-fixture
         (lambda (fixture)
           (append-to-file!
-           (docs-file fixture "release-notes.org")
+           (docs-file fixture "release-notes.md")
            (string-append
-            "\n[[file:no-such-old-file.org]] ADR-999 Section 99.9 "
+            "\n[the old file](no-such-old-file.md) ADR-999 Section 99.9 "
             "maak no-such-task ANANSI_NO_SUCH_VARIABLE "
             "`host/crates/no-such/src/lib.rs'\n")))
         (lambda (result)
@@ -184,33 +184,33 @@
     (test "a broken file link is refused"
       (with-gate-fixture
         (lambda (fixture)
-          (append-to-file! (docs-file fixture "glossary.org")
-                           "\nSee [[file:no-such-file.org]].\n"))
+          (append-to-file! (docs-file fixture "glossary.md")
+                           "\nSee [the missing page](no-such-file.md).\n"))
         (lambda (result)
           (assert-equal #:expect 1 #:got (car result)
             #:name "a broken link fails the gate")
           (assert-mentions
            (cdr result)
            (string-append
-            "docs/glossary.org: link [[file:no-such-file.org]] points at "
-            "docs/no-such-file.org, which is not in the tree")
+            "docs/glossary.md: link (no-such-file.md) points at "
+            "docs/no-such-file.md, which is not in the tree")
            "the finding names the file, the link and its resolved target"))))
 
-    (test "a broken Markdown link is refused"
+    (test "a broken image link is refused"
       (with-gate-fixture
         (lambda (fixture)
           (localize! fixture "README.md")
           (append-to-file! (string-append fixture "/README.md")
-                           "\nSee [the missing page](docs/no-such-page.org).\n"))
+                           "\n![a picture](resources/no-such-picture.png)\n"))
         (lambda (result)
           (assert-equal #:expect 1 #:got (car result)
-            #:name "a broken link in the README fails the gate")
+            #:name "a broken image in the README fails the gate")
           (assert-mentions
            (cdr result)
            (string-append
-            "README.md: link (docs/no-such-page.org) points at "
-            "docs/no-such-page.org, which is not in the tree")
-           "the finding names the file, the link and its resolved target"))))
+            "README.md: link (resources/no-such-picture.png) points at "
+            "resources/no-such-picture.png, which is not in the tree")
+           "the finding names the file, the image and its resolved target"))))
 
     (test "an external Markdown link is somebody else's to keep"
       (with-gate-fixture
@@ -227,35 +227,35 @@
     (test "an ADR number with no record and no documented gap is refused"
       (with-gate-fixture
         (lambda (fixture)
-          (append-to-file! (docs-file fixture "design.org") "\nSee ADR-999.\n"))
+          (append-to-file! (docs-file fixture "design.md") "\nSee ADR-999.\n"))
         (lambda (result)
           (assert-equal #:expect 1 #:got (car result)
             #:name "a dangling ADR reference fails the gate")
           (assert-mentions
            (cdr result)
            (string-append
-            "docs/design.org: ADR-999 has no record in docs/adr/ "
+            "docs/design.md: ADR-999 has no record in docs/adr/ "
             "and is not one of the documented gaps")
            "the finding names the ADR number"))))
 
     (test "a Section reference with no numbered heading is refused"
       (with-gate-fixture
         (lambda (fixture)
-          (append-to-file! (docs-file fixture "design.org") "\nSee Section 99.9.\n"))
+          (append-to-file! (docs-file fixture "design.md") "\nSee Section 99.9.\n"))
         (lambda (result)
           (assert-equal #:expect 1 #:got (car result)
             #:name "a dangling Section reference fails the gate")
           (assert-mentions
            (cdr result)
            (string-append
-            "docs/design.org: Section 99.9 has no numbered heading "
+            "docs/design.md: Section 99.9 has no numbered heading "
             "anywhere in docs/")
            "the finding names the section number"))))
 
     (test "an inline tree path that is not in the tree is refused"
       (with-gate-fixture
         (lambda (fixture)
-          (append-to-file! (docs-file fixture "design.org")
+          (append-to-file! (docs-file fixture "design.md")
                            "\nSee `host/crates/no-such/src/lib.rs`.\n"))
         (lambda (result)
           (assert-equal #:expect 1 #:got (car result)
@@ -263,17 +263,17 @@
           (assert-mentions
            (cdr result)
            (string-append
-            "docs/design.org: path host/crates/no-such/src/lib.rs "
+            "docs/design.md: path host/crates/no-such/src/lib.rs "
             "is not in the tree")
            "the finding names the missing path"))))
 
     (test "a stale entry in the repository layout is refused"
       (with-gate-fixture
         (lambda (fixture)
-          (let ((path (docs-file fixture "repository.org")))
+          (let ((path (docs-file fixture "repository.md")))
             (write-file-text
              path
-             (insert-before (copy-file-text path) "#+end_example"
+             (insert-before (copy-file-text path) "```\n\nTooling:"
                             "stale-top-level/           not in the tree"))))
         (lambda (result)
           (assert-equal #:expect 1 #:got (car result)
@@ -281,14 +281,14 @@
           (assert-mentions
            (cdr result)
            (string-append
-            "docs/repository.org: the layout names stale-top-level, "
+            "docs/repository.md: the layout names stale-top-level, "
             "which is not in the tree")
            "the finding names the stale directory"))))
 
     (test "a top-level entry omitted from the repository layout is refused"
       (with-gate-fixture
         (lambda (fixture)
-          (let ((path (docs-file fixture "repository.org")))
+          (let ((path (docs-file fixture "repository.md")))
             (write-file-text
              path
              (drop-lines-with (copy-file-text path)
@@ -299,50 +299,50 @@
           (assert-mentions
            (cdr result)
            (string-append
-            "docs/repository.org: the layout omits top-level entry config, "
+            "docs/repository.md: the layout omits top-level entry config, "
             "which is in the tree")
            "the finding names the omitted top-level entry"))))
 
     (test "a CLI flag no anansi binary accepts is refused"
       (with-gate-fixture
         (lambda (fixture)
-          (append-to-file! (docs-file fixture "design.org")
-                           "\nRun =anansi --data-dir=.\n"))
+          (append-to-file! (docs-file fixture "design.md")
+                           "\nRun `anansi --data-dir`.\n"))
         (lambda (result)
           (assert-equal #:expect 1 #:got (car result)
             #:name "an unknown CLI flag fails the gate")
           (assert-mentions
            (cdr result)
            (string-append
-            "docs/design.org: CLI flag --data-dir is named in the documents "
+            "docs/design.md: CLI flag --data-dir is named in the documents "
             "but no anansi binary accepts it")
            "the finding names the flag"))))
 
     (test "a maak task the task file does not export is refused"
       (with-gate-fixture
         (lambda (fixture)
-          (append-to-file! (docs-file fixture "design.org")
-                           "\nRun =maak definitely-not-a-task=.\n"))
+          (append-to-file! (docs-file fixture "design.md")
+                           "\nRun `maak definitely-not-a-task`.\n"))
         (lambda (result)
           (assert-equal #:expect 1 #:got (car result)
             #:name "a missing task fails the gate")
           (assert-mentions
            (cdr result)
            (string-append
-            "docs/design.org: maak definitely-not-a-task "
+            "docs/design.md: maak definitely-not-a-task "
             "is not a task in maak.scm")
            "the finding names the task"))))
 
     (test "an ANANSI_* variable no file reads is refused"
       (let* ((variable (string-append "ANANSI_" "NOT_A_REAL_VARIABLE"))
-             (sentence (string-append "docs/design.org: " variable
+             (sentence (string-append "docs/design.md: " variable
                                       " is named in the documents but "
                                       "no file in the tree reads it")))
         (with-gate-fixture
           (lambda (fixture)
             ;; The name is assembled so this spec's own source does not read it.
-            (append-to-file! (docs-file fixture "design.org")
-                             (string-append "\nSet =" variable "=.\n")))
+            (append-to-file! (docs-file fixture "design.md")
+                             (string-append "\nSet `" variable "`.\n")))
           (lambda (result)
             (assert-equal #:expect 1 #:got (car result)
               #:name "an unread variable fails the gate")
@@ -352,26 +352,26 @@
     (test "a settings row missing from the manual is refused"
       (with-gate-fixture
         (lambda (fixture)
-          (let ((path (docs-file fixture "manual.org")))
+          (let ((path (docs-file fixture "manual.md")))
             (write-file-text
              path
-             (drop-lines-with (copy-file-text path) "| =key-scheme= |"))))
+             (drop-lines-with (copy-file-text path) "| `key-scheme` |"))))
         (lambda (result)
           (assert-equal #:expect 1 #:got (car result)
             #:name "a missing settings row fails the gate")
           (assert-mentions
            (cdr result)
            (string-append
-            "docs/manual.org: the settings table has no row for key-scheme, "
+            "docs/manual.md: the settings table has no row for key-scheme, "
             "which is in config/key-specs.scm")
            "the finding names the missing setting"))))
 
     (test "a settings row whose default disagrees with the key-specs is refused"
       (with-gate-fixture
         (lambda (fixture)
-          (replace-in-file! (docs-file fixture "manual.org")
-                            "| =key-scheme= | =emacs=, =cua=, =vi= | =emacs= |"
-                            "| =key-scheme= | =emacs=, =cua=, =vi= | =vi= |"))
+          (replace-in-file! (docs-file fixture "manual.md")
+                            "| `key-scheme` | `emacs`, `cua`, `vi` | `emacs` |"
+                            "| `key-scheme` | `emacs`, `cua`, `vi` | `vi` |"))
         (lambda (result)
           (assert-equal #:expect 1 #:got (car result)
             #:name "a stale default fails the gate")
@@ -385,9 +385,9 @@
     (test "a key table row that binds a command to the wrong key is refused"
       (with-gate-fixture
         (lambda (fixture)
-          (replace-in-file! (docs-file fixture "manual.org")
-                            "| =C-x C-f= | =C-o= | =open= |"
-                            "| =C-x C-Z= | =C-o= | =open= |"))
+          (replace-in-file! (docs-file fixture "manual.md")
+                            "| `C-x C-f` | `C-o` | `open` |"
+                            "| `C-x C-Z` | `C-o` | `open` |"))
         (lambda (result)
           (assert-equal #:expect 1 #:got (car result)
             #:name "a wrong key binding fails the gate")
@@ -401,9 +401,9 @@
     (test "a key table row that says a bound command has no binding is refused"
       (with-gate-fixture
         (lambda (fixture)
-          (replace-in-file! (docs-file fixture "manual.org")
-                            "| =g= | =F5= | =reload= |"
-                            "| =—= | =F5= | =reload= |"))
+          (replace-in-file! (docs-file fixture "manual.md")
+                            "| `g` | `F5` | `reload` |"
+                            "| `—` | `F5` | `reload` |"))
         (lambda (result)
           (assert-equal #:expect 1 #:got (car result)
             #:name "a missing binding fails the gate")
@@ -414,17 +414,17 @@
       (with-gate-fixture
         (lambda (fixture)
           (replace-in-file!
-           (docs-file fixture "architecture.org")
+           (docs-file fixture "architecture.md")
            (string-append
             "| find with match count | yes | "
-            "yes: native (=WebKitFindController=) | "
+            "yes: native (`WebKitFindController`) | "
             "negotiated: libservo 0.9 has no native find; the host's content-script find "
-            "counts through =evaluate= |")
+            "counts through `evaluate` |")
            (string-append
             "| find with match count | yes | "
-            "no: native (=WebKitFindController=) | "
+            "no: native (`WebKitFindController`) | "
             "negotiated: libservo 0.9 has no native find; the host's content-script find "
-            "counts through =evaluate= |")))
+            "counts through `evaluate` |")))
         (lambda (result)
           (assert-equal #:expect 1 #:got (car result)
             #:name "a wrong matrix answer fails the gate")
@@ -439,10 +439,10 @@
       (with-gate-fixture
         (lambda (fixture)
           (replace-in-file!
-           (docs-file fixture "architecture.org")
+           (docs-file fixture "architecture.md")
            (string-append
             "| inject CSS | yes | yes | "
-            "no: libservo 0.9 has no =document.adoptedStyleSheets=, which the host's "
+            "no: libservo 0.9 has no `document.adoptedStyleSheets`, which the host's "
             "content script needs |\n")
            ""))
         (lambda (result)
@@ -455,7 +455,7 @@
     (test "an ADR missing from the index is refused"
       (with-gate-fixture
         (lambda (fixture)
-          (let ((path (docs-file fixture "adr/README.org")))
+          (let ((path (docs-file fixture "adr/README.md")))
             (write-file-text path
                              (drop-lines-with (copy-file-text path)
                                               "034-view-backend-default.md"))))
@@ -465,7 +465,7 @@
           (assert-mentions
            (cdr result)
            (string-append
-            "docs/adr/README.org: the index has no row for "
+            "docs/adr/README.md: the index has no row for "
             "034-view-backend-default.md")
            "the finding names the record"))))
 
@@ -502,15 +502,17 @@
     (test "an index row naming a record that does not exist is refused"
       (with-gate-fixture
         (lambda (fixture)
-          (append-to-file! (docs-file fixture "adr/README.org")
-                           "\n[[file:099-no-such-record.md][ADR-099]]\n"))
+          (append-to-file! (docs-file fixture "adr/README.md")
+                           (string-append
+                            "\n| [ADR-099](099-no-such-record.md) | a record that is"
+                            " not there | accepted | 2026-12-18 | M0 |\n")))
         (lambda (result)
           (assert-equal #:expect 1 #:got (car result)
             #:name "an index row without a record fails the gate")
           (assert-mentions
            (cdr result)
            (string-append
-            "docs/adr/README.org: the index names 099-no-such-record.md, "
+            "docs/adr/README.md: the index names 099-no-such-record.md, "
             "which is not in docs/adr/")
            "the finding names the missing record"))))
 

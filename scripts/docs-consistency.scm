@@ -11,10 +11,10 @@
 ;; describe -- because the v1.1.1 documentation pass found real drift that no
 ;; step failed on:
 ;;
-;;   * a `[[file:...]]' link -- or a Markdown `[text](path)' link, which is what
-;;     the README uses now that it is Markdown -- whose target does not exist;
+;;   * a Markdown `[text](path)' or `![alt](path)' link whose target does not
+;;     exist -- every document in the tree is Markdown now;
 ;;   * an `ADR-NNN' reference to a number with no record in `docs/adr/', or a
-;;     number that is not one of the gaps `docs/adr/README.org' documents;
+;;     number that is not one of the gaps `docs/adr/README.md' documents;
 ;;   * a `Section N.M' reference with no numbered heading in `docs/';
 ;;   * a tree path, a `maak <task>' or an `ANANSI_*' variable a document names
 ;;     that the tree does not have;
@@ -27,14 +27,14 @@
 ;;   * a Section 3.6 matrix row whose answer differs from the adapter's own
 ;;     audit (`capabilities.rs'), or a row missing from the matrix;
 ;;   * an ADR without the standard heading and Status/Date/Milestone header, or
-;;     one that is missing from `docs/adr/README.org's table.
+;;     one that is missing from `docs/adr/README.md's table.
 ;;
 ;;   guile -L core -L . scripts/docs-consistency.scm [--root DIR]
 ;;
 ;; DIR defaults to the repository root.  The gate reads only files (no network,
 ;; no browser, no display) and imports the live `(config key-specs)' and
 ;; `(anansi keys)' modules, so the manual is compared with the inventory and the
-;; keymaps that ship, not with a second copy of them.  `docs/release-notes.org'
+;; keymaps that ship, not with a second copy of them.  `docs/release-notes.md'
 ;; is a historical record whose old references stay quoted; it is not scanned
 ;; for current-tree claims.
 ;;
@@ -72,15 +72,15 @@
 
 ;; ====== The documents ======
 
-;; README.md, the org chapters under docs/ (release notes are history, not a
+;; README.md, the chapters under docs/ (release notes are history, not a
 ;; current-tree claim), and every ADR record.
 (define (document-files)
   (append
    (list "README.md")
    (map (lambda (name) (string-append "docs/" name))
         (sort (filter (lambda (name)
-                        (and (string-suffix? ".org" name)
-                          (not (string=? name "release-notes.org"))))
+                        (and (string-suffix? ".md" name)
+                          (not (string=? name "release-notes.md"))))
                       (or (scandir (root-path "docs")) '()))
               string<?))
    (map (lambda (name) (string-append "docs/adr/" name))
@@ -105,77 +105,75 @@
         (reverse found)))))
 
 (define (strip-code cell)
-  "Return CELL without one surrounding org emphasis pair, trimmed."
+  "Return CELL without one surrounding emphasis pair -- `=x=' or `` `x' `` -- trimmed."
   (let ((trimmed (string-trim-both cell)))
     (if (and (>= (string-length trimmed) 2)
-          (char=? (string-ref trimmed 0) #\=)
-          (char=? (string-ref trimmed (- (string-length trimmed) 1)) #\=))
+          (memv (string-ref trimmed 0) '(#\= #\`))
+          (char=? (string-ref trimmed 0)
+                  (string-ref trimmed (- (string-length trimmed) 1))))
       (string-trim-both (substring trimmed 1 (- (string-length trimmed) 1)))
       trimmed)))
 
 ;; ====== Links ======
 
-;; The target part of an org link's inner text, before `][' (a description) or
-;; `|' (a search/description separator).
-(define (org-link-target inner)
-  (let* ((bar (string-index inner #\|))
-         (bracket (string-contains inner "]["))
-         (end (cond
-                [(and bar bracket) (min bar bracket)]
-                [bar bar]
-                [bracket bracket]
-                [else (string-length inner)])))
-    (substring inner 0 end)))
+;; The text of TEXT with its fenced code blocks and inline code spans removed:
+;; a document that explains Markdown -- `[text](path)', `![alt](path)' -- is
+;; writing about links, not linking, and a link reader must not read its
+;; examples as claims about the tree.
+(define (prose-text text)
+  (let loop ((lines (string-split text #\newline))
+             (in-fence? #f)
+             (kept '()))
+    (if (null? lines)
+      (string-join (reverse kept) "\n")
+      (let ((line (car lines)))
+        (cond
+          [(string-prefix? "```" (string-trim line))
+           (loop (cdr lines) (not in-fence?) kept)]
+          [in-fence? (loop (cdr lines) in-fence? kept)]
+          [else
+            (loop (cdr lines) in-fence?
+                  (cons (drop-code-spans line) kept))])))))
 
-;; The local path a link target names, with `::' search and `#anchor' removed,
-;; or #f for a link that is not a repository file.
-(define (local-link-path target)
-  (let* ((raw (cond
-                [(string-prefix? "file:" target) (substring target 5)]
-                [(or (string-prefix? "./" target)
-                   (string-prefix? "../" target)) target]
-                [else #f]))
-         (cleaned (and raw
-                    (let* ((search (string-contains raw "::"))
-                           (anchor (string-index raw #\#))
-                           (end (cond
-                                  [(and search anchor) (min search anchor)]
-                                  [search search]
-                                  [anchor anchor]
-                                  [else (string-length raw)])))
-                      (substring raw 0 end)))))
-    (and cleaned
-      (not (string-null? cleaned))
-      (not (string-prefix? "/" cleaned))
-      (not (string-prefix? "~" cleaned))
-      cleaned)))
+;; One line without its inline code spans: `x' and ``x'' alike.
+(define (drop-code-spans line)
+  (let loop ((index 0) (out '()))
+    (if (>= index (string-length line))
+      (apply string-append (reverse out))
+      (let ((character (string-ref line index)))
+        (if (char=? character #\`)
+          (let* ((ticks (let count ((at index))
+                          (if (and (< at (string-length line))
+                                (char=? (string-ref line at) #\`))
+                            (count (+ at 1))
+                            (- at index))))
+                 (close (let find ((at (+ index ticks)))
+                          (cond
+                            [(>= at (string-length line)) #f]
+                            [(and (char=? (string-ref line at) #\`)
+                               (string-prefix? (make-string ticks #\`)
+                                               (substring line at)))
+                             at]
+                            [else (find (+ at 1))]))))
+            (if close
+              (loop (+ close ticks) out)
+              (loop (+ index 1) (cons (string character) out))))
+          (loop (+ index 1) (cons (string character) out)))))))
 
-;; Org links are `[[target][description]]' or `[[target]]'.  Find them by
-;; delimiters, not by a regexp: Guile's POSIX regexps do not match a negated
-;; class that excludes `]'.
-(define (org-link-inners text)
-  "Return the inner text of every `[[...]]' link in TEXT, in order."
-  (let loop ((offset 0) (inners '()))
-    (let* ((start (string-contains text "[[" offset))
-           (end (and start (string-contains text "]]" (+ start 2)))))
-      (if (or (not start) (not end))
-        (reverse inners)
-        (loop (+ end 2)
-              (cons (substring text (+ start 2) end) inners))))))
-
-;; Markdown links are `[text](target)' or `![alt](target)'.  The README is
-;; Markdown, so a link in it is checked like an org one; an external URL, a bare
-;; anchor and a `mailto:' are somebody else's to keep.  The target's `#anchor' and
-;; `?query' are dropped and a trailing `"title"' is not part of the path.
+;; Links are Markdown `[text](target)' or `![alt](target)'; an external URL, a
+;; bare anchor and a `mailto:' are somebody else's to keep.  The target's
+;; `#anchor' and `?query' are dropped and a trailing `"title"' is not part of
+;; the path.
 (define (markdown-link-targets text)
   "Return the target of every Markdown link in TEXT, in order."
-  (let loop ((offset 0) (targets '()))
-    (let* ((close (string-contains text "](" offset))
-           (start (and close (+ close 2)))
-           (end (and start (string-index text #\) start))))
-      (if (or (not close) (not end))
-        (reverse targets)
-        (loop (+ end 1) (cons (substring text start end) targets))))))
+  (let ((prose (prose-text text)))
+    (let loop ((offset 0) (targets '()))
+      (let* ((close (string-contains prose "](" offset))
+             (start (and close (+ close 2)))
+             (end (and start (string-index prose #\) start))))
+        (if (or (not close) (not end))
+          (reverse targets)
+          (loop (+ end 1) (cons (substring prose start end) targets)))))))
 
 ;; The local path a Markdown link TARGET names, or #f for a link that is not a
 ;; repository file.
@@ -203,35 +201,22 @@
      (let ((path (car document))
            (text (cdr document)))
        (let ((directory (dirname path)))
-         (define (resolve local)
-           (if (string=? directory ".")
-             local
-             (string-append directory "/" local)))
-         (append
-          (filter-map
-           (lambda (inner)
-             (let* ((target (org-link-target inner))
-                    (local (local-link-path target)))
-               (and local
-                 (let ((resolved (resolve local)))
-                   (and (not (file-exists? (root-path resolved)))
-                     (finding path "link [[~a]] points at ~a, which is not in the tree"
-                              inner resolved))))))
-           (org-link-inners text))
-          (filter-map
-           (lambda (target)
-             (let ((local (markdown-local-path target)))
-               (and local
-                 (let ((resolved (resolve local)))
-                   (and (not (file-exists? (root-path resolved)))
-                     (finding path "link (~a) points at ~a, which is not in the tree"
-                              target resolved))))))
-           (markdown-link-targets text))))))
+         (filter-map
+          (lambda (target)
+            (let ((local (markdown-local-path target)))
+              (and local
+                (let ((resolved (if (string=? directory ".")
+                                  local
+                                  (string-append directory "/" local))))
+                  (and (not (file-exists? (root-path resolved)))
+                    (finding path "link (~a) points at ~a, which is not in the tree"
+                             target resolved))))))
+          (markdown-link-targets text)))))
    documents))
 
 ;; ====== ADR numbers ======
 
-;; The gaps docs/adr/README.org documents: numbers cited by the records and
+;; The gaps docs/adr/README.md documents: numbers cited by the records and
 ;; chapters that followed them, or skipped while M9's measurements were
 ;; recorded, and never written.  Kept explicit here so a dangling reference to
 ;; an undocumented gap is still a finding.
@@ -280,7 +265,7 @@
 ;; ====== Numbered sections ======
 
 (define (numbered-headings)
-  (let ((rx (make-regexp "^\\*+ ([0-9]+(\\.[0-9]+)?)[ .]")))
+  (let ((rx (make-regexp "^#+ ([0-9]+(\\.[0-9]+)?)[ .]")))
     (append-map
      (lambda (document)
        (let ((text (cdr document)))
@@ -388,9 +373,10 @@
            (inline-code-tokens text)))))
      documents)))
 
-;; The layout block in docs/repository.org: indentation is the nesting, a name
-;; ending in `/` is a directory, and every file or directory it names must be
-;; in the tree (a `*` is a simple glob against the directory's entries).
+;; The layout block in docs/repository.md: it is the file's one fenced block,
+;; indentation is the nesting, a name ending in `/` is a directory, and every
+;; file or directory it names must be in the tree (a `*` is a simple glob
+;; against the directory's entries).
 (define (glob->regexp pattern)
   (string-append "^"
                  (regexp-substitute/global
@@ -428,7 +414,7 @@
       (layout-extension? token))))
 
 (define (layout-findings)
-  (let ((text (read-text "docs/repository.org")))
+  (let ((text (read-text "docs/repository.md")))
     (if text
       (let loop ((lines (string-split text #\newline))
                  (in-block? #f)
@@ -448,17 +434,19 @@
                     (filter-map
                      (lambda (name)
                        (and (not (member name listed))
-                         (finding "docs/repository.org"
+                         (finding "docs/repository.md"
                                   "the layout omits top-level entry ~a, which is in the tree"
                                   name)))
                      required)))
           (let* ((line (car lines))
                  (trimmed (string-trim-both line)))
             (cond
-              [(string=? trimmed "#+begin_example")
-               (loop (cdr lines) #t stack findings top-level)]
-              [(string=? trimmed "#+end_example")
-               (loop (cdr lines) #f '() findings top-level)]
+              [(string-prefix? "```" trimmed)
+               ;; A fence opens or closes: the layout block is the one fence
+               ;; this file has, and the lines inside it are laid out below.
+               (if in-block?
+                 (loop (cdr lines) #f '() findings top-level)
+                 (loop (cdr lines) #t stack findings top-level))]
               [(or (not in-block?) (string-null? trimmed))
                (loop (cdr lines) in-block? stack findings top-level)]
               [else
@@ -502,11 +490,11 @@
                                                  "."
                                                  directory)
                                                pattern))
-                                      (finding "docs/repository.org"
+                                      (finding "docs/repository.md"
                                                "the layout names ~a, which is not in the tree"
                                                relative)))]
                                  [(not (file-exists? (root-path relative)))
-                                  (finding "docs/repository.org"
+                                  (finding "docs/repository.md"
                                            "the layout names ~a, which is not in the tree"
                                            relative)]
                                  [else #f])))
@@ -697,11 +685,18 @@
 
 ;; ====== The manual's settings table ======
 
+;; A table's rule row: Org's `|----+----|' or Markdown's `| --- | --- |'.  It
+;; is made of pipes, dashes, colons, plus signs and spaces, and has a dash in
+;; it.  Both forms are read so the parser does not care which one a document
+;; was written in.
 (define (table-separator? line)
   (let ((trimmed (string-trim-both line)))
-    (and (string-prefix? "|" trimmed)
-      (not (string-index trimmed #\=))
-      (not (string-index trimmed #\Space))
+    (and (> (string-length trimmed) 0)
+      (memv (string-ref trimmed 0) '(#\| #\+))
+      (string-index trimmed #\-)
+      (every (lambda (character)
+               (memv character '(#\| #\+ #\- #\: #\space)))
+             (string->list trimmed))
       #t)))
 
 (define (table-cells line)
@@ -714,13 +709,13 @@
              (rows '()))
     (cond
       [(null? lines) (reverse rows)]
-      [(and in-section? (string-prefix? "** " (car lines))) (reverse rows)]
-      [(string=? (string-trim-both (car lines)) "** The settings")
+      [(and in-section? (string-prefix? "## " (car lines))) (reverse rows)]
+      [(string=? (string-trim-both (car lines)) "## The settings")
        (loop (cdr lines) #t rows)]
       [in-section?
         (let ((line (car lines)))
           (if (and (string-prefix? "|" line)
-                (not (regexp-exec (make-regexp "^\\|[+ -]+\\|?[+ -]*\\|?$") line)))
+                (not (table-separator? line)))
             (let ((cells (table-cells line)))
               (if (and (>= (length cells) 6)
                     (not (string=? (string-trim-both (cadr cells)) "Setting")))
@@ -762,7 +757,7 @@
                    (default-cell (caddr row))
                    (expected (default-text spec)))
                (unless (string=? default-cell expected)
-                 (add! (finding "docs/manual.org"
+                 (add! (finding "docs/manual.md"
                                 (string-append
                                  "setting ~a says its default is ~a; "
                                  "config/key-specs.scm says ~a")
@@ -772,11 +767,11 @@
                   (lambda (choice)
                     (let ((prefix (symbol->string choice)))
                       (unless (string-contains type-cell prefix)
-                        (add! (finding "docs/manual.org"
+                        (add! (finding "docs/manual.md"
                                        "setting ~a's type cell does not name the choice ~a"
                                        name prefix)))))
                   (key-spec-choices spec))))
-             (add! (finding "docs/manual.org"
+             (add! (finding "docs/manual.md"
                             (string-append
                              "the settings table has no row for ~a, "
                              "which is in config/key-specs.scm")
@@ -785,11 +780,11 @@
       (for-each
        (lambda (name)
          (unless (member name spec-names)
-           (add! (finding "docs/manual.org"
+           (add! (finding "docs/manual.md"
                           "the settings table names ~a, which is not in config/key-specs.scm"
                           name)))
          (when (> (count (lambda (other) (string=? other name)) names) 1)
-           (add! (finding "docs/manual.org" "the settings table names ~a twice" name))))
+           (add! (finding "docs/manual.md" "the settings table names ~a twice" name))))
        (delete-duplicates names))
       (reverse findings))))
 
@@ -816,7 +811,7 @@
              (loop (cdr lines) #f #f)]
             [(and mode header?)
              ;; Skip the separator row, then the data rows begin.
-             (if (regexp-exec (make-regexp "^\\|[+ -]+\\|") line)
+             (if (table-separator? line)
                (loop (cdr lines) mode #f)
                (loop (cdr lines) mode #t))]
             [(and mode (string-prefix? "|" line))
@@ -859,20 +854,20 @@
                 (cond
                   [(string=? key-cell "—")
                    (if any-binding
-                     (list (finding (format #f "docs/manual.org:~a" number)
+                     (list (finding (format #f "docs/manual.md:~a" number)
                                     (string-append
                                      "the key table says ~a has no ~a binding, "
                                      "but ~a is bound to ~a")
                                     command scheme (car any-binding) command))
                      '())]
                   [(not bound)
-                   (list (finding (format #f "docs/manual.org:~a" number)
+                   (list (finding (format #f "docs/manual.md:~a" number)
                                   (string-append
                                    "the key table says ~a runs ~a in ~a, "
                                    "but core/anansi/keys.scm binds ~a to nothing")
                                   key-cell command scheme key-cell))]
                   [(not (eq? (cdr bound) (string->symbol command)))
-                   (list (finding (format #f "docs/manual.org:~a" number)
+                   (list (finding (format #f "docs/manual.md:~a" number)
                                   (string-append
                                    "the key table says ~a runs ~a in ~a, "
                                    "but core/anansi/keys.scm binds it to ~a")
@@ -923,7 +918,7 @@
 
 (define (architecture-matrix-rows)
   "Return the rows of §3.6's matrix as (LABEL CHROMIUM WEBKIT SERVO) lists."
-  (let* ((text (or (read-text "docs/architecture.org") ""))
+  (let* ((text (or (read-text "docs/architecture.md") ""))
          (lines (string-split text #\newline)))
     (let loop ((rest lines) (in-table? #f) (rows '()))
       (if (null? rest)
@@ -935,7 +930,7 @@
             [in-table?
               (cond
                 [(not (string-prefix? "|" line)) (reverse rows)]
-                [(regexp-exec (make-regexp "^\\|[-+ ]+\\|") line)
+                [(table-separator? line)
                  ;; The rule under the header row.
                  (loop (cdr rest) #t rows)]
                 [else
@@ -981,17 +976,17 @@
         (when variant
           (cond
             [(not expected)
-             (add! (finding "docs/architecture.org"
+             (add! (finding "docs/architecture.md"
                             "Section 3.6 row `~a': the ~a adapter's audit has no answer in ~a"
                             label engine adapter-path))]
             [(not (member answer-cell '("yes" "no" "negotiated")))
-             (add! (finding "docs/architecture.org"
+             (add! (finding "docs/architecture.md"
                             (string-append
                              "Section 3.6 row `~a': the ~a column begins with `~a', "
                              "not yes, negotiated or no")
                             label engine answer-cell))]
             [(not (string=? answer-cell expected))
-             (add! (finding "docs/architecture.org"
+             (add! (finding "docs/architecture.md"
                             (string-append
                              "Section 3.6 row `~a': the ~a column says `~a', "
                              "but the ~a adapter answers `~a' (~a)")
@@ -1001,7 +996,7 @@
        (let ((label (car row)))
          (cond
            [(not (find (lambda (pair) (string=? (car pair) label)) audit-labels))
-            (add! (finding "docs/architecture.org"
+            (add! (finding "docs/architecture.md"
                            (string-append
                             "Section 3.6 row `~a' is not a row in "
                             "host/crates/view/src/section36.rs")
@@ -1015,7 +1010,7 @@
     (for-each
      (lambda (pair)
        (unless (member (car pair) seen)
-         (add! (finding "docs/architecture.org"
+         (add! (finding "docs/architecture.md"
                         "Section 3.6 has no row for `~a'" (car pair)))))
      audit-labels)
     (reverse findings)))
@@ -1023,14 +1018,13 @@
 ;; ====== ADR records and their index ======
 
 (define (adr-index-names text)
-  "Return the record file names `docs/adr/README.org' links."
+  "Return the record file names `docs/adr/README.md' links."
   (let ((name-rx (make-regexp "^[0-9][0-9][0-9]-.*[.]md$")))
     (filter-map
-     (lambda (inner)
-       (let* ((target (org-link-target inner))
-              (name (and (string-prefix? "file:" target) (substring target 5))))
+     (lambda (target)
+       (let ((name (markdown-local-path target)))
          (and name (regexp-exec name-rx name) name)))
-     (org-link-inners text))))
+     (markdown-link-targets text))))
 
 (define (header-field? lines field)
   "Return #t when LINES' header names FIELD with a value."
@@ -1045,7 +1039,7 @@
 
 (define (adr-record-findings)
   (let* ((files (adr-record-files))
-         (index (or (read-text "docs/adr/README.org") ""))
+         (index (or (read-text "docs/adr/README.md") ""))
          (indexed (adr-index-names index))
          (heading-rx (make-regexp "^# ADR-([0-9][0-9][0-9]) — "))
          (findings '()))
@@ -1072,14 +1066,14 @@
                             "the standard header is missing ~a"
                             (string-join missing ", ")))))
          (unless (member name indexed)
-           (add! (finding "docs/adr/README.org"
+           (add! (finding "docs/adr/README.md"
                           "the index has no row for ~a" name)))))
      files)
     (append (reverse findings)
             (filter-map
              (lambda (name)
                (and (not (file-exists? (root-path (string-append "docs/adr/" name))))
-                 (finding "docs/adr/README.org"
+                 (finding "docs/adr/README.md"
                           "the index names ~a, which is not in docs/adr/" name)))
              indexed))))
 
@@ -1129,8 +1123,8 @@
                         (maak-task-findings documents)
                         (ansi-variable-findings documents)
                         (cli-flag-findings documents)
-                        (settings-findings (or (read-text "docs/manual.org") ""))
-                        (key-tables-findings (or (read-text "docs/manual.org") ""))
+                        (settings-findings (or (read-text "docs/manual.md") ""))
+                        (key-tables-findings (or (read-text "docs/manual.md") ""))
                         (matrix-findings)
                         (adr-record-findings)))))
                 (if (null? findings)

@@ -22,7 +22,7 @@
 //!
 //! # Golden images and regeneration
 //!
-//! The images live in `tests/golden/` and `tests/golden/README.org` names each state and
+//! The images live in `tests/golden/` and `tests/golden/README.md` names each state and
 //! the regions it covers.  The crop rectangles and the pixel tolerance are the
 //! constants below, in one place.  To regenerate after an intentional visual change:
 //!

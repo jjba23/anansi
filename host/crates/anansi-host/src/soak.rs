@@ -24,7 +24,7 @@
 //! # The threshold
 //!
 //! 15% of the baseline's resident set, agreed for M7-02 and recorded in
-//! `docs/quality.org` Section 7.  It is a percentage rather than a fixed size
+//! `docs/quality.md` Section 7.  It is a percentage rather than a fixed size
 //! because Chromium's baseline is the machine's and the build's; a run that
 //! stays inside 15% is not growing without bound, and a run over it names the
 //! growth instead of rounding it away.

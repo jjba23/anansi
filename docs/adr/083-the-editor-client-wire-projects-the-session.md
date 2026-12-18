@@ -130,7 +130,7 @@ first slice deliberately does not do.
 ## What this does not decide
 
 - A second, non-Emacs client that drives the same socket, and a fuzz corpus for the
-  wire (R-4 in `docs/security.org`).
+  wire (R-4 in `docs/security.md`).
 - Activating a specific tab or buffer by id: the first slice's `client.command`
   reaches the commands the registry already has (`tab-next`, `tab-previous`,
   `open-url`), and a precise activation command is the next slice's.

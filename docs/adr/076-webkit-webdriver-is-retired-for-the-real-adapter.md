@@ -4,7 +4,7 @@
 - Date: 2026-12-15
 - Milestone: M9 (#40, M9-04's second half)
 - Related: ADR-064 (the WebKit adapter is an in-process GTK view), ADR-041
-  (CEF distribution), ADR-072 (the WebKit budgets), `docs/host.org` 6.3
+  (CEF distribution), ADR-072 (the WebKit budgets), `docs/host.md` 6.3
 
 ## Context
 
@@ -15,7 +15,7 @@ second — a `webkit-webdriver` fallback for a machine that can package
 `WebKitWebDriver` but not the development files, or for a headless CI runner
 that wants a browser without a display — was left open as #40, with the
 question "does it earn its keep now that the real adapter has a conformance
-driver and a probe?" and `docs/host.org` 6.3's warning already written down:
+driver and a probe?" and `docs/host.md` 6.3's warning already written down:
 WebDriver exposes a subset (no content blockers, no native permission or
 download policy, no inspector control) and is a second browser stack.
 
@@ -56,7 +56,7 @@ the tree already has:
 - `maak ci` builds the crate without WebKitGTK, and `--engines`,
   `--doctor` and `--capabilities` answer from the always-compiled audit.
 
-No `webkit-webdriver` adapter, driver or dependency is added, and `docs/host.org`
+No `webkit-webdriver` adapter, driver or dependency is added, and `docs/host.md`
 6.3 no longer offers it: it names the real adapter's conformance path and its
 named skip as the contract (this ADR).
 
@@ -87,8 +87,8 @@ named skip as the contract (this ADR).
 
 - #40 closes with this ADR; M9-04's first half (the feature-gated build and
   the named skip) stands as the whole task.
-- `docs/host.org` 6.3's "Control" bullet names the real adapter and this ADR
-  instead of promising a WebDriver adapter; `docs/quality.org` 9 names the same
+- `docs/host.md` 6.3's "Control" bullet names the real adapter and this ADR
+  instead of promising a WebDriver adapter; `docs/quality.md` 9 names the same
   contract in its CI list.
 - The spike's scripts and transcripts stay under `reports/webdriver-spike/`
   (git-ignored, like every artifact), so the measurement can be repeated

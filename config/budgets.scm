@@ -15,7 +15,7 @@
 ;; *What a number is.*  A ceiling in milliseconds for one scenario's p95, not
 ;; the machine's current measurement: a budget is what a change may not exceed,
 ;; and a regression of more than 10% over it needs a pull request that edits this
-;; file, which is the "re-approve" docs/quality.org Section 7.5 asks for.  The
+;; file, which is the "re-approve" docs/quality.md Section 7.5 asks for.  The
 ;; measurements this baseline was set beside are recorded in that section.
 ;;
 ;; *The paths stay separate.*  `startup.*', `ipc_round_trip' and
@@ -56,7 +56,7 @@
 
 ((tolerance . 0.10)
  (recorded-on . "2026-12-15, Void Linux, x86_64, rustc 1.99, Guile 3.0.11, WebKitGTK 2.50.3")
- (method . "maak bench or bench-webkit; nearest-rank p95; docs/quality.org 7.5")
+ (method . "maak bench or bench-webkit; nearest-rank p95; docs/quality.md 7.5")
  (scenarios
   ;; Startup: the launcher's two observation lines, in milliseconds.
   ("startup.host_listening_ms" . 120.0)
@@ -74,7 +74,7 @@
   ("present.texture.p95_ms" . 1.0)
   ("present.frame.p95_ms" . 1.0))
  ;; The WebKit budget artifact (M9-09): the real WebKitGTK adapter at 1280x720,
- ;; scale 1.0, measured on the host frame clock.  See docs/quality.org Section 7.5.
+ ;; scale 1.0, measured on the host frame clock.  See docs/quality.md Section 7.5.
  (webkit-scenarios
   ;; A fresh view: attach + navigate + load + the first resampled snapshot.
   ("webkit.first-frame.p95_ms" . 1000.0)
@@ -86,7 +86,7 @@
   ("webkit.attach.p95_ms" . 80.0)
   ("webkit.destroy.p95_ms" . 40.0))
  ;; The windowed native WebKit suite (#48, ADR-080): the real window at 1280x720,
- ;; scale 1.0, measured through the engine-control wire.  See docs/quality.org
+ ;; scale 1.0, measured through the engine-control wire.  See docs/quality.md
  ;; Section 7.5.
  (webkit-native-scenarios
   ;; A fresh view: attach + navigate + the first painted pixel in the pane.

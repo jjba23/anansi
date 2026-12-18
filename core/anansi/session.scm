@@ -3986,8 +3986,9 @@ This is the @code{insert-char} command, bound to @code{C-x 8 RET} in the emacs
 scheme as Emacs binds it.  It opens one prompt over a curated table of common
 characters -- accents, dashes, quotations, spaces, currency, mathematics,
 arrows, Greek, fractions, box drawing and symbols -- searchable by name, alias
-or code point.  A code point typed as hex (=2014=, =#x2014=, =U+2014=) or decimal
-(=#d8212=) adds that character at the top even when no table holds it.  The
+or code point.  A code point typed as hex (@code{2014}, @code{#x2014},
+@code{U+2014}) or decimal (@code{#d8212}) adds that character at the top even
+when no table holds it.  The
 preview shows the glyph, name, code points and aliases; choosing a row inserts
 the character at the caret of the page's focused editable field and says so in
 the echo area.  A page with no focused editable field refuses by name."

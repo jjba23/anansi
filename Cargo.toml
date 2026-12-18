@@ -21,6 +21,11 @@ members = ["host/crates/*"]
 # The version of this checkout, and the only one: the git tag says it too, and a
 # test compares the two rather than keeping a second copy.  The tree is still
 # experimenting, so every number here but 1.0.0 is an experimental snapshot --
+# 1.1.16 converts every document to Markdown (ADR-091): the chapters under
+# docs/, the ADR index, the generated API reference and the fixture and golden
+# notes are .md, a link's text is the document's title rather than its file
+# name, and the docs gates read Markdown only.
+#
 # 1.1.15 shows the browser's chrome in the film and quickens its pace
 # (ADR-090's update): forty scenes, nineteen in the short cut, with the tab
 # strip walked, M-x `ui-preset` applying `emacs-vertical` and `chrome-glass`,
@@ -111,7 +116,7 @@ members = ["host/crates/*"]
 # 1.1.1 is a documentation pass: no code changed.  A scan of every document
 # against the tree and the reports they describe fixed the Section 3.6 matrix rows
 # that contradicted the adapters' own --capabilities answers, added the ADR index
-# (docs/adr/README.org) with the numbering gaps explained, rebuilt the repository
+# (docs/adr/README.md) with the numbering gaps explained, rebuilt the repository
 # layout and the process diagram from the real tree, documented the engine-control
 # wire in the port contract, and brought the manual, quality, design, hacking and
 # core chapters back in line with what the code does.
@@ -244,7 +249,7 @@ members = ["host/crates/*"]
 # `platform-linux` and by compile-checked `platform-macos` and `platform-windows`
 # stubs that refuse every service by name.
 # 0.34.0 finishes M8-04: every exported procedure and macro in the core carries a
-# docstring, so `dokgen check` reports nothing and `docs/api.org` has no names
+# docstring, so `dokgen check` reports nothing and `docs/api.md` has no names
 # without one.
 # 0.33.0 is the mouse-friendly chrome: a click on a tab switches to it and a
 # middle click closes it (`tab.click`), the mouse's back and forward buttons walk
@@ -252,9 +257,9 @@ members = ["host/crates/*"]
 # 0.32.0 started M8: `maak release` cuts the next one (checks, a reproducible dry
 # run with a CycloneDX SBOM, the tag and the notes, then publish); the policy
 # bundle and the window state line are frozen as the port contract
-# (`docs/port-contract.org`, the state line versioned 1 and refused by name when
+# (`docs/port-contract.md`, the state line versioned 1 and refused by name when
 # unknown); and the API reference is generated from the live `(anansi api)`
-# (`docs/api.org`, checked by the docs gate), the manual-coverage check and the
+# (`docs/api.md`, checked by the docs gate), the manual-coverage check and the
 # v0.4 migration note are in.
 # 0.31.1 is the window crash fix: a mode-line span or tab title is ellipsized and
 # width-capped so a very long URL cannot make the window (and the page area)
@@ -269,7 +274,7 @@ members = ["host/crates/*"]
 # CI job and the toolchain named by a `maak toolchain` preflight; the IME wire
 # and the M7-04 matrix with its named skips and bug; a wall-clock bound on the
 # Veritas suite that names where a hang stopped; and M7-05's fuzz smoke, crash
-# drills, config sandbox and threat model (`docs/security.org`, no P0).
+# drills, config sandbox and threat model (`docs/security.md`, no P0).
 # 0.30.0 started M7-03: the native chrome's accessible tree names the tab strip
 # (a tab list whose tabs report selected and expanded state), the mode line, the
 # echo area and the prompt's rows, and the M7-01 budget gate gains the chrome
@@ -319,7 +324,7 @@ members = ["host/crates/*"]
 # view has its own request context and proxy, and block, upgrade and redirect
 # rules are applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-version = "1.1.15"
+version = "1.1.16"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

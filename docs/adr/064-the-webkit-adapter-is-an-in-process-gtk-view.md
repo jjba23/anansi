@@ -41,7 +41,7 @@ Four facts constrain where such an adapter can live and how it behaves.
 ## Options
 
 1. **A WebKit helper process with a control socket** (what Section 6.3 and
-   `docs/repository.org` originally sketched: `webkit-helper/`, a helper protocol
+   `docs/repository.md` originally sketched: `webkit-helper/`, a helper protocol
    with its own version).  It would give a crash boundary and keep WebKit out of
    the host's thread, but it adds a wire, a supervision path and a second
    process model before there is a second implementation that needs one.  The

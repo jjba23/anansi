@@ -83,7 +83,7 @@ The rest of M9-10, recorded in #41 rather than half-built here:
 ## Consequences
 
 - Three M9-10 claims are now checks or named limitations, each in `webkit-probe`
-  and in `docs/quality.org`'s M7-04 matrix; the video check skips by name rather
+  and in `docs/quality.md`'s M7-04 matrix; the video check skips by name rather
   than crashing the web process on a WebKitGTK without the GStreamer good
   plugins.
 - The pinned Guix shell's plugin gap is recorded (video stays `negotiated`, not

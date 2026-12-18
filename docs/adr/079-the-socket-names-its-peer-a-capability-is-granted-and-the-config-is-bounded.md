@@ -3,11 +3,11 @@
 - Status: accepted
 - Date: 2026-12-16
 - Milestone: M7 (#42, M7-06's in-tree findings: R-1, R-2, R-3)
-- Related: ADR-041 (the socket's mode and token), ADR-045, `docs/security.org`
+- Related: ADR-041 (the socket's mode and token), ADR-045, `docs/security.md`
 
 ## Context
 
-M7-05's threat model (`docs/security.org`) recorded six findings and no P0.  #42
+M7-05's threat model (`docs/security.md`) recorded six findings and no P0.  #42
 was opened to close the ones that are hardening rather than design: R-1 (the
 config sandbox is a deny-list in front of the whole interpreter and bounds
 nothing), R-2 (the socket's peer credentials are not checked), R-3 (a mode's
@@ -47,7 +47,7 @@ two sessions' sockets, not a same-user attacker.
 ### R-3 — a mode's capabilities are a closed vocabulary, a prompt on first enable and a session grant
 
 - *The vocabulary.*  `mode-capability-vocabulary` is the five of
-  `docs/quality.org` Section 8 -- `network`, `filesystem`, `clipboard`,
+  `docs/quality.md` Section 8 -- `network`, `filesystem`, `clipboard`,
   `page-write`, `process` -- and `make-mode` refuses a declaration outside it,
   naming the five.  A word nobody can grant is refused where the mode is defined
   rather than becoming a capability that is silently never asked about.
@@ -115,7 +115,7 @@ two sessions' sockets, not a same-user attacker.
 
 ## Consequences
 
-- `docs/security.org`'s R-1, R-2 and R-3 are closed with their tests named and
+- `docs/security.md`'s R-1, R-2 and R-3 are closed with their tests named and
   their limits written down; the review log has a `v0.54.0` row.
 - The `peer-credentials` service row is the first row of the platform inventory
   Linux answers; `--doctor` prints it available.

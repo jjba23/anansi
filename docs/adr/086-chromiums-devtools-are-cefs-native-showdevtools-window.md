@@ -63,5 +63,5 @@ the film's frame.
 - The adapter's capability table reports devtools =yes= for Chromium; WebKit
   stays =yes= through =WebKitWebInspector=, and Servo keeps its named refusal.
 - The CEF probe and =cef_capture= exercise real DevTools; the README demo GIF
-  shows the window, and docs/architecture.org, docs/manual.org, docs/design.org
+  shows the window, and docs/architecture.md, docs/manual.md, docs/design.md
   and README.md no longer describe a Chromium DevTools refusal.

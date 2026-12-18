@@ -5,7 +5,7 @@
 
 //! Section 3.6's engine capability matrix, as rows a report can name.
 //!
-//! The table in `docs/architecture.org` groups several engine calls into one row
+//! The table in `docs/architecture.md` groups several engine calls into one row
 //! (`navigate/reload/stop/back/forward`, for example).  A report that printed one
 //! boolean per row would hide which part is missing, so each row here keeps the
 //! table's wording and gets its own answer from the adapter.  The rows are data,
@@ -92,7 +92,7 @@ impl Section36 {
         }
     }
 
-    /// The row's wording in `docs/architecture.org` Section 3.6.
+    /// The row's wording in `docs/architecture.md` Section 3.6.
     ///
     /// The report prints this beside [`Section36::name`] so a person can find the
     /// row in the table without translating a kebab-case name back to prose.

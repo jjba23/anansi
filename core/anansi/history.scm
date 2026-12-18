@@ -31,7 +31,7 @@
 ;;
 ;; *The chrome rows are a value.*  `history-chrome' renders the cursor's branch
 ;; as rows of text: the path back to the root, then the branch point's subtree
-;; with the current visit marked.  This is the "show the visit tree" of design.org
+;; with the current visit marked.  This is the "show the visit tree" of design.md
 ;; and Section 4.5, expressed in the chrome's unit -- a row of text -- without
 ;; drawing anything: the core composes, the chrome draws (invariant 2).  The
 ;; session leaves the rows in its echo area; a window draws them below the page

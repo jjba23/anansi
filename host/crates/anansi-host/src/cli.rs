@@ -27,7 +27,7 @@
 //!   from a canonical history file and prints how many nodes it wrote.  The index
 //!   is derived from the core's trees, so this is the whole of losing it: delete
 //!   the database, run this, and every search answers what it answered before
-//!   (docs/core.org Section 4.5, rule 3).
+//!   (docs/core.md Section 4.5, rule 3).
 //!
 //! Everything but `--version` and `--rebuild-index` prints JSON, because a report
 //! only a human can read is a report no test can assert, and the tests here assert
@@ -341,7 +341,7 @@ pub struct CapabilityEntry {
 
 /// The whole `--capabilities` report.
 ///
-/// The rows are the table in `docs/architecture.org` Section 3.6, and each adapter
+/// The rows are the table in `docs/architecture.md` Section 3.6, and each adapter
 /// in this tree answers its column: Chromium, WebKit and the experimental Servo.
 /// An engine with no adapter would be listed without rows: a table of what an absent
 /// adapter might do would be a projection, not a capability (invariant 6).
@@ -657,7 +657,7 @@ pub fn capabilities() -> CapabilitiesReport {
         })
         .collect();
     CapabilitiesReport {
-        source: "docs/architecture.org#3.6",
+        source: "docs/architecture.md#3.6",
         note: "rows are the adapter's declarations; available says whether this build can drive the engine",
         engines: engines()
             .into_iter()

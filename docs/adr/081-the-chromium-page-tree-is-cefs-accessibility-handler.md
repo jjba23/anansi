@@ -126,7 +126,7 @@ reached prints a named skip and passes; the in-process assertions still run.
 
 ## Update notes
 
-- `docs/architecture.org` Section 3.6's accessibility row for Chromium is `yes`;
+- `docs/architecture.md` Section 3.6's accessibility row for Chromium is `yes`;
   `capabilities.rs` carries the real-browser check as its evidence.
 
 ## Amendment: devtools is no longer a refusal (ADR-086)

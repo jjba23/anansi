@@ -13,7 +13,7 @@ ADR-075 parked three things of M9-10 by name:
 
 - the chrome window's `GtkIMContext` producer — the wire (`page_input.rs`), the
   host (`Browser::input`) and both real adapters already carried all three
-  `ImeEvent` phases, and `docs/quality.org` 7.5's matrix said outright that the
+  `ImeEvent` phases, and `docs/quality.md` 7.5's matrix said outright that the
   window connected no input method, so a composition on Wayland or X11 could not
   start;
 - drawing a pre-edit in a WebKit page, which no WebKitGTK API does from outside
@@ -21,7 +21,7 @@ ADR-075 parked three things of M9-10 by name:
 - a bounded attach/destroy churn soak beside the navigation soak, so a tab opened
   and closed is judged by the same rule as a page navigated.
 
-`docs/quality.org` 7.5's rule, and #41's own "done when", is that each of these
+`docs/quality.md` 7.5's rule, and #41's own "done when", is that each of these
 becomes a check **or a named, tested limitation**.  The churn soak is the check.
 The input method is the limitation, and it is measured below.
 
@@ -92,7 +92,7 @@ decision bigger than this ADR and no part of M9.
 **What is tested.**  `tests/windowed.rs` still proves that a typed key reaches
 the page as a key press and its text, which is the assertion that failed with a
 method attached and is the regression guard for any later attempt.
-`docs/quality.org` 7.5's matrix names the limitation and its reason, and #11
+`docs/quality.md` 7.5's matrix names the limitation and its reason, and #11
 carries it beside the fractional-scale and bidi rows.
 
 ## Evidence
@@ -116,10 +116,10 @@ threshold, and the process count did not move.
 
 ## Consequences
 
-- `docs/quality.org`'s *WebKit budgets (M9-09)* section records the churn soak and
+- `docs/quality.md`'s *WebKit budgets (M9-09)* section records the churn soak and
   its numbers; `config/budgets.scm` says that both soaks are judged by the
   threshold and have no millisecond row.
-- `docs/quality.org` 7.5's matrix rows for composition on Wayland and X11 name
+- `docs/quality.md` 7.5's matrix rows for composition on Wayland and X11 name
   the limitation, the measurement and the reason, and point at #36.
 - #41 closes with this ADR and ADR-075: video, IME, fractional scaling and memory
   are each a check or a named, tested limitation.

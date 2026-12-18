@@ -113,7 +113,7 @@ guarantees, because three plausible answers are wrong.
   that an editor should see becomes a published field of the snapshot, not a second
   reader of core internals. That is a real constraint on future core work and the
   intended one.
-- The client's cadence becomes a budget (M13 in `docs/quality.org`), on the same
+- The client's cadence becomes a budget (M13 in `docs/quality.md`), on the same
   footing as the window's: a state publication to ten clients must fit inside the
   chrome budget, and a client that stops reading must be provably free.
 - This is the cheap test of the platform claim. A second app — a TUI, a phone or

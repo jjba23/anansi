@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! The protocol fuzz smoke `docs/quality.org` names, run in the gate.
+//! The protocol fuzz smoke `docs/quality.md` names, run in the gate.
 //!
 //! The quality chapter gives the protocol layer one tooling row -- "generated
 //! corpus + fuzz" -- and lists "protocol fuzz smoke" among the checks CI runs.

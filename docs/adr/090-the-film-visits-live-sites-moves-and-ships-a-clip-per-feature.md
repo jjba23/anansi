@@ -74,7 +74,7 @@ is a cut of its own for the docs.
 **A clip per feature.**  `--by-feature DIR` films the whole session once and
 writes one GIF per feature into DIR, each at `--gif-width` (720 for the docs),
 each with its own manifest and SHA-256.  `maak doc-gifs` writes them into
-`resources/docs/` and `docs/manual.org` embeds the ones a paragraph cannot
+`resources/docs/` and `docs/manual.md` embeds the ones a paragraph cannot
 carry: `buffers` (a split, an independent buffer and the four `C-x 4` commands),
 `config` (the file and the reload), `which-key`, `context-menu`, `palette`,
 `tabs`, `find`, `history`, `zoom`, `devtools`, `web` and `start`.  A feature is
@@ -84,7 +84,7 @@ scenes.
 **Two tasks that re-record what is published.**  `maak reshot` runs the two
 sessions a release's media needs — the README's long video and short GIF into
 `resources/`, then the per-feature clips into `resources/docs/` — and
-`docs/hacking.org`'s checklist says when a change has to call it: after a change
+`docs/hacking.md`'s checklist says when a change has to call it: after a change
 a viewer would see, before `maak ci` and the release.  Neither is part of the
 gate: a film needs a display, a browser and the network.
 
@@ -116,7 +116,7 @@ commit, the hash, the sites and the tools, and says so in a `network:` line; a
 run without a network refuses by name unless it keeps only local scenes; and the
 release's artifacts are now three jobs of one task (`maak reshot`) that a
 contributor has to remember.  That last cost is why the checklist in
-`docs/hacking.org` and the bullet in `docs/roadmap.org` exist: an agent that
+`docs/hacking.md` and the bullet in `docs/roadmap.md` exist: an agent that
 ships a visible feature is expected to re-shoot the film and the clips before it
 cuts the release, not only to pass the gate.
 
