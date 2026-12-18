@@ -4,7 +4,7 @@
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 ;; The spec of the pane: a buffer, a focus, a scroll anchor and -- since M1-01 --
-;; the engine view that draws it (README.org, Section 4.2).  What is proved here is
+;; the engine view that draws it (README.md, Section 4.2).  What is proved here is
 ;; that the smallest useful window is a value: it starts showing nothing, it can be
 ;; pointed at a buffer and back at nothing, its focus is the core's to move, its
 ;; anchor is a whole number of pixels rather than whatever a caller had, and its

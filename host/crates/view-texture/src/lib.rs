@@ -4,7 +4,7 @@
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 //! The `texture` display backend: the host owns the window and composites the engine's
-//! frames (README.org, Section 3.3; task M0-05).
+//! frames (README.md, Section 3.3; task M0-05).
 //!
 //! In this backend the engine renders off-screen and hands the host a GPU texture -- CEF's
 //! off-screen rendering, a Servo texture, a WebView2 visual -- and the host draws that
@@ -51,7 +51,7 @@
 //! decision, not by moving a file.
 //!
 //! The accessibility export is a seam of its own and not this backend's: it belongs to
-//! the host's a11y module (README.org, Section 5.1), which is why this backend reports the
+//! the host's a11y module (README.md, Section 5.1), which is why this backend reports the
 //! capability as *no* with that reason rather than pretending the tree is walkable.
 //! `view-native`'s documentation names the other half of M0-06's seam, and `view-frame`
 //! (CDP screencast / screenshots, the backend that speaks the engine's input protocol) is
@@ -220,7 +220,7 @@ impl<S: Surface> ViewBackend for TextureBackend<S> {
     }
 }
 
-/// The composited backend's capability set, as README.org, Section 3.3 defines it.
+/// The composited backend's capability set, as README.md, Section 3.3 defines it.
 #[must_use]
 pub fn capabilities() -> BackendCapabilities {
     BackendCapabilities::declare(capability)
@@ -271,14 +271,14 @@ const HDR: &str = concat!(
 const ACCESSIBILITY: &str = concat!(
     "the composited backend has no platform widget for an accessibility client to walk, ",
     "so the engine's tree has to be exported through the host; that export belongs to the ",
-    "host's a11y module (README.org, Section 5.1) and does not exist yet, and a page ",
+    "host's a11y module (README.md, Section 5.1) and does not exist yet, and a page ",
     "nobody can read is a capability this backend does not have"
 );
 
 /// Why this backend speaks no input protocol.
 const INPUT_PROTOCOL: &str = concat!(
     "input arrives as the platform's own events and goes into the engine's off-screen ",
-    "input API, the same shape the native backend forwards it in (README.org, invariant ",
+    "input API, the same shape the native backend forwards it in (README.md, invariant ",
     "3); the serialized input protocol of Section 3.3 is the frame backend's way in, and it ",
     "belongs to view-frame"
 );

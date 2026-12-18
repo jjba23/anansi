@@ -4,7 +4,7 @@
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 //! Serve mode: the `anansi-host` program as the IPC server the core connects
-//! to (README.org, Section 5.3, and task M0-02 in Section 11).
+//! to (README.md, Section 5.3, and task M0-02 in Section 11).
 //!
 //! The host owns the socket.  It binds it at the path the launcher put in
 //! `ANANSI_IPC_SOCKET`, it accepts exactly one core, it answers that core's
@@ -17,7 +17,7 @@
 //! A request is answered; an event is not.  The core states two things rather than
 //! asking for them -- where a view sits (`view.show`) and which view the keyboard
 //! belongs to (`view.focus`), because a frame's layout and its focused window are
-//! core state (README.org, Section 4.2, M1-01) -- and those arrive as events, carry
+//! core state (README.md, Section 4.2, M1-01) -- and those arrive as events, carry
 //! no id, and are handed to [`Browser::apply_event`] (see [`crate::browser`]).  The
 //! connection keeps serving after one, so a session that stated a layout still has
 //! its requests answered.

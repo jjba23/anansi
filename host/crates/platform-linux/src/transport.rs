@@ -4,7 +4,7 @@
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 //! Connecting to a local socket, as the two directions a caller reads and writes
-//! (README.org, Sections 3.5 and 4.8; task M8-02).
+//! (README.md, Sections 3.5 and 4.8; task M8-02).
 //!
 //! On Linux a local socket is a `AF_UNIX` socket at a path, and this module is
 //! the one place in the tree where connecting to one names that.  The portable

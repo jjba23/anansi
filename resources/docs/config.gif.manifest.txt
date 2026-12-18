@@ -1,19 +1,19 @@
 anansi demo gif
 ================
 output: resources/docs/config.gif
-sha256: b2a1fda16892b869d2cc913169270e9718f49d017ff09589eeea0165711a54c5
-bytes: 249638
+sha256: 3a17c90214ce4f5a713573634f3bf21cec501640cef223fa168a414a43f18ad7
+bytes: 247295
 format: gif
 cut: feature config
 scenes: 4
-captured: 29 of 29 (selected: config, settings-tab, reload-config, reload-page)
-duration-seconds: 7.2
+captured: 40 of 40 (selected: config, settings-tab, reload-config, reload-page)
+duration-seconds: 6.0
 speed: 30 fps motion frames
 film:
-  scene 01  the config file (1.8s)
-  scene 02  the settings, in a child tab (1.8s)
-  scene 03  the config reloaded: light theme, strip left (2.0s)
-  scene 04  the parent tab, reloaded in the new layout (1.6s)
+  scene 01  the config file (1.4s)
+  scene 02  the resolved settings, in a child tab (1.4s)
+  scene 03  the config reloaded: light theme, glass, browser chrome (1.8s)
+  scene 04  the parent tab, reloaded in the new layout (1.4s)
   (frames are kept under reports/doc-gifs)
 engine: chromium
 frame-rate: 12
@@ -23,10 +23,10 @@ window: 1280x1080+0,0
 display: :160
 network: none (no web scene plays in this cut)
 script: scripts/demo-gif.scm
-script-sha256: cb533c3771d5bfeaa801313c000c22636f25bd694195219eef69bb3e96715fda
+script-sha256: cb936401d8a06e77e746ccb11ac6dd4d867f94f547e36cccc6f2e7f8dd2cd9de
 config: reports/doc-gifs/config.scm
 config-sha256: 4ae7423f4adda0bac96a040af4fe2c6f130d20f91dd8e2fc7c0f84db9c545ecb
-git-commit: c392e98b1865603d4e2808d6266cd7f738780834
+git-commit: bf343303eea8a3a9996bb0fb05def027ef3134e1
 
 git-status: dirty
 tools:

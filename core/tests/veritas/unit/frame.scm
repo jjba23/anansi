@@ -5,7 +5,7 @@
 
 ;; The spec of M1-01's layout: a frame is the split tree one tab shows, its root
 ;; is a leaf or a split of two children, and `frame-layout' answers where each leaf
-;; sits (README.org, Section 4.2 and Section 4.6).
+;; sits (README.md, Section 4.2 and Section 4.6).
 ;;
 ;; The properties are about *geometry and focus*, because those are the two things
 ;; the host is told and therefore the two things that can be wrong without anybody

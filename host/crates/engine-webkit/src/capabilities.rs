@@ -6,7 +6,7 @@
 //! What this WebKit adapter can do, row by row, and where the proof lives.
 //!
 //! [`section36`] is the audit `anansi --capabilities` prints, the same shape the
-//! Chromium adapter answers (README.org, Section 3.6).  It is deliberately wider
+//! Chromium adapter answers (README.md, Section 3.6).  It is deliberately wider
 //! than [`EngineCapabilities`]: that type is the view seam's narrow list, while
 //! Section 3.6 also names the control plane's downloads, permissions, print and
 //! devtools.  A row that maps to a view capability reads its answer from

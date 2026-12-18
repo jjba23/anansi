@@ -1619,7 +1619,7 @@ wrap_client! {
 /// # Errors
 ///
 /// The sentence CEF's own initialisation gives when it declines to start.  The
-/// sandbox is never disabled to make it start (README.org, invariant 7).
+/// sandbox is never disabled to make it start (README.md, invariant 7).
 pub fn bootstrap() -> Result<Option<i32>, &'static str> {
     // CEF 158: the version must be declared before anything else (ADR-041).
     unsafe {
@@ -1766,7 +1766,7 @@ impl ChromiumEngine {
     /// The pixels of frame `serial` of `view`, when this engine still holds them.
     ///
     /// This is the engine's own interface and not [`anansi_view::Engine`]'s: a
-    /// frame in the display contract is a size and a serial and no pixels (README.org,
+    /// frame in the display contract is a size and a serial and no pixels (README.md,
     /// invariant 1, and `anansi_view::Frame` says why), while the pixels are CEF's
     /// output in CEF's layout.  The adapter copies each paint into a [`Bitmap`] and
     /// keeps it beside the serial `take_frame` minted, so a caller asks for the frame
@@ -1796,7 +1796,7 @@ impl ChromiumEngine {
     /// This is the engine's own interface and not [`Engine`]'s, for the reason
     /// [`ChromiumEngine::take_bitmap`] is: a download is a control-plane report, not a
     /// view event, and the renderer seam must not grow a method that only one adapter
-    /// has (README.org, Section 3.1; M4-09).  The host's download table turns each
+    /// has (README.md, Section 3.1; M4-09).  The host's download table turns each
     /// report into `download.progress` or `download.finished`.
     pub fn take_downloads(&mut self) -> Vec<DownloadUpdate> {
         let mut state = self.state.borrow_mut();
@@ -1839,7 +1839,7 @@ impl ChromiumEngine {
     ///
     /// This is the engine's own interface and not [`Engine`]'s: a saved file is a
     /// control-plane action, not a view event, and the renderer seam must not grow a
-    /// method that only one adapter has (README.org, Section 3.1; M6-01).  CEF writes
+    /// method that only one adapter has (README.md, Section 3.1; M6-01).  CEF writes
     /// the file on its own thread, so the wait pumps the message loop and returns only
     /// when the print callback answers.
     ///

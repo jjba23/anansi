@@ -5,9 +5,9 @@
 #+startup: overview
 
 #+begin_quote
-This is part of the anansi spec, whose entry point is [[file:../README.org][README.org]].  Section
+This is part of the anansi spec, whose entry point is [[file:../README.md][README.md]].  Section
 numbers are stable and are what the source tree cites (a comment that says
-"README.org, Section 5.3" means the IPC subsection, wherever this file is); the
+"README.md, Section 5.3" means the IPC subsection, wherever this file is); the
 documentation map in the README says which file holds which section.
 #+end_quote
 * 7. Performance
@@ -665,8 +665,9 @@ updated, the key and policy fixtures are regenerated, and `maak docs` reads 94
 commands and 371 public exports.
 
 =v1.1.5= adds two gates for risks #27 listed.  `scripts/docs-consistency.scm`
-reads README.org, the docs chapters and the 38 ADR records against the live
-`(config key-specs)` and `(anansi keys)` modules and the tree -- Org file links,
+reads README.md, the docs chapters and the 48 ADR records against the live
+`(config key-specs)` and `(anansi keys)` modules and the tree -- Org file links
+(the README's Markdown links since =v1.1.15=),
 ADR numbers and numbering gaps, numbered Section refs, inline tree paths, the
 repository layout, `maak` tasks, `ANANSI_*` variables, the manual's settings and
 key tables, the Section 3.6 matrix cells against the adapters' audits, and ADR
@@ -763,6 +764,21 @@ film visits live sites and records motion, so =maak reshot= is two film sessions
 =docs/manual.org= -- and =maak ci= still runs neither.  A film that visits a live
 site is not reproducible to the byte, which is why each output's manifest
 records the commit, the sites and the tools instead of a promise.
+
+=v1.1.15= adds the chrome to the film and quickens it (ADR-090's update): forty
+scenes, nineteen in the short cut, three recorded motion scenes, and shorter
+holds with a 0.3 s long-cut extra.  The script now proves its own typing before
+it presses Return -- the prompt's last published snapshot must show the rows a
+line names, and a line that arrived wrong is typed again up to three times --
+which is what the find scene needed after a burst of keys reached the engine as
+"Lpsi" and filmed "no match".  =README.org= becomes =README.md=, and
+=scripts/docs-consistency.scm= reads it and checks Markdown links the way it
+checks org ones; =core/tests/veritas/unit/docs-consistency.scm= gains the two
+fixture tests for them (a broken Markdown link is refused, an external URL and a
+bare anchor are not tree links).  The client spec asks for the version at run
+time, as the endpoint's =core-version= already did, so a warm bytecode cache
+built before a bump no longer fails the handshake assertion.  =maak docs= reads
+101 commands and 382 public exports; =maak ci= stays browserless.
 
 =v1.1.11= makes the right-click context menu configurable (ADR-085) and gives
 Chromium its DevTools window through CEF's =ShowDevTools= (ADR-086).  The new

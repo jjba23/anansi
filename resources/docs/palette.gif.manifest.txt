@@ -1,17 +1,17 @@
 anansi demo gif
 ================
 output: resources/docs/palette.gif
-sha256: deebdd61658b5c00d8d637c409b9bde1ee9d4e097eb56d20298b965f0d58c343
-bytes: 188821
+sha256: 3896cabc884d6478766ce382ccdfc1548738a969aa78ee7373d2f824dd40a50b
+bytes: 197536
 format: gif
 cut: feature palette
 scenes: 2
-captured: 29 of 29 (selected: palette, palette-narrow)
-duration-seconds: 2.7
+captured: 40 of 40 (selected: palette, palette-narrow)
+duration-seconds: 3.6
 speed: 30 fps motion frames
 film:
-  scene 01  M-x, every command (1.2s)
-  scene 02  M-x, narrowed to the independent-buffer commands (1.5s)
+  scene 01  M-x: every command, with its preview (2.0s)
+  scene 02  M-x: narrowed to the C-x 4 commands (1.6s)
   (frames are kept under reports/doc-gifs)
 engine: chromium
 frame-rate: 12
@@ -21,10 +21,10 @@ window: 1280x1080+0,0
 display: :160
 network: none (no web scene plays in this cut)
 script: scripts/demo-gif.scm
-script-sha256: cb533c3771d5bfeaa801313c000c22636f25bd694195219eef69bb3e96715fda
+script-sha256: cb936401d8a06e77e746ccb11ac6dd4d867f94f547e36cccc6f2e7f8dd2cd9de
 config: reports/doc-gifs/config.scm
 config-sha256: 4ae7423f4adda0bac96a040af4fe2c6f130d20f91dd8e2fc7c0f84db9c545ecb
-git-commit: c392e98b1865603d4e2808d6266cd7f738780834
+git-commit: bf343303eea8a3a9996bb0fb05def027ef3134e1
 
 git-status: dirty
 tools:

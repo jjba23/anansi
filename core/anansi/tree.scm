@@ -4,7 +4,7 @@
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 ;; The generic node tree: ids, parents, ordering and the canonical s-expression
-;; (README.org, Section 4.5; task M1-08).
+;; (README.md, Section 4.5; task M1-08).
 ;;
 ;; Section 4.5 says one model covers three stored instances -- the visit tree,
 ;; the bookmark tree and a site's outline -- plus the live tab forest, and that

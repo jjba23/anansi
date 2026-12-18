@@ -3,7 +3,7 @@
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; The spec of M3-02's value half (README.org, Section 4.2; task M3-02).
+;; The spec of M3-02's value half (README.md, Section 4.2; task M3-02).
 ;;
 ;; The task's *done when* is one sentence: "a raising handler does not abort the
 ;; operation, and an over-budget hook is reported (and disabled in strict mode)".

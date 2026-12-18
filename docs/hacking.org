@@ -6,7 +6,7 @@
 #+begin_quote
 Thank you for looking at the code.  This guide is deliberately short: what you
 need to change something, how to prove you changed it, and what the tree will
-refuse.  The design itself is [[file:../README.org][the README]] and the chapters
+refuse.  The design itself is [[file:../README.md][the README]] and the chapters
 beside this file; install and run instructions are in
 [[file:manual.org][the manual]].
 #+end_quote

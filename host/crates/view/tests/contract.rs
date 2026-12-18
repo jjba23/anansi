@@ -8,7 +8,7 @@
 //!
 //! Two things are asserted here that the harness cannot assert for itself.  First, that a
 //! capability that is absent is reported with a *sentence* and not merely as a `false`:
-//! README.org, Section 9 asks for "a clear error" per capability, and an error whose reason
+//! README.md, Section 9 asks for "a clear error" per capability, and an error whose reason
 //! is empty would pass a test that only checked the call failed.  Second, that the
 //! bookkeeping refuses the three cases a backend must never be vague about -- a view that is
 //! not attached, a view that is already attached, and an engine that cannot produce frames.

@@ -42,7 +42,7 @@
 //! every drill says "proved", "skipped" with a named reason, or "FAILED".
 //!
 //! A machine whose Guile cannot load the core skips the core drill with the named
-//! reason, as README.org, Section 9 requires, rather than failing as though the
+//! reason, as README.md, Section 9 requires, rather than failing as though the
 //! protocol were broken.  The window drill needs no interpreter and never skips
 //! for one.
 
@@ -99,7 +99,7 @@ fn main() -> ExitCode {
 
 /// Print one drill's outcome, and answer whether it was a failure.
 ///
-/// A skip is not a failure, and it is not silent either: README.org, Section 9
+/// A skip is not a failure, and it is not silent either: README.md, Section 9
 /// asks for a named reason, so the reason is printed where a green run can see it.
 fn complain(name: &str, outcome: Outcome) -> bool {
     match outcome {

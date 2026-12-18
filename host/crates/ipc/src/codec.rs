@@ -16,7 +16,7 @@
 //!
 //! - *One line per message.*  [`encode`] never returns a string with a newline in
 //!   it: JSON escapes control characters, so a title with a line break inside is
-//!   still one line on the wire.  That is the whole framing rule (README.org,
+//!   still one line on the wire.  That is the whole framing rule (README.md,
 //!   Section 5.3), and it is what makes `socat` a valid debugging tool.
 //! - *Schema order.*  The envelope's own keys are written in the order
 //!   `protocol/schema.json` declares them, because a transcript that reads in
@@ -27,7 +27,7 @@
 //!   a field to a message and an older peer still decodes it; a method or event
 //!   name this version does not know is refused, because a peer that quietly
 //!   accepts a call it cannot answer is harder to diagnose than one that says so
-//!   (README.org, Section 5.3).  The names are closed lists that mirror the
+//!   (README.md, Section 5.3).  The names are closed lists that mirror the
 //!   schema, and `tests/schema.rs` keeps the mirror honest.
 //! - *A message is one of six envelopes and never a mixture.*  A line carrying
 //!   both an `id` and an `event` would be neither a request nor an event, and a

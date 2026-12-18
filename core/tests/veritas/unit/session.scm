@@ -4,7 +4,7 @@
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 ;; The spec M0-07 is *done when* it passes: "a Scheme command opens a URL and
-;; quits, and a fake-host test asserts the message sequence" (README.org, M0-07).
+;; quits, and a fake-host test asserts the message sequence" (README.md, M0-07).
 ;;
 ;; So the centrepiece here is not a mock of the session but a conversation.  A
 ;; fake host runs in a thread over a real Unix domain socket, in the shape the IPC
@@ -242,7 +242,7 @@
 
 ;; What the host answers: a view handle for `view.create', because that is the one
 ;; method whose result the core has to keep, and the empty object for everything
-;; else, which is what the real host answers (README.org, Section 5.3).
+;; else, which is what the real host answers (README.md, Section 5.3).
 (define (answer-for request)
   (let ((id (assoc-ref request "id")))
     (list (cons "id" id)
@@ -7132,7 +7132,7 @@
 ;; Three engine operations -- an inspector, an accessibility export and a
 ;; permission handler -- have no adapter in this build, so each is a command that
 ;; asks the focused view's engine and refuses with the engine's own sentence when
-;; the answer is `capability-missing' (README.org, Section 3.6).  These properties
+;; the answer is `capability-missing' (README.md, Section 3.6).  These properties
 ;; read the protocol for each one: what was sent, with which arguments, and what a
 ;; person was told when the engine said no.  The stored permission is the point of
 ;; the third: the record is kept whether or not the engine could apply it, so an

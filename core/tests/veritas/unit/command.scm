@@ -5,7 +5,7 @@
 
 ;; The spec of the registry M0-07 asks for and M1-02 completes, and of the one
 ;; rule nothing else can enforce: *a command without a docstring is refused at
-;; definition time*.  README.org Section 4.9, item 4 says a command without one
+;; definition time*.  README.md Section 4.9, item 4 says a command without one
 ;; fails the docs gate; a gate over a registry that accepts silent commands is a
 ;; gate that reports what it cannot see.  So the refusal is a property of the
 ;; registry and it is proved here, with the absent, the empty and the

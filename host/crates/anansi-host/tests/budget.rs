@@ -33,7 +33,7 @@
 //! proved the same way and on the same browserless gate.
 //!
 //! A machine whose interpreter cannot load `(json)` prints a named skip and
-//! passes, the same rule as every other test that needs Guile (README.org,
+//! passes, the same rule as every other test that needs Guile (README.md,
 //! Section 9).  The skip says what is missing, so a green run that says
 //! "skipped" is not mistaken for a measured one.
 

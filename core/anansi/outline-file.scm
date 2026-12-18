@@ -4,7 +4,7 @@
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 ;; One site's outline as one file: the tree a crawl produced, written atomically
-;; and read with its digest checked (README.org, Sections 4.5 and 11, task
+;; and read with its digest checked (README.md, Sections 4.5 and 11, task
 ;; M6-06).
 ;;
 ;; Section 4.5's rule 1 says the canonical form of a tree is a versioned

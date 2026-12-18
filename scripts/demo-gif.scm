@@ -4,19 +4,24 @@
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 ;; Film `maak window' and write one film -- in as many cuts and formats as the
-;; run asks for.  The session is about tabs, buffers and the layout they make
-;; together: the start page, the which-key panel under a held prefix (C-x and the
-;; independent-buffer prefix C-x 4), the M-x palette and its narrowing, the
-;; config file, the settings it resolves to in a child tab, a split of one
-;; buffer, a navigation that forks a new buffer so the other pane keeps its page
-;; (and the gold accent the window draws for a split whose panes show different
-;; pages), moving focus, `new-buffer', `switch-buffer-here' pointing a pane at
-;; another tab's buffer, `open-url-new-buffer', a zoom, the visit tree, find in
-;; page, the config edited and reloaded under the running browser -- the chrome's
-;; theme flips from dark to light, the strip moves left and the right-click menu
-;; changes from a traditional pointer-anchored menu to the Emacs+Vertico bottom
-;; prompt -- and the second tab's independent panes kept across the switch,
-;; followed by Chrome DevTools opened with M-x devtools.
+;; run asks for.  The session opens on the start page and then *browses*: live
+;; sites fetched over the network, a page glided down under the wheel, a right
+;; click on a real page, find in page, a zoom, reader mode, a third site, the
+;; visit tree, and the tab strip walked page by page.  Then the browser's own
+;; chrome: which-key under a held C-x and C-x 4, the M-x palette and its
+;; narrowing, M-x ui-preset listing the shapes the session offers and applying
+;; them -- `emacs-vertical' (the strip down the left, the Emacs interface's
+;; inverse mode line) and `chrome-glass' (CUA keys, browser chrome, frosted
+;; surfaces) -- the frosted glass at 50% over a live page and the same pointer
+;; menu with the glass off, the config file and the settings it resolves to, a
+;; split of one buffer, a navigation that forks a new buffer so the other pane
+;; keeps its page (and the gold accent for a split whose panes show different
+;; pages), moving focus, `new-buffer', `switch-buffer-here', `open-url-new-buffer',
+;; `C-x 3' (a split to the right) and the windmove chords walking the three
+;; panes, the config edited and reloaded under the running browser -- the
+;; chrome's theme flips from dark to light, the glass turns on and the right-click
+;; menu becomes the Emacs+Vertico bottom prompt -- the next tab's panes kept
+;; across the switch, and Chrome DevTools opened with M-x devtools.
 ;;
 ;; # Two cuts, two formats
 ;;
@@ -31,7 +36,8 @@
 ;; # One feature at a time
 ;;
 ;; Every scene has an id and belongs to one or more *features* (which-key,
-;; palette, buffers, tabs, context-menu, config, zoom, history, find, devtools).
+;; palette, buffers, tabs, vertical, preset, glass, context-menu, config, zoom,
+;; history, find, web, start, devtools).
 ;; `--scenes ID,ID' films exactly those scenes and `--feature NAME' films the
 ;; feature's, as a GIF or a video or both; `--list' prints the table.  The
 ;; session still drives every step -- a scene's state is built by the ones before
@@ -123,9 +129,12 @@
 (define %video-frame-rate 30)
 (define %video-crf 17)
 
-;; The long cut holds every scene a little longer than the short one, so the
-;; whole session reads at a pace a person can follow rather than at a GIF's.
-(define %long-hold-extra 0.8)
+;; The long cut holds every scene a little longer than the short one, so a
+;; viewer can read the state a scene names without the film turning into a
+;; slideshow.  It is a third of a second and not a whole one: the film is
+;; forty scenes and fast-paced, and a long cut is one scene after another, not
+;; one longer scene after another.
+(define %long-hold-extra 0.3)
 
 ;; A motion scene records its frames instead of taking a still: the wheel glides
 ;; a real page down while the display is recorded, one PNG per frame, and the
@@ -823,16 +832,34 @@ failed scene still cleans up."
   (focus-chrome)
   (apply xdotool (append (list "key" "--clearmodifiers" "--delay" "40") keys)))
 
+;; 40 milliseconds a key, not 8: an incremental prompt forwards every keystroke
+;; to the engine as it arrives, and a burst faster than the host's event loop
+;; reaches the page out of order -- "Lisp" arrived as "Lpsi" and find answered
+;; "no match" on the film's own scene.
 (define (type-text text)
   (focus-chrome)
-  (xdotool "type" "--clearmodifiers" "--delay" "8" "--" text))
+  (xdotool "type" "--clearmodifiers" "--delay" "40" "--" text))
 
 (define (open-url window url)
-  (send-keys "ctrl+x" "ctrl+f")
-  (require-marker %app-log "prompt \"Open URL or search\"" "the open prompt")
-  (type-text url)
-  (send-keys "Return")
-  (require-marker %app-log "navigate " "the navigation"))
+  "Open URL through `C-x C-f', typing it again when the prompt did not take it.
+
+The prompt forwards every keystroke to its filter, and a burst the display was
+busy on can arrive as a different address.  The prompt is closed and the
+address typed again, up to three times, before the film gives up by name."
+  (let loop ((attempts 3))
+    (send-keys "ctrl+x" "ctrl+f")
+    (require-marker %app-log "prompt \"Open URL or search\"" "the open prompt")
+    (type-text url)
+    (send-keys "Return")
+    (cond
+      [(wait-for-marker %app-log "navigate " 8000000) #t]
+      [(> attempts 1)
+       (log-info "the open prompt did not take ~a; typing it again" url)
+       (send-keys "Escape")
+       (settle)
+       (loop (- attempts 1))]
+      [else
+        (die "the open prompt did not take ~a~%~a" url (log-tail %app-log 20))])))
 
 ;; A real secondary click with the pointer at (X, Y) in the chrome window.  The
 ;; engine turns the click on the page into view.context-menu and the core opens
@@ -886,45 +913,67 @@ failed scene still cleans up."
 ;; built by the scenes before it: a later scene is captured after the session has
 ;; reached it, whichever scenes the run keeps.
 (define %scene-table
-  '((start "the start page" 1.8 (start))
-    (web-news "news.ycombinator.com, fetched live" 2.2 (web))
-    (web-scroll "scrolling a real page on the host's frame clock" 2.2 (web))
-    (web-wiki "Wikipedia, in a child tab" 2.2 (web tabs))
-    (web-find "find in page: \"Lisp\", counted by the engine" 1.8 (web find))
-    (web-zoom "zoom, 160% on a real article" 1.6 (web zoom))
-    (web-reader "reader mode: the article, quiet" 2.2 (web))
-    (web-srfi "srfi.schemers.org, a third site" 2.0 (web tabs))
-    (visit-tree "the visit tree, across three sites" 1.8 (web history))
+  '((start "the start page: the chrome at rest" 1.6 (start))
+    (web-news "news.ycombinator.com, fetched live" 1.4 (web))
+    (web-scroll "the wheel glides a live page down" 2.1 (web))
+    (context-menu "right click on a live page: the pointer menu" 1.6
+                  (context-menu web glass))
+    (web-wiki "Wikipedia, in a child tab" 1.4 (web tabs))
+    (web-find "find in page: \"Lisp\", counted by the engine" 1.4 (web find))
+    (web-zoom "zoom: 160% on a real article" 1.2 (web zoom))
+    (web-reader "reader mode: the article, quiet" 1.6 (web))
+    (web-srfi "srfi.schemers.org, a third site" 1.4 (web tabs))
+    (visit-tree "the visit tree, across three sites" 1.3 (web history))
+    (tabs-cycle "C-x t o: walking the strip, page by page" 2.4 (tabs web))
+    (tab-new "M-x tab-new: a live site in a tab of its own" 1.6 (tabs web))
     (which-key "which-key: what C-x leads to" 1.4 (which-key))
-    (which-key-cx4 "which-key: the C-x 4 independent-buffer prefix" 1.5 (which-key buffers))
-    (palette "M-x, every command" 1.2 (palette))
-    (palette-narrow "M-x, narrowed to the independent-buffer commands" 1.5 (palette buffers))
-    (config "the config file" 1.8 (config))
-    (context-menu "right click on a real page: links at the pointer" 1.9 (context-menu))
-    (settings-tab "the settings, in a child tab" 1.8 (config tabs))
-    (split "a split: one buffer in two panes" 1.4 (buffers))
-    (independent "independent: live page in the bottom pane, gold accent" 2.2 (buffers web))
-    (focus "C-x o: the other pane has the keyboard" 1.3 (buffers))
-    (new-buffer "C-x 4 n: a fresh buffer in this pane" 1.6 (buffers))
-    (switch-buffer "C-x 4 b: choose any buffer for this pane" 1.6 (buffers))
-    (switch-buffer-done "a pane pointed at another tab's buffer" 1.8 (buffers))
-    (open-url-new-buffer "open-url-new-buffer: any URL, its own buffer" 1.9 (buffers))
-    (reload-config "the config reloaded: light theme, strip left" 2.0 (config))
-    (reload-page "the parent tab, reloaded in the new layout" 1.6 (config))
-    (context-menu-emacs "right click, emacs style: the Vertico prompt" 1.9 (context-menu))
-    (second-tab "the second tab's independent buffers, kept" 2.0 (buffers tabs))
-    (devtools-prompt "M-x devtools" 1.3 (devtools))
-    (devtools "M-x devtools: Chrome DevTools for the page" 2.4 (devtools))))
+    (which-key-cx4 "which-key: the C-x 4 independent-buffer prefix" 1.4
+                   (which-key buffers))
+    (palette "M-x: every command, with its preview" 2.0 (palette))
+    (palette-narrow "M-x: narrowed to the C-x 4 commands" 1.6 (palette buffers))
+    (preset-prompt "M-x ui-preset: the shapes the session offers" 2.2 (preset))
+    (preset-vertical "emacs-vertical: tabs down the left, inverse mode line" 2.2
+                     (preset vertical tabs))
+    (preset-glass "chrome-glass: browser chrome, frosted surfaces" 2.2
+                  (preset glass))
+    (glass-on "frosted glass at 50%: the page shows through the menu" 2.0 (glass))
+    (glass-off "frosted glass off: the same menu, opaque" 1.6 (glass))
+    (preset-back "emacs-vertical again: Emacs keys for what follows" 1.4 (preset))
+    (config "the config file" 1.4 (config))
+    (settings-tab "the resolved settings, in a child tab" 1.4 (config tabs))
+    (split "C-x 2: one buffer in two panes" 1.6 (buffers))
+    (independent "independent: a live page in the second pane, gold accent" 1.8
+                 (buffers web))
+    (focus "C-x o: the other pane takes the keyboard" 1.2 (buffers))
+    (new-buffer "C-x 4 n: a fresh buffer in this pane" 1.4 (buffers))
+    (switch-buffer "C-x 4 b: choose any buffer for this pane" 1.4 (buffers))
+    (switch-buffer-done "a pane pointed at another tab's buffer" 1.6 (buffers))
+    (open-url-new-buffer "open-url-new-buffer: any URL, its own buffer" 1.6
+                         (buffers))
+    (split-right "C-x 3: a split to the right" 1.6 (buffers))
+    (split-nav "S-arrows: windmove walks the three panes" 3.0 (buffers))
+    (tab-next "C-x t O: the tab that holds the config page" 1.4 (tabs))
+    (reload-config "the config reloaded: light theme, glass, browser chrome" 1.8
+                   (config))
+    (reload-page "the parent tab, reloaded in the new layout" 1.4 (config))
+    (context-menu-emacs "right click, emacs style: the Vertico prompt" 1.6
+                        (context-menu))
+    (second-tab "C-x t o: the settings tab, its three panes kept" 1.6
+                (buffers tabs))
+    (devtools-prompt "M-x devtools" 1.2 (devtools))
+    (devtools "M-x devtools: Chrome DevTools for the page" 2.0 (devtools))))
 
 ;; The short cut: what a README embeds.  One scene per idea -- a real site
 ;; fetched live and glided down the page, an encyclopaedia article made quiet by
-;; reader mode, the which-key panel, the palette, the config, a right click on a
-;; real page, two sites side by side, the reloaded config and its Emacs-style
-;; menu, and Chrome DevTools -- because a short GIF is read in one glance and a
-;; second scene of the same idea is a second without a new fact.
+;; reader mode, the tab strip walked, the which-key panel, the palette, a preset
+;; applied and the frosted glass over a live page, two sites side by side, three
+;; panes walked with the arrows, the reloaded config and Chrome DevTools --
+;; because a short GIF is read in one glance and a second scene of the same idea
+;; is a second without a new fact.
 (define %short-cut
-  '(start web-news web-scroll web-wiki web-reader which-key palette config
-          context-menu independent reload-config context-menu-emacs devtools))
+  '(start web-news web-scroll context-menu web-wiki web-reader tabs-cycle
+          which-key palette preset-prompt preset-vertical preset-glass glass-on
+          split independent split-right split-nav reload-config devtools))
 
 (define (all-scene-ids)
   "Every scene's id, in the order the session captures them."
@@ -1069,9 +1118,11 @@ opens the page the panel is about.  What the selection changes is what is kept."
     #f))
 
 ;; The scenes whose capture is a recording rather than a still: the wheel moves
-;; a page while the display is recorded, so the film shows the host easing the
-;; scroll instead of a page that has already jumped.
-(define %motion-scenes '(web-scroll))
+;; a page while the display is recorded, the tab strip is walked, and the
+;; windmove chords carry the focus ring across three panes, so the film shows the
+;; host easing the scroll and the browser answering each key instead of a page
+;; that has already jumped.
+(define %motion-scenes '(web-scroll tabs-cycle split-nav))
 
 ;; One frame of a motion scene lasts this long, in seconds.
 (define %motion-hold (/ 1.0 %motion-frame-rate))
@@ -1155,14 +1206,18 @@ the GIF samples it."
                    (substring text (+ at (string-length needle))))))
 
 (define (rewrite-theme config)
-  "Flip CONFIG's theme to light, move the tab strip left and switch the context menu
-to Emacs style.
+  "Flip CONFIG's theme to light, keep the tab strip left and switch the context
+menu to Emacs style.
 
 The film edits the file the browser is running from -- that is the point of the
-scene -- so all three rows are rewritten in place rather than a second file
-swapped in.  The theme flip shows the face system restyling the chrome, the
-strip move shows the new layout event placing the same tabs beside the page, and
-the context-menu change makes the next right click open the bottom Vertico prompt."
+scene -- so the rows are rewritten in place rather than a second file swapped in.
+The theme flip shows the face system restyling the chrome, the Emacs-style
+context menu changes what the next right click opens, and the file's
+`frosted-glass #t' turns the glass back on (the vertical preset in force has it
+off), which shows the appearance rows reaching the window without a restart.
+The strip-position row is rewritten to `left' because the file says
+`horizontal': the strip the vertical preset put down the left stays there, so
+the reload proves the file's rows are applied and not merely re-sent."
   (let* ((text (slurp config))
          (flipped (rewrite-value text "'theme 'dark" "'theme 'light"))
          (moved (rewrite-value flipped
@@ -1178,17 +1233,115 @@ the context-menu change makes the next right click open the bottom Vertico promp
   "Return #t when this run keeps a scene that visits a live site."
   (any (lambda (id) (memq 'web (scene-features id))) %capture))
 
-(define (tab-new window url what)
-  "Open URL in a new tab from the palette, and wait for its page to finish.
+;; ====== Typing into a prompt, and not trusting a burst of keys ======
 
-WHAT names the page in the refusal.  The palette is how a person opens a tab
-with an address; the tab it makes is a child of the focused one, which is the
-policy the demo config sets."
+;; The last line of LOG that contains NEEDLE, or #f.
+(define (last-log-line log needle)
+  (if (file-exists? log)
+    (let loop ((lines (reverse (string-split (slurp log) #\newline))))
+      (cond
+        [(null? lines) #f]
+        [(string-contains (car lines) needle) (car lines)]
+        [else (loop (cdr lines))]))
+    #f))
+
+;; Whether the last snapshot of the prompt TITLE that the host applied shows
+;; ROWS rows.  The host writes one `prompt "TITLE" with N rows' line per
+;; snapshot, so the last one is the state on screen.
+(define (prompt-shows? title rows)
+  (let ((line (last-log-line %app-log (string-append "prompt \"" title "\" with "))))
+    (and line (string-contains line (format #f "with ~a rows" rows)) #t)))
+
+;; Type TEXT into the prompt TITLE, wait until the prompt shows ROWS rows and
+;; leave it open, narrowed.  OPEN reopens the prompt when the text arrived
+;; wrong; the prompt is already open the first time.
+;;
+;; This check is not ceremony.  A burst of keys the display was busy on can
+;; arrive as a different line -- a dropped space, a mangled hyphen -- and a
+;; palette that cannot read a command line shows *no* rows at all, so Return on
+;; it runs nothing and a film that did not look would wait out its timeout on a
+;; command that never ran.  The film met exactly that once ("tab-new
+;; https://srfi.schemers.org/" typed as something no command matches) on a frame
+;; the reader mode was still painting.  The text is typed again, up to three
+;; times, and then the film gives up in a sentence with the transcript's tail.
+(define (prompt-narrow title rows text open what)
+  (let loop ((attempts 3))
+    (type-text text)
+    (usleep 250000)
+    (cond
+      [(prompt-shows? title rows) #t]
+      [(> attempts 1)
+       (log-info "~a: the ~a prompt did not take ~a; typing it again" what title text)
+       (send-keys "Escape")
+       (settle)
+       (open)
+       (loop (- attempts 1))]
+      [else
+        (die "~a: the ~a prompt did not take ~a~%~a"
+             what title text (log-tail %app-log 20))])))
+
+;; Type TEXT into the prompt TITLE, wait for ROWS rows and press Return.
+(define (prompt-type title rows text open what)
+  (prompt-narrow title rows text open what)
+  (send-keys "Return"))
+
+;; Open `M-x' and wait for its prompt.
+(define (open-palette)
   (send-keys "alt+x")
-  (require-marker %app-log "prompt \"Execute command\"" "the palette for tab-new")
-  (type-text (string-append "tab-new " url))
-  (send-keys "Return")
-  (require-marker %app-log "view.create" (string-append "the new view for " what)))
+  (require-marker %app-log "prompt \"Execute command\"" "the palette"))
+
+;; Run the command line TEXT -- a command and its arguments -- from `M-x' and
+;; wait for MARKER in the transcript.  WHAT names the command in a refusal.
+;;
+;; The words after the command's name are the answers its interactive spec asks
+;; for (M1-02), so `set-chrome-opacity 50' and `tab-new <URL>' are one line
+;; typed into the palette and one command on the wire.
+(define (palette-run text marker what)
+  (open-palette)
+  (prompt-type "Execute command" 1 text open-palette what)
+  (require-marker %app-log marker what))
+
+;; Open `M-x ui-preset' and wait for its prompt.
+(define (open-preset-prompt)
+  (open-palette)
+  (prompt-type "Execute command" 1 "ui-preset" open-palette "the preset prompt")
+  (require-marker %app-log "prompt \"UI preset\"" "the preset prompt"))
+
+;; Apply the UI preset NAME through `M-x ui-preset' and wait for the echo line
+;; that names it.  The preset prompt lists every shape the session has; typing
+;; the name narrows the list to it and Return applies it at once.
+(define (choose-preset name)
+  (open-preset-prompt)
+  (prompt-type "UI preset" 1 name open-preset-prompt
+               (string-append "the " name " preset"))
+  (require-marker %app-log (string-append "ui preset: " name)
+                  (string-append "the " name " preset")))
+
+;; Open the `C-x 4 b' prompt, which lists every buffer any tab holds.
+(define (open-switch-buffer)
+  (send-keys "ctrl+x" "4" "b")
+  (require-marker %app-log "command switch-buffer-here" "the switch-buffer-here command")
+  (require-marker %app-log "prompt \"Switch buffer here\"" "the buffer prompt"))
+
+;; Open URL in a new tab from the palette, and wait for its view.
+;;
+;; WHAT names the page in the refusal.  The palette is how a person opens a tab
+;; with an address; the tab it makes is a child of the focused one, which is the
+;; policy the demo config sets.
+(define (tab-new window url what)
+  (palette-run (string-append "tab-new " url) "view.create"
+               (string-append "the new view for " what)))
+
+;; Open the context menu at (X, Y) and put the pointer on its second row, which
+;; is how a traditional menu follows the mouse.  The popup's rows are about 20
+;; points high and it opens at the pointer, so the second row sits one row below
+;; and 80 points right of the click.
+(define (pointer-menu x y)
+  (right-click x y)
+  (require-marker %app-log "prompt \"Context menu\"" "the pointer menu")
+  (settle)
+  (hover-pointer (+ x 80) (+ y 54))
+  (settle))
 
 (define (film session)
   (set! %chrome-window (car session))
@@ -1222,11 +1375,7 @@ policy the demo config sets."
 
       ;; A traditional right click, on a page full of links: the menu opens at
       ;; the pointer and the row under the mouse is selected.
-      (right-click 210 150)
-      (require-marker %app-log "prompt \"Context menu\"" "the traditional context menu")
-      (settle)
-      (hover-pointer 290 204)
-      (settle)
+      (pointer-menu 210 150)
       (scene 'context-menu)
       (send-keys "Escape")
       (settle)
@@ -1238,10 +1387,22 @@ policy the demo config sets."
       (scene 'web-wiki)
 
       ;; Find in page: the engine counts the matches and the mode line says
-      ;; which one is current.
-      (send-keys "ctrl+s")
-      (require-marker %app-log "prompt \"Find in page\"" "the find prompt")
-      (type-text "Lisp")
+      ;; which one is current.  The query is waited for in the engine's own
+      ;; order: an incremental find forwards each keystroke, and "Lisp" typed in
+      ;; one burst reached the engine as "Lpsi" with no match at all.
+      (let loop ((attempts 3))
+        (send-keys "ctrl+s")
+        (require-marker %app-log "prompt \"Find in page\"" "the find prompt")
+        (type-text "Lisp")
+        (cond
+          [(wait-for-marker %app-log "find \"Lisp\"" 5000000) #t]
+          [(> attempts 1)
+           (log-info "the find prompt did not take Lisp; typing it again")
+           (send-keys "Escape")
+           (settle)
+           (loop (- attempts 1))]
+          [else
+            (die "the find prompt did not take Lisp~%~a" (log-tail %app-log 20))]))
       (require-marker %app-log "view.find-changed" "the find report")
       (settle)
       (scene 'web-find)
@@ -1249,28 +1410,18 @@ policy the demo config sets."
       (settle)
 
       ;; Zoom: the page drawn at 160%, not a different page.
-      (send-keys "alt+x")
-      (require-marker %app-log "prompt \"Execute command\"" "the palette for zoom")
-      (type-text "zoom 1.6")
-      (send-keys "Return")
-      (require-marker %app-log "zoom 1.6" "the zoom request")
+      (palette-run "zoom 1.6" "zoom 1.6" "the zoom request")
       (settle)
       (scene 'web-zoom)
-      (send-keys "alt+x")
-      (require-marker %app-log "prompt \"Execute command\"" "the palette for the reset")
-      (type-text "zoom 1.0")
-      (send-keys "Return")
-      (require-marker %app-log "zoom 1" "the zoom reset")
+      (palette-run "zoom 1.0" "zoom 1" "the zoom reset")
       (settle)
 
       ;; Reader mode: the article's own text in a quiet column.  The mode has no
       ;; event of its own to wait for -- its script restyles the page the moment
       ;; the bundle lands -- so the scene gives it a moment longer before the
       ;; capture.
-      (send-keys "alt+x")
-      (require-marker %app-log "prompt \"Execute command\"" "the palette for reader-toggle")
-      (type-text "reader-toggle")
-      (send-keys "Return")
+      (open-palette)
+      (prompt-type "Execute command" 1 "reader-toggle" open-palette "the reader toggle")
       (usleep 900000)
       (settle)
       (scene 'web-reader)
@@ -1289,14 +1440,29 @@ policy the demo config sets."
       (settle)
       (scene 'visit-tree)
 
-      ;; Two tabs close and the film is back where it began: what follows is the
-      ;; browser's own chrome, and two tabs are all it needs.
-      (send-keys "ctrl+x" "t" "0")
-      (require-marker %app-log "tab.strip revision" "the closed tab")
+      ;; The tab strip: three live sites are three tabs.  The chord walks the
+      ;; strip and the page follows, recorded so the active row and the page
+      ;; move together.
+      (motion 'tabs-cycle 2.4
+              (lambda ()
+                (send-keys "ctrl+x" "t" "o")
+                (require-marker %app-log "command tab-next" "the first tab switch")
+                (usleep 450000)
+                (send-keys "ctrl+x" "t" "o")
+                (require-marker %app-log "command tab-next" "the second tab switch")
+                (usleep 450000)
+                (send-keys "ctrl+x" "t" "o")
+                (require-marker %app-log "command tab-next" "the third tab switch")
+                (usleep 300000)))
+
+      ;; A tab of its own, opened by M-x with the URL on the same line: the
+      ;; palette reads the words after the command's name as its argument.
+      (palette-run (string-append "tab-new " %site-guix) "view.create"
+                   "the new tab's view")
+      (require-marker %app-log "finished https://guix.gnu.org"
+                      "guix.gnu.org in the new tab")
       (settle)
-      (send-keys "ctrl+x" "t" "0")
-      (require-marker %app-log "tab.strip revision" "the second closed tab")
-      (settle))
+      (scene 'tab-new))
 
     ;; ---- The keys, the palette, the config --------------------------------
     ;; which-key: the prefix is held past the compiled delay, so the panel of
@@ -1320,17 +1486,59 @@ policy the demo config sets."
     (settle)
 
     ;; The palette: open it, film it, narrow it, film it.
-    (send-keys "alt+x")
-    (require-marker %app-log "prompt \"Execute command\"" "the M-x palette")
+    (open-palette)
     (settle)
     (scene 'palette)
-    (type-text "C-x 4")
-    (require-marker %app-log "prompt \"Execute command\" with 3 rows"
-                    "the narrowed palette")
+    (prompt-narrow "Execute command" 3 "C-x 4" open-palette "the narrowed palette")
     (settle)
     (scene 'palette-narrow)
     (send-keys "Escape")
     (settle)
+
+    ;; ---- The shapes the browser takes: presets and the glass --------------
+    ;; M-x ui-preset lists the shapes the session has -- each preset with the
+    ;; rows it would set, the one in force marked `current' and last, and a
+    ;; preview of what it is for -- and Return applies one at once.
+    (open-preset-prompt)
+    (settle)
+    (scene 'preset-prompt)
+
+    ;; emacs-vertical: the strip moves down the left, twenty columns wide, and
+    ;; the Emacs interface draws its inverse mode line.  The keys stay Emacs's,
+    ;; so every chord that follows still works.
+    (prompt-type "UI preset" 1 "emacs-vertical" open-preset-prompt "the vertical preset")
+    (require-marker %app-log "ui preset: emacs-vertical" "the vertical preset")
+    (settle)
+    (scene 'preset-vertical)
+
+    ;; chrome-glass: CUA keys, the browser interface, the strip back on top and
+    ;; frosted surfaces on the chrome.
+    (choose-preset "chrome-glass")
+    (settle)
+    (scene 'preset-glass)
+
+    ;; The glass at 50% opacity and a 24px blur, over a live page: the pointer
+    ;; menu's surface is translucent and the page shows through it.
+    (palette-run "set-chrome-opacity 50" "chrome opacity: 50%" "the opacity command")
+    (palette-run "set-blur 24" "blur: 24px" "the blur command")
+    (pointer-menu 700 520)
+    (scene 'glass-on)
+    (send-keys "Escape")
+    (settle)
+
+    ;; The same menu with the glass off: opaque surfaces, the same page, the
+    ;; same rows.  The contrast is the point of the pair.
+    (palette-run "toggle-frosted-glass" "frosted glass: off" "the glass toggle")
+    (pointer-menu 700 520)
+    (scene 'glass-off)
+    (send-keys "Escape")
+    (settle)
+
+    ;; Back to Emacs keys for the rest of the film: the vertical preset again,
+    ;; which leaves the strip down the left and the glass off.
+    (choose-preset "emacs-vertical")
+    (settle)
+    (scene 'preset-back)
 
     ;; The config file, rendered by the browser itself.
     (open-url window (file-url config-page))
@@ -1384,14 +1592,11 @@ policy the demo config sets."
     ;; switch-buffer-here (C-x 4 b): the prompt lists every buffer any tab holds;
     ;; choosing the parent tab's config buffer points this pane at it, so one
     ;; buffer is shown in two tabs while the other pane keeps guix.gnu.org.
-    (send-keys "ctrl+x" "4" "b")
-    (require-marker %app-log "command switch-buffer-here" "the switch-buffer-here command")
-    (require-marker %app-log "prompt \"Switch buffer here\"" "the buffer prompt")
+    (open-switch-buffer)
     (settle)
     (scene 'switch-buffer)
-    (type-text "config")
-    (settle)
-    (send-keys "Return")
+    (prompt-type "Switch buffer here" 1 "config" open-switch-buffer
+                 "the config buffer")
     (require-marker %app-log "navigate " "the chosen buffer's navigation")
     (require-marker %app-log "\"anansi config.scm\"" "the config page in the pane")
     (settle)
@@ -1400,31 +1605,55 @@ policy the demo config sets."
     ;; open-url-new-buffer from M-x, with the URL on the same line: a new buffer
     ;; for the URL in the focused pane, while the parent tab's config buffer is
     ;; left exactly as it was.
-    (send-keys "alt+x")
-    (require-marker %app-log "prompt \"Execute command\"" "the palette for open-url-new-buffer")
-    (type-text (string-append "open-url-new-buffer " %site-example))
-    (send-keys "Return")
-    (require-marker %app-log "finished https://example.org" "example.org")
+    (palette-run (string-append "open-url-new-buffer " %site-example)
+                 "finished https://example.org" "example.org")
     (settle)
     (scene 'open-url-new-buffer)
 
-    ;; Back to the parent tab, whose strip row is now the inactive one.
-    (send-keys "ctrl+x" "t" "o")
-    (require-marker %app-log "command tab-next" "the tab switch")
-    (require-marker %app-log "tab.strip revision" "the switched strip")
+    ;; C-x 3: the focused pane splits to the right, so one buffer is drawn in
+    ;; two side-by-side panes and the page in the other pane stays where it was.
+    (send-keys "ctrl+x" "3")
+    (require-marker %app-log "command split-window-right" "the split-right command")
+    (require-marker %app-log "view.create" "the new pane's view")
     (settle)
+    (scene 'split-right)
+
+    ;; The windmove chords: Shift plus an arrow moves focus to the nearest pane
+    ;; in that direction and does not wrap.  Recorded, so the focus ring is seen
+    ;; walking all three panes: right to the new pane, down to the page below,
+    ;; left (nothing there, so the focus stays) and up again.
+    (motion 'split-nav 3.0
+            (lambda ()
+              (send-keys "shift+Right")
+              (require-marker %app-log "command windmove-right" "the windmove right")
+              (usleep 450000)
+              (send-keys "shift+Down")
+              (require-marker %app-log "command windmove-down" "the windmove down")
+              (usleep 450000)
+              (send-keys "shift+Left")
+              (require-marker %app-log "command windmove-left" "the windmove left")
+              (usleep 450000)
+              (send-keys "shift+Up")
+              (require-marker %app-log "command windmove-up" "the windmove up")
+              (usleep 350000)))
+
+    ;; Back to the tab that holds the config page, which is the previous tab in
+    ;; strip order (its parent), so the reload below reloads a page the film
+    ;; knows by name.  It is reached through M-x: the chord C-x t O is spelled
+    ;; with a bare upper-case O in the keymap and the window sends a shifted
+    ;; letter as S-O, so the chord does not match a real Shift-o in this tree.
+    (palette-run "tab-previous" "tab.strip revision" "the tab switch")
+    (settle)
+    (scene 'tab-next)
 
     ;; The file is edited under the running browser and reloaded: the chrome's
-    ;; theme goes from dark to light, the tab strip moves to the left of the
-    ;; page, and the right-click menu becomes the Emacs + Vertico prompt.  The
-    ;; window does not disappear.
+    ;; theme goes from dark to light, the Emacs interface gives way to the quiet
+    ;; browser bar, the glass the vertical preset had off turns on, and the
+    ;; right-click menu becomes the Emacs + Vertico prompt.  The window does not
+    ;; disappear.
     (rewrite-theme config)
     (render-config-page config config-page)
-    (send-keys "alt+x")
-    (require-marker %app-log "prompt \"Execute command\"" "the palette for reload-config")
-    (type-text "reload-config")
-    (send-keys "Return")
-    (require-marker %app-log "chrome reloaded" "the config reload")
+    (palette-run "reload-config" "chrome reloaded" "the config reload")
     (settle)
     (scene 'reload-config)
     (send-keys "g")
@@ -1442,10 +1671,11 @@ policy the demo config sets."
     (send-keys "Escape")
     (settle)
 
-    ;; The second tab kept both of its independent panes, their buffers and their
-    ;; pages across the switch and the reload: its frame was never thrown away.
+    ;; The next tab in the strip is the settings tab the film split: its three
+    ;; panes, their buffers and their pages are exactly as they were left across
+    ;; the switch and the reload, because its frame was never thrown away.
     (send-keys "ctrl+x" "t" "o")
-    (require-marker %app-log "command tab-next" "the return to the second tab")
+    (require-marker %app-log "command tab-next" "the return to the split tab")
     (require-marker %app-log "tab.strip revision" "the switched strip")
     (settle)
     (scene 'second-tab)
@@ -1453,9 +1683,8 @@ policy the demo config sets."
     ;; Chrome DevTools: M-x devtools opens CEF's native DevTools window for the
     ;; focused page.  Film the palette with devtools typed, then bring the new
     ;; DevTools window to the front and size it to the frame the film captures.
-    (send-keys "alt+x")
-    (require-marker %app-log "prompt \"Execute command\"" "the palette for devtools")
-    (type-text "devtools")
+    (open-palette)
+    (prompt-narrow "Execute command" 1 "devtools" open-palette "the devtools prompt")
     (settle)
     (scene 'devtools-prompt)
     (let ((before (visible-windows)))
@@ -1750,8 +1979,9 @@ is how the manifest names it -- `short', `long', `selection' or a feature."
     "  --allow-shared-display reuse $DISPLAY when no Xvfb is installed\n"
     "  --help                show this text\n"
     "\n"
-    "The web scenes visit live sites (news.ycombinator.com, Wikipedia,\n"
-    "gnu.org/software/guile, guix.gnu.org), so a run needs the network.  The\n"
+    "The web scenes visit live sites (news.ycombinator.com, the Wikipedia\n"
+    "article on GNU Guile, srfi.schemers.org, guix.gnu.org, example.org), so a\n"
+    "run needs the network.  The\n"
     "script checks them at start-up and refuses by name when one does not answer;\n"
     "`--scenes' or `--feature' film the local scenes without a network at all.\n" "\n"
     "ANANSI_ENGINE picks the engine: chromium (the default) needs the pinned\n"

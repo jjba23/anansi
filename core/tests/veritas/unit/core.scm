@@ -5,7 +5,7 @@
 
 ;; The spec of the core's own process: it starts, shakes hands, ends cleanly and
 ;; says nothing; and when it cannot start it says why in one sentence and returns
-;; a non-zero code (README.org, Section 6.5).
+;; a non-zero code (README.md, Section 6.5).
 ;;
 ;; `main' is run in this process rather than started as a child, because what the
 ;; test has to read is not only the exit code but the sentence: a process that

@@ -1,4 +1,4 @@
-// anansi-input -- README.org, Section 5.4's routing table, as a table.
+// anansi-input -- README.md, Section 5.4's routing table, as a table.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>

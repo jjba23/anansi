@@ -9,17 +9,17 @@
 //! backends that attach an engine to it, the input router with the compiled key
 //! map it executes, the supervisor that launches, probes and restarts engines,
 //! the IPC server the core speaks to, and the SQLite index derived from the
-//! trees the core sends down (README.org, Section 5.1).  Each of those is a
+//! trees the core sends down (README.md, Section 5.1).  Each of those is a
 //! crate of its own under `host/crates/`; this crate is the process that holds
 //! them together and is the peer the core is pointed at.
 //!
 //! Browser policy is not here.  Buffers, windows, frames, tabs, workspaces, the
 //! visit and bookmark trees, and every command that reads or writes them belong
 //! to the Guile core, which is a *separate process* the host launches and
-//! supervises (README.org, Section 3.2); the two speak over the socket that
+//! supervises (README.md, Section 3.2); the two speak over the socket that
 //! `protocol/` describes.  The host also never parses HTML: the engine fetches
 //! and renders the document, and a host that understood one would be a second
-//! browser inside the browser.  Both rules come from invariant 4 in README.org,
+//! browser inside the browser.  Both rules come from invariant 4 in README.md,
 //! Section 2 -- one writer per state, and neither side writes the other's.
 //!
 //! Nothing in this crate runs per frame.  A keystroke the key map does not
@@ -71,7 +71,7 @@
 //!   walking-skeleton artifact and the WebKit budget artifact (M9-09) both write.
 //!
 //! The job supervisor is the last seam still absent: it arrives with its own
-//! milestone task (README.org, Section 11) and brings the interface the design
+//! milestone task (README.md, Section 11) and brings the interface the design
 //! settled on.  A module written now would be an API invented before the thing
 //! that needs it.
 

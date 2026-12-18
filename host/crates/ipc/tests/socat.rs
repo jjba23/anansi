@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! The `socat` transcript: proof that the wire is the one README.org, Section 5.3
+//! The `socat` transcript: proof that the wire is the one README.md, Section 5.3
 //! describes, taken by a tool that is not this crate.
 //!
 //! A Rust client proving a Rust server works says nothing about whether the
@@ -17,7 +17,7 @@
 //! lives.
 //!
 //! When `socat` is not on `PATH` the test prints a named reason and returns:
-//! README.org, Section 9 says a test that cannot run is skipped with a named
+//! README.md, Section 9 says a test that cannot run is skipped with a named
 //! reason, never silently passed, and there is no way for a test to report "skip"
 //! other than saying so and returning.
 

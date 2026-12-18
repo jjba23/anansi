@@ -9,7 +9,7 @@ This is the migration note M8-04 asks for.  =v0.4.0= is the last tag under the
 project's old name, *navigisto*; every later snapshot is *anansi*.  Nothing here
 promises compatibility with a pre-1.0 snapshot: this is the list of what a v0.4
 configuration, script or habit has to change, and it is the whole list as the
-tree stands at =v0.32.0=.  (README.org says no tag promises a stable API before
+tree stands at =v0.32.0=.  (README.md says no tag promises a stable API before
 1.0; the public Scheme surface has been additive since v0.4 except where this
 file says otherwise.)
 #+end_quote

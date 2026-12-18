@@ -3,7 +3,7 @@
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; What a site may do, and for how long (README.org, Sections 4.2 and 9; task
+;; What a site may do, and for how long (README.md, Sections 4.2 and 9; task
 ;; M5-01 and M5-02).
 ;;
 ;; A browser asks a person before it opens a camera, reads a location or shows a

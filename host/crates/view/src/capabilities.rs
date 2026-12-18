@@ -5,7 +5,7 @@
 
 //! What a backend can present, and what it cannot.
 //!
-//! README.org, invariant 6 is the rule this module exists for: *"Capabilities, not
+//! README.md, invariant 6 is the rule this module exists for: *"Capabilities, not
 //! assumptions.  An engine advertises what it can do; the UI degrades explicitly and
 //! tests assert the degradation."*  Section 3.3 gives a backend five capabilities
 //! (GPU import, overlays, video, HDR, accessibility) and this milestone adds the
@@ -40,7 +40,7 @@ use crate::frame::Damage;
 ///
 /// The list is closed and it is the contract's, not a build's: a backend answers every
 /// value here (see [`BackendCapabilities::declare`]) and a capability is added when
-/// README.org, Sections 3.3 or 3.6 names one, not when a backend wants a flag of its
+/// README.md, Sections 3.3 or 3.6 names one, not when a backend wants a flag of its
 /// own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Capability {
@@ -59,14 +59,14 @@ pub enum Capability {
     /// Each view can be scaled on its own, instead of following the window.
     PerViewScale,
     /// The backend speaks an engine input protocol rather than forwarding native
-    /// events (README.org, Section 3.3: the `frame` backend's way in).
+    /// events (README.md, Section 3.3: the `frame` backend's way in).
     InputProtocol,
 }
 
 impl Capability {
     /// Every capability, in the order a report prints them.
     ///
-    /// The order is README.org, Section 3.3's list (GPU import, overlays, video, HDR,
+    /// The order is README.md, Section 3.3's list (GPU import, overlays, video, HDR,
     /// accessibility) followed by this milestone's three, and it is spelled once so
     /// that two reports cannot disagree about which capability came first.
     pub const ALL: [Self; 8] = [
@@ -128,7 +128,7 @@ pub enum Support {
     /// The backend does this now, with any engine it can attach.
     Yes,
     /// The backend can route it, but whether it works depends on the engine attached
-    /// or on a surface this build does not have yet (README.org, Section 3.6's
+    /// or on a surface this build does not have yet (README.md, Section 3.6's
     /// negotiated matrix).  A caller may not rely on it, and the sentence says what it
     /// waits for.
     Negotiated {
@@ -256,7 +256,7 @@ impl BackendCapabilities {
     /// A backend that has no damage contract repaints the whole rectangle, so it
     /// accepts [`Damage::Full`] and refuses rectangles *by name*: silently painting
     /// everything when the caller asked for a corner is the kind of degradation that
-    /// looks like success, and README.org, Section 9 asks for a clear error instead.
+    /// looks like success, and README.md, Section 9 asks for a clear error instead.
     pub fn check_damage(&self, damage: &Damage) -> Result<(), BackendError> {
         if damage.is_full() {
             return Ok(());

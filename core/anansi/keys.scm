@@ -3,7 +3,7 @@
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; The keymaps and the compiled snapshot (README.org, Sections 5.4 and 7.3; task
+;; The keymaps and the compiled snapshot (README.md, Sections 5.4 and 7.3; task
 ;; M1-03).
 ;;
 ;; A keymap is data: an alist from a canonical key sequence to the name of a

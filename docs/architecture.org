@@ -5,9 +5,9 @@
 #+startup: overview
 
 #+begin_quote
-This is part of the anansi spec, whose entry point is [[file:../README.org][README.org]].  Section
+This is part of the anansi spec, whose entry point is [[file:../README.md][README.md]].  Section
 numbers are stable and are what the source tree cites (a comment that says
-"README.org, Section 5.3" means the IPC subsection, wherever this file is); the
+"README.md, Section 5.3" means the IPC subsection, wherever this file is); the
 documentation map in the README says which file holds which section.
 #+end_quote
 * 2. Invariants
@@ -320,7 +320,11 @@ because both recipes compile the adapter in and name the distribution as
 =ANANSI_CEF=.  =v1.1.14= makes the demo film browse (ADR-090): it visits live
 sites, records a scroll frame by frame on the host's frame clock, and the manual
 embeds a clip per feature -- the film is what the matrix above looks like in a
-window.
+window.  =v1.1.15= adds the chrome to that film and quickens its pace: the tab
+strip walked, M-x's =ui-preset= applying a shape, the frosted glass over a live
+page, a split to the right and the windmove chords across three panes, all
+recorded; and =README.md= replaces =README.org=, with the docs-consistency gate
+reading its Markdown links.
 
 ** 3.6 Engine capability matrix
 

@@ -365,7 +365,7 @@ fn the_m4_invalid_corpus_keeps_its_documented_reasons() {
 #[test]
 fn every_invalid_line_is_rejected_for_its_documented_reason() {
     // The list is in file order and is deliberately explicit: `protocol/fixtures/
-    // README.org` documents one rejection per line, so the two are read side by
+    // README.md` documents one rejection per line, so the two are read side by
     // side, and a line added to the file without a reason here fails the length
     // check instead of being skipped.
     let expected = [

@@ -4,7 +4,7 @@
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 ;; The visit tree: the browser's history as nodes with parent links, and the
-;; cursor a buffer walks through it (README.org, Sections 4.2 and 4.5; task
+;; cursor a buffer walks through it (README.md, Sections 4.2 and 4.5; task
 ;; M1-08).
 ;;
 ;; A visit is one navigation: a node with an id, the id of the visit it was

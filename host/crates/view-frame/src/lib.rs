@@ -3,10 +3,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! The `frame` display backend: anansi where there is no display server (README.org,
+//! The `frame` display backend: anansi where there is no display server (README.md,
 //! Section 3.3; task M6-04, issue #4).
 //!
-//! README.org, Section 3.3 gives the third display path one row -- *"headless engine, CDP
+//! README.md, Section 3.3 gives the third display path one row -- *"headless engine, CDP
 //! screencast or screenshots"* -- one performance word -- *"functional only"* -- and one
 //! purpose: CI, SSH and the fallback.  It is the backend that runs where there is no
 //! compositor to own a window and no GPU surface to import: a build machine, a remote
@@ -279,7 +279,7 @@ impl<S: Surface> ViewBackend for FrameBackend<S> {
     }
 }
 
-/// The frame backend's capability set, as README.org, Section 3.3 defines it.
+/// The frame backend's capability set, as README.md, Section 3.3 defines it.
 #[must_use]
 pub fn capabilities() -> BackendCapabilities {
     BackendCapabilities::declare(capability)
@@ -321,7 +321,7 @@ const OVERLAYS: &str = concat!(
     "an overlay is something drawn above the page in the same window, and this backend ",
     "has no window: its whole surface is a stream of presentation lines, so an overlay ",
     "would need a second stream and a second meaning for the same frame -- the overlay ",
-    "path belongs to the backends that own a window (README.org, Section 3.3)"
+    "path belongs to the backends that own a window (README.md, Section 3.3)"
 );
 
 /// Why a serialised screen cannot present video.
@@ -360,7 +360,7 @@ pub const INPUT_PROTOCOL: &str = concat!(
     "serialised input protocol -- a pointer, wheel, key, text, IME or scroll message from ",
     "the client on the other end of the stream -- and this backend's six input methods are ",
     "that protocol, handed to the engine unchanged so that the engine's hit testing stays ",
-    "authoritative (invariant 3).  It is the answer README.org, Section 3.3 and ADR-034 ",
+    "authoritative (invariant 3).  It is the answer README.md, Section 3.3 and ADR-034 ",
     "give: the serialised input protocol is this backend's way in, and the CDP `Input.*` ",
     "transport of the real body is M6-04's"
 );

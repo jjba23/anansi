@@ -3,7 +3,7 @@
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; One buffer: what the core remembers about a page it is showing (README.org,
+;; One buffer: what the core remembers about a page it is showing (README.md,
 ;; Section 4.2).
 ;;
 ;; Section 4.2 gives the buffer its slots.  M0-07 is the walking skeleton, so

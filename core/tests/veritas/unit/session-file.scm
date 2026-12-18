@@ -1,5 +1,5 @@
 ;; anansi -- a session on disk, spec for `(anansi session-file)' and the
-;; session's restore (README.org, Section 11, task M4-08)
+;; session's restore (README.md, Section 11, task M4-08)
 ;;
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>

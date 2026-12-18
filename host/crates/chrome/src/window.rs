@@ -4,7 +4,7 @@
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 //! The browser window: the frame the core laid out, the chrome, and nothing else
-//! (README.org, Sections 3.3-3.4; ADR-043).
+//! (README.md, Sections 3.3-3.4; ADR-043).
 //!
 //! Until this module existed the chrome backend could build a window, but no process
 //! ever did: `maak demo` printed a mode line and `maak browse` ended when the page

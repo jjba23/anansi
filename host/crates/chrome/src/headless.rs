@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! The headless chrome backend: the test double that replaces GTK (README.org, Section
+//! The headless chrome backend: the test double that replaces GTK (README.md, Section
 //! 3.4; task M0-08).
 //!
 //! Section 3.4's third row is `headless` -- *"tests: deterministic, no display"* -- and

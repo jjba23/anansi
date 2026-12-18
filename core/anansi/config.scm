@@ -3,7 +3,7 @@
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; Read and validate the user's config.scm (README.org, Section 4.4; task
+;; Read and validate the user's config.scm (README.md, Section 4.4; task
 ;; M3-04).
 ;;
 ;; The file is Scheme, but it is not a program with access to the browser: the

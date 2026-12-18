@@ -10,7 +10,7 @@
 //! anything that was borrowed across it is stale.  So the rule is not "handle
 //! the error" but "the error never gets out": every call that can raise goes
 //! through `scm_internal_catch`, and the exception becomes an [`Error::Raised`]
-//! that names the form (README.org, Section 16, rule 3).
+//! that names the form (README.md, Section 16, rule 3).
 //!
 //! The second half of the property is the one that is easy to miss: after a
 //! caught exception the interpreter must be exactly as usable as before.  The
@@ -20,7 +20,7 @@
 //! only checks "no crash" would pass with that bug.
 //!
 //! Guile is global and thread-affine, so this binary has its own `main` and does
-//! everything on one thread (README.org, Section 16, rule 1).
+//! everything on one thread (README.md, Section 16, rule 1).
 
 mod harness;
 

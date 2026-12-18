@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! The Linux platform services of anansi (README.org, Sections 3.5 and 5.1;
+//! The Linux platform services of anansi (README.md, Sections 3.5 and 5.1;
 //! task M0-04).
 //!
 //! This crate is where the tree's OS-specific code is *allowed* to live.  The
@@ -107,7 +107,7 @@ pub use services::{
 /// it: lowercase, hyphenated, and the same token the workspace's member list uses.
 pub const NAME: &str = "anansi-platform-linux";
 
-/// The platform's name, as the platform tier table spells it (README.org,
+/// The platform's name, as the platform tier table spells it (README.md,
 /// Section 3.5).
 pub const PLATFORM: &str = "linux";
 

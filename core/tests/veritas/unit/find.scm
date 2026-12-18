@@ -3,7 +3,7 @@
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; The properties M2-04's value layer is done when it proves (README.org,
+;; The properties M2-04's value layer is done when it proves (README.md,
 ;; Section 3.6).  The commands, the prompt and the messages are the session's and
 ;; are proved in `veritas unit session'; what is proved here is the value they all
 ;; pass around: a search refuses to be built malformed, every derivation keeps the

@@ -3,13 +3,13 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! Where a key goes, decided without asking the core (README.org, Sections 5.1, 5.4
+//! Where a key goes, decided without asking the core (README.md, Sections 5.1, 5.4
 //! and 7.3; task M1-03).
 //!
 //! The core owns the keyboard *grammar* -- which chord means what, in which mode --
 //! and compiles it into a value it hands over once: the snapshot the module
 //! [`snapshot`] decodes, whose `bindings`, `prefixes`, `passthrough`, `mode` and
-//! `leader` are exactly the fields README.org, Section 5.4 gives it.  This crate
+//! `leader` are exactly the fields README.md, Section 5.4 gives it.  This crate
 //! answers Section 5.4's six-row routing table from that value, one chord at a
 //! time, and never evaluates Scheme: a keystroke's whole path is
 //! [`Router::route`], which is a `match` over three enums and a hash lookup.

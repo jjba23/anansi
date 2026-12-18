@@ -31,7 +31,7 @@
 //!
 //! Run directly without `ANANSI_CEF`, or from a build without the
 //! `cef-runtime` feature, this binary prints the named reason and exits
-//! successfully, as README.org, Section 9 asks.  `maak conformance-chromium`
+//! successfully, as README.md, Section 9 asks.  `maak conformance-chromium`
 //! never lets that happen: the task fails before it builds this test when no
 //! pinned distribution is named, because a green CI job that never started a
 //! browser would prove nothing.

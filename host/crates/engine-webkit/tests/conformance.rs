@@ -4,13 +4,13 @@
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 //! The same conformance checks the scripted double and Chromium pass, driven against
-//! a real `WebKitWebView` (README.org, Section 9; task M1-06/M9).
+//! a real `WebKitWebView` (README.md, Section 9; task M1-06/M9).
 //!
 //! `harness = false` because GTK 4 must be initialised on the process's main thread
 //! and libtest runs tests on threads it spawns.  `maak conformance-webkit` runs this
 //! binary with the `webkit-runtime` feature when `webkitgtk-6.0.pc` is on pkg-config's
 //! path, and prints a named skip otherwise.  Run directly without a display, the binary
-//! prints the same named skip and exits successfully (README.org, Section 9).
+//! prints the same named skip and exits successfully (README.md, Section 9).
 
 use std::cell::RefCell;
 use std::io::{Read as _, Write as _};

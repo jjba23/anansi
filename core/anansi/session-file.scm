@@ -4,7 +4,7 @@
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 ;; The session as one file: the tabs, the layouts and the visit cursors, written
-;; atomically with a digest over its text (README.org, Section 11, task M4-08).
+;; atomically with a digest over its text (README.md, Section 11, task M4-08).
 ;;
 ;; `(anansi session)' owns the value and its datum; this module is the envelope
 ;; around it, the same shape the history tree uses: a version, a SHA-256 digest
@@ -88,7 +88,7 @@ spelled.
   (string-append
    ";; anansi session -- version " (number->string %version) ".\n"
    ";;\n"
-   ";; The tabs, their layouts and the visit cursors (README.org, Section 4.5).\n"
+   ";; The tabs, their layouts and the visit cursors (README.md, Section 4.5).\n"
    ";; One s-expression: an envelope with a version, a digest of the session's\n"
    ";; text, and the session.  A reader refuses a file whose digest does not\n"
    ";; match, so a torn write is not restored as a session with a tab missing.\n"

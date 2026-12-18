@@ -4,7 +4,7 @@
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 //! The second engine: WebKit through WebKitGTK 6.0, behind the same contract
-//! Chromium implements (README.org, Section 3.6; task M9-01/M9-02).
+//! Chromium implements (README.md, Section 3.6; task M9-01/M9-02).
 //!
 //! This crate is the engine half of a view for WebKit: it implements
 //! [`anansi_view::Engine`] by driving WebKitGTK's `WebKitWebView` and nothing else --

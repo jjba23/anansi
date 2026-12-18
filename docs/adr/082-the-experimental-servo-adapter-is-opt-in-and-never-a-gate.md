@@ -10,7 +10,7 @@
 
 ## Context
 
-The engine portfolio (README.org Section 1.1) reserves the experimental open-engine
+The engine portfolio (README.md Section 1.1) reserves the experimental open-engine
 slot for Servo: runtime-detected, version-pinned, never a release gate.  Issue #21
 (M12) asks for a Servo adapter through `libservo`, honest about every gap, with the
 adapter removable without touching the browser.

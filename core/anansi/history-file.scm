@@ -4,7 +4,7 @@
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 ;; The visit tree as one file: the versioned s-expression, written atomically and
-;; read with its digest checked (README.org, Sections 4.5 and 11, task M4-02).
+;; read with its digest checked (README.md, Sections 4.5 and 11, task M4-02).
 ;;
 ;; Section 4.5's rule 1 says the canonical form of a tree is a versioned
 ;; adjacency list, and rule 3 says the core is its one writer.  This module is
@@ -143,7 +143,7 @@ writer is the only thing that decides how it is spelled.
   (string-append
    ";; anansi history -- version " (number->string %version) ".\n"
    ";;\n"
-   ";; The visit tree (README.org, Section 4.5).  The file is one s-expression:\n"
+   ";; The visit tree (README.md, Section 4.5).  The file is one s-expression:\n"
    ";; an envelope with a version, a digest of the tree's text, and the tree.\n"
    ";; A reader refuses a file whose digest does not match its text, so a torn\n"
    ";; write is not loaded as a shorter history.\n"

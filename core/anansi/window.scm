@@ -3,7 +3,7 @@
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; One window: a pane showing one buffer (README.org, Section 4.2).
+;; One window: a pane showing one buffer (README.md, Section 4.2).
 ;;
 ;; Section 4.2 gives the window three things -- the buffer it shows, its focus
 ;; and its scroll anchor -- and M1-01 adds a fourth: the engine view the pane is

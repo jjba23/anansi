@@ -13,7 +13,7 @@
 //!
 //! # Why the trait looks like this
 //!
-//! README.org, invariant 2 says the view backend never calls the core to draw, route a
+//! README.md, invariant 2 says the view backend never calls the core to draw, route a
 //! normal keystroke or scroll; invariant 3 says input goes straight to the engine.  The
 //! trait is written so that both are properties of the *signatures*, not of the
 //! discipline of whoever writes a backend:
@@ -30,7 +30,7 @@
 //!
 //! # What this crate's engine is not
 //!
-//! The engine is a process plus an adapter (README.org, Section 6).  This trait is the
+//! The engine is a process plus an adapter (README.md, Section 6).  This trait is the
 //! seam the *view* layer needs and nothing more: navigating, reloading, stopping,
 //! zooming, evaluating script, finding text, giving a view its own proxy context and
 //! reporting events are here because a view cannot be driven without them -- a find is a property of one page in one view, and its
@@ -268,7 +268,7 @@ impl LoadState {
     pub const ALL: [Self; 3] = [Self::Started, Self::Finished, Self::Failed];
 
     /// The state's name on the wire, which is `protocol/schema.json`'s spelling
-    /// (README.org, Section 5.3).
+    /// (README.md, Section 5.3).
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
@@ -289,7 +289,7 @@ impl fmt::Display for LoadState {
 ///
 /// The protocol spells these `foreground` and `background`; the core decides where
 /// the tab lands in its tree, and the disposition only decides whether it becomes
-/// the active tab (README.org, Section 4.6).
+/// the active tab (README.md, Section 4.6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TabDisposition {
     /// The page asked for a tab in front of it, as `target=_blank` does.
@@ -325,7 +325,7 @@ impl fmt::Display for TabDisposition {
 /// # What a request is not
 ///
 /// It carries no regular-expression flag.  No engine's native find takes one -- Chromium's
-/// is literal text, as WebKit's and Servo's are (README.org, Section 3.6) -- so a regular
+/// is literal text, as WebKit's and Servo's are (README.md, Section 3.6) -- so a regular
 /// expression is not something an engine is asked for: a host that must support one
 /// searches with a content script in the page instead, and that decision belongs to the
 /// host, not to the engine's contract (M2-04).
@@ -485,7 +485,7 @@ impl StorageReport {
 /// The transport is all an engine needs to know.  Tor is a SOCKS5 endpoint at a known
 /// address, so the core resolves its Tor context to [`ProxyConfig::Socks5`] before it
 /// crosses this boundary: a rendering engine has no business knowing why a proxy is
-/// there (README.org, Section 3.6).  HTTP and HTTPS proxies are the other two schemes
+/// there (README.md, Section 3.6).  HTTP and HTTPS proxies are the other two schemes
 /// Chromium and WebKit accept.
 ///
 /// The value does not validate its host: the host parses the wire's fields and
@@ -712,7 +712,7 @@ impl RequestRule {
 
 /// Something that happened in a view, for the host to pass to the core.
 ///
-/// The variants are the protocol's view events (README.org, Section 5.3)
+/// The variants are the protocol's view events (README.md, Section 5.3)
 /// and their fields are the schema's, spelled the same way, because the host's whole
 /// job with one of these is to put it in a `view.*` message.  They are events and not
 /// return values: an engine reports them when it learns them, which is not when a
@@ -758,7 +758,7 @@ pub enum ViewEvent {
     ///
     /// The view handle stays valid: a renderer is the engine's process, not the
     /// view's identity, and asking the same view for a document is how a browser
-    /// recovers (README.org, Section 6.5).  A crash is not a load state: the load
+    /// recovers (README.md, Section 6.5).  A crash is not a load state: the load
     /// that was in progress may have ended, but the page on screen did not become
     /// an ordinary failed load, and the core shows a crash page rather than the
     /// error page it builds for one.
@@ -921,7 +921,7 @@ impl std::error::Error for EngineError {}
 /// The rendering half of a view: one engine adapter's side of the seam.
 ///
 /// Every method is a call *into* the engine and returns when the engine has accepted the
-/// call; none of them blocks on the engine's own process (README.org, Section 5.2: engine
+/// call; none of them blocks on the engine's own process (README.md, Section 5.2: engine
 /// control runs on per-engine tasks in the real adapters, and this trait is what those
 /// tasks are driven through).  A test double implements it synchronously, which is what
 /// makes a backend testable without a browser.
@@ -932,7 +932,7 @@ pub trait Engine: fmt::Debug {
     /// The engine's name as the user sees it: `"chromium"`, `"webkit"`, `"mock"`.
     ///
     /// It is what an error message and `--doctor` print, and it is the same vocabulary
-    /// the protocol's `engine` field uses (README.org, Section 1.1).
+    /// the protocol's `engine` field uses (README.md, Section 1.1).
     fn name(&self) -> &'static str;
 
     /// What this engine can do, for the backend to check before it asks.
@@ -1009,7 +1009,7 @@ pub trait Engine: fmt::Debug {
     /// scripts start, replacing any preload set installed for the view before.
     ///
     /// The scripts are the host's compiled `document-start` content rules
-    /// (README.org, Section 3.6's preload row): a mode may need to make a change
+    /// (README.md, Section 3.6's preload row): a mode may need to make a change
     /// before a page's first inline script runs, which an `evaluate` after the load
     /// cannot do.  An empty slice removes the scripts the view was given, which is how
     /// a policy change that drops a `document-start` rule reaches a page already open.

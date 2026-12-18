@@ -5,7 +5,7 @@
 
 //! One Scheme value, as owned Rust data.
 //!
-//! Nothing outside this crate ever holds a Guile value (README.org, Section 16,
+//! Nothing outside this crate ever holds a Guile value (README.md, Section 16,
 //! rule 2): a value that crosses the boundary in the Scheme-to-Rust direction
 //! becomes a [`Value`] before the call returns, and one that crosses in the
 //! other direction is built from a [`Value`].  The conversion is bounded, so a
@@ -19,11 +19,11 @@
 //! - `#f` is a value, not an absence.  It is [`Value::Bool`]`(false)` and
 //!   nothing else is: not `0`, not `'()`, not a missing key.  A bridge that maps
 //!   `#f` onto `None` cannot tell `(key . #f)` from a file that never set `key`,
-//!   which is exactly the bug README.org, Section 16, rule 7 names.
+//!   which is exactly the bug README.md, Section 16, rule 7 names.
 //! - Symbols and strings are different values that may name the same thing.
 //!   Both survive conversion as themselves, and a caller that wants a *name*
 //!   asks for one ([`Runtime::name`](crate::Runtime::name)), which normalises
-//!   either to a `String` (README.org, Section 16, rule 8).
+//!   either to a `String` (README.md, Section 16, rule 8).
 
 /// A Scheme value converted to owned Rust data.
 ///
@@ -103,7 +103,7 @@ impl Value {
     /// The name, when this value is a string or a symbol.
     ///
     /// The two are interchangeable where Scheme expects a name, which is why
-    /// configuration accepts `'mode` and `"mode"` alike (README.org, Section 16,
+    /// configuration accepts `'mode` and `"mode"` alike (README.md, Section 16,
     /// rule 8).
     pub fn as_name(&self) -> Option<&str> {
         match self {

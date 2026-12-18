@@ -5,7 +5,7 @@
 
 ;; A site's sitemap read before its crawl: robots.txt names the sitemaps, a
 ;; sitemap names the pages, and the pages become the outline a crawl of the same
-;; site would have written (README.org, Sections 4.3 and 11, task M6-07).
+;; site would have written (README.md, Sections 4.3 and 11, task M6-07).
 ;;
 ;; *The child reads, the core reads the file.*  Reading a site's sitemap is a
 ;; job like a crawl: the child process the host owns (invariant 14) reads

@@ -4,7 +4,7 @@
 
 This is the public Scheme surface, generated from the running `(anansi api)`
 module: every name it exports and the docstring the live image holds for it
-(README.org, Section 4.9, item 10).  Do not edit it by hand: `maak api-docs`
+(README.md, Section 4.9, item 10).  Do not edit it by hand: `maak api-docs`
 rewrites it, and `maak docs` fails when the file and the live module disagree.
 
 ** =accessibility-tree=

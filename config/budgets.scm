@@ -52,7 +52,7 @@
 ;; budget belongs to the engine tasks and is named in the artifact's gaps.
 ;;
 ;; `tolerance' is the fraction the gate allows over a number; 0.10 is
-;; README.org Section 7.5's ">10% regression fails".
+;; README.md Section 7.5's ">10% regression fails".
 
 ((tolerance . 0.10)
  (recorded-on . "2026-12-15, Void Linux, x86_64, rustc 1.99, Guile 3.0.11, WebKitGTK 2.50.3")

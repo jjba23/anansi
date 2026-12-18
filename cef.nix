@@ -24,7 +24,7 @@
 # of it.
 #
 # The sandbox is CEF's own default and is never turned off here or in the
-# package that links this one (README.org, invariant 7), and the archive is
+# package that links this one (README.md, invariant 7), and the archive is
 # Linux x86-64: a macOS or Windows distribution is M10's and M11's.
 
 { lib

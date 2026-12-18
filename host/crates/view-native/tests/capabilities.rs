@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! The child-view capability profile, pinned (README.org, Section 9: *"every adapter has a
+//! The child-view capability profile, pinned (README.md, Section 9: *"every adapter has a
 //! capability-profile test"*, and Section 3.3 for the set itself).
 //!
 //! The harness in `tests/harness.rs` asserts how the two backends differ; this file asserts
@@ -14,7 +14,7 @@
 use anansi_view::{Capability, RecordingSurface, ViewBackend};
 use anansi_view_native::{NativeBackend, capabilities, capability};
 
-/// What a child view claims, as README.org, Section 3.3 documents it.
+/// What a child view claims, as README.md, Section 3.3 documents it.
 const DOCUMENTED: [(Capability, &str); 8] = [
     (Capability::GpuImport, "no"),
     (Capability::Overlays, "no"),

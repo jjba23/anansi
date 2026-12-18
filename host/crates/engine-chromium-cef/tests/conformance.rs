@@ -27,7 +27,7 @@
 //! # Skip, not pass
 //!
 //! Run directly without `ANANSI_CEF`, this binary prints the named reason and
-//! exits successfully, as README.org, Section 9 asks.  `maak conformance-chromium`
+//! exits successfully, as README.md, Section 9 asks.  `maak conformance-chromium`
 //! does not: it fails with a sentence naming the missing distribution, because the task
 //! is what CI runs, and a green job that never started a browser would prove nothing.  The binary links `libcef`, though, so a machine without the
 //! distribution's libraries cannot reach this `main` at all: the task looks for a

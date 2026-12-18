@@ -5,7 +5,7 @@
 
 //! Two process capabilities the launcher used to reach an OS for itself: making
 //! this process *become* the core, and hearing the session ask it to stop
-//! (README.org, Sections 3.5 and 6.5; task M8-02).
+//! (README.md, Sections 3.5 and 6.5; task M8-02).
 //!
 //! # `exec`: one process, not a wrapper
 //!

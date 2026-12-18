@@ -4,7 +4,7 @@
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 //! The derived index: anansi's trees, written to SQLite so they can be searched
-//! (README.org, Section 4.5; task M4-03).
+//! (README.md, Section 4.5; task M4-03).
 //!
 //! # What this crate is, and what it is not
 //!

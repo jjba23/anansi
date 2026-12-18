@@ -321,7 +321,7 @@ fn exit_code(code: i32) -> ExitCode {
 /// `quit` is a clean end.  A core that closed the socket without quitting is one
 /// that went away, and the host has nothing left to serve: the session is over
 /// and this process did not fail, so it says so on stderr and exits 0 -- the
-/// launcher's policy (README.org, Section 6.5) is what decides whether another
+/// launcher's policy (README.md, Section 6.5) is what decides whether another
 /// core follows.  A core that had to be disconnected for breaking the protocol
 /// is a failure of *this* session and exits non-zero, with the reason named.
 fn ended(served: Served) -> ExitCode {

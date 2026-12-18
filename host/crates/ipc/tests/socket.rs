@@ -1122,7 +1122,7 @@ async fn wait_for_socket(path: &Path) {
 #[tokio::test]
 async fn an_answer_precedes_the_events_it_caused_and_the_events_are_schema_valid() {
     // The order is the property: a core that has not yet been told its `navigate`
-    // was accepted must not be reading the load it caused (README.org, Section
+    // was accepted must not be reading the load it caused (README.md, Section
     // 5.3).  A handler that queued its events before answering would still pass a
     // test that only looked at the set of messages.
     use anansi_ipc::server::Outgoing;

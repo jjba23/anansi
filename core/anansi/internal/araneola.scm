@@ -3,7 +3,7 @@
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; The one wrapper over the araneola modules anansi consumes (README.org,
+;; The one wrapper over the araneola modules anansi consumes (README.md,
 ;; Sections 4.5 and 18; task M4-01).
 ;;
 ;; Section 18's first rule: one wrapper per library, and the rest of the core

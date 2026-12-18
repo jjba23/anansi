@@ -51,7 +51,7 @@
 //! until it ends, and returns.  A host that serves again after a core restart
 //! calls `serve` again with a fresh [`Listener`] or the same one: the listener
 //! already removes a stale socket on bind, so the launcher's restart policy
-//! (README.org, Section 6.5) is a policy decision the host makes, not something
+//! (README.md, Section 6.5) is a policy decision the host makes, not something
 //! this crate decides for it.
 
 use std::fmt;
@@ -139,7 +139,7 @@ impl Server {
     /// [`Server::serve_with_events`], for a host that also acts on core events.
     ///
     /// This is the accepting half of the loop that applies `view.show` and
-    /// `view.focus` (README.org, Section 5.3, M1-01): the core states the layout
+    /// `view.focus` (README.md, Section 5.3, M1-01): the core states the layout
     /// and the focus it owns, and the host is told rather than asked.
     pub async fn serve_with_notifications<H, N>(
         self,
@@ -453,7 +453,7 @@ enum Next {
 ///
 /// The name is an [`EventName`](crate::EventName) and not a string, so a host cannot
 /// queue an event the protocol does not have; the payload is the event's own fields,
-/// which sit at the top level of the line beside `event` (README.org, Section 5.3).
+/// which sit at the top level of the line beside `event` (README.md, Section 5.3).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Outgoing {
     /// Which event this is.
@@ -476,7 +476,7 @@ impl Outgoing {
 /// of them is an error: the core quitting, the core dying and a core that broke
 /// the protocol badly enough to be disconnected all leave the host with its
 /// window and its views, and the launcher's restart policy decides what happens
-/// next (README.org, Section 6.5).
+/// next (README.md, Section 6.5).
 #[derive(Debug)]
 pub enum Served {
     /// The core asked to quit and its answer was written before the socket closed.

@@ -6,7 +6,7 @@
 //! Bounded walks: a list, alist or vector is refused, never truncated or walked
 //! forever.
 //!
-//! Configuration is user input (README.org, Section 16, rule 6), and two things
+//! Configuration is user input (README.md, Section 16, rule 6), and two things
 //! in Scheme have no natural end: a list longer than the machine can convert,
 //! and a list that points back at itself.  `(set-cdr! (cddr x) x)` builds the
 //! second one in one line, and a boundary that walks it hangs the process -- on
@@ -20,7 +20,7 @@
 //! like a configuration that was read.
 //!
 //! Guile is global and thread-affine, so this binary has its own `main` and does
-//! everything on one thread (README.org, Section 16, rule 1).
+//! everything on one thread (README.md, Section 16, rule 1).
 
 mod harness;
 

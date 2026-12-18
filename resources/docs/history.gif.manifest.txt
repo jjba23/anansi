@@ -1,16 +1,16 @@
 anansi demo gif
 ================
 output: resources/docs/history.gif
-sha256: 8435dd50f888d743ad6382cecbdfedfaa8e9f43ac4f3eb80fe3d3de8ec918f7a
-bytes: 66803
+sha256: 39cf0f9e9af6d31d7cc9f99de750ccb839e353a43c4fb571db669e0e765e6ef2
+bytes: 66653
 format: gif
 cut: feature history
 scenes: 1
-captured: 29 of 29 (selected: visit-tree)
-duration-seconds: 1.8
+captured: 40 of 40 (selected: visit-tree)
+duration-seconds: 1.3
 speed: 30 fps motion frames
 film:
-  scene 01  the visit tree, across three sites (1.8s)
+  scene 01  the visit tree, across three sites (1.3s)
   (frames are kept under reports/doc-gifs)
 engine: chromium
 frame-rate: 12
@@ -20,10 +20,10 @@ window: 1280x1080+0,0
 display: :160
 network: live pages: https://news.ycombinator.com/ https://en.wikipedia.org/wiki/Guile_(programming_language) https://srfi.schemers.org/ https://guix.gnu.org/ https://example.org/
 script: scripts/demo-gif.scm
-script-sha256: cb533c3771d5bfeaa801313c000c22636f25bd694195219eef69bb3e96715fda
+script-sha256: cb936401d8a06e77e746ccb11ac6dd4d867f94f547e36cccc6f2e7f8dd2cd9de
 config: reports/doc-gifs/config.scm
 config-sha256: 4ae7423f4adda0bac96a040af4fe2c6f130d20f91dd8e2fc7c0f84db9c545ecb
-git-commit: c392e98b1865603d4e2808d6266cd7f738780834
+git-commit: bf343303eea8a3a9996bb0fb05def027ef3134e1
 
 git-status: dirty
 tools:

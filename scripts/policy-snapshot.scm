@@ -5,7 +5,7 @@
 
 ;; The core's half of M1-03, made visible.
 ;;
-;; README.org Section 5.4 says the core owns keymaps and pushes a *compiled
+;; README.md Section 5.4 says the core owns keymaps and pushes a *compiled
 ;; snapshot* on every change, and Section 7.3 says the host executes that snapshot
 ;; per key and never evaluates Scheme.  This program prints the snapshot for one
 ;; key scheme as the JSON the host decodes:

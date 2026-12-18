@@ -4,7 +4,7 @@
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 //! The chrome as one value: rows of text and spans that a backend draws
-//! (README.org, Section 3.4; task M0-08).
+//! (README.md, Section 3.4; task M0-08).
 //!
 //! Section 3.4 is the whole design of this crate in two sentences: *"Chrome is not a
 //! toolkit.  It is a declarative tree from the core [...].  A `ChromeBackend` draws
@@ -63,7 +63,7 @@
 //!
 //! # What is never in this crate
 //!
-//! *No browser policy.*  README.org, Section 5.1 says the chrome modules "must never draw
+//! *No browser policy.*  README.md, Section 5.1 says the chrome modules "must never draw
 //! page content, or decide which tab is current".  There is no buffer, tab, mode,
 //! command, history, prompt or engine type here, no engine call, no Guile, no HTML, CSS
 //! or pixel handling, no network, and no file I/O.  Even a key is translated, not

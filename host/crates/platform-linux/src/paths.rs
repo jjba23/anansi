@@ -4,9 +4,9 @@
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 //! The four directories anansi keeps, resolved the way the XDG base-directory
-//! rules describe them (README.org, Sections 3.5, 4.4 and 5.3; task M0-04).
+//! rules describe them (README.md, Sections 3.5, 4.4 and 5.3; task M0-04).
 //!
-//! Paths are a *capability*, not a guess (README.org, Section 4.4).  Neither the
+//! Paths are a *capability*, not a guess (README.md, Section 4.4).  Neither the
 //! core nor the host contains a `/usr/share` literal or a home-directory rule of
 //! its own: they are handed directories by this module, which is the only place in
 //! the tree where "where does this OS put a config file" is asked and answered.
@@ -76,7 +76,7 @@ use std::path::{Path, PathBuf};
 
 // The one OS-specific import in this crate: a directory mode is a POSIX call, and
 // `std` only offers it per platform.  It is used by `Paths::create` and by nothing
-// else, so no caller of this crate ever names a Unix type (README.org, Section
+// else, so no caller of this crate ever names a Unix type (README.md, Section
 // 5.1: a platform module must not leak OS types upward).
 use std::os::unix::fs::PermissionsExt as _;
 

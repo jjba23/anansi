@@ -4,7 +4,7 @@
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 ;; A download's state in the core: what the host reported, in a shape the *Downloads*
-;; buffer and the echo area can draw (README.org, Sections 4.7 and 5.2; task M4-09).
+;; buffer and the echo area can draw (README.md, Sections 4.7 and 5.2; task M4-09).
 ;;
 ;; The *work* is not here.  A download is a file the engine writes, under a name and a
 ;; directory the host chose; the core never resolves a path, opens a file or spawns a

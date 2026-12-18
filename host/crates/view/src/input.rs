@@ -5,7 +5,7 @@
 
 //! The input a backend forwards to its engine.
 //!
-//! README.org, invariant 3 is the rule this module makes structural: *"Input has a
+//! README.md, invariant 3 is the rule this module makes structural: *"Input has a
 //! fast path.  Pointer, wheel, text, IME and unbound keys go from the view backend to
 //! the engine directly."*  So the vocabulary here is the engine's, not the browser's:
 //! there is no keymap, no mode, no binding, no "current buffer" and no command.  A

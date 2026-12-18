@@ -1,5 +1,5 @@
 ;; anansi -- the docs consistency gate, spec for `scripts/docs-consistency.scm'
-;; (README.org, Section 11; issue #46)
+;; (README.md, Section 11; issue #46)
 ;;
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -75,6 +75,15 @@
 
 (define (append-to-file! path text)
   (write-file-text path (string-append (copy-file-text path) text)))
+
+;; Replace the fixture's symlink at RELATIVE with a writable copy, so a test can
+;; edit a top-level file the fixture otherwise shares with the checkout it was
+;; built from.
+(define (localize! fixture relative)
+  (let ((path (string-append fixture "/" relative))
+        (text (copy-file-text (string-append fixture "/" relative))))
+    (system* "rm" "-f" path)
+    (write-file-text path text)))
 
 (define (drop-lines-with text needle)
   (string-join
@@ -186,6 +195,34 @@
             "docs/glossary.org: link [[file:no-such-file.org]] points at "
             "docs/no-such-file.org, which is not in the tree")
            "the finding names the file, the link and its resolved target"))))
+
+    (test "a broken Markdown link is refused"
+      (with-gate-fixture
+        (lambda (fixture)
+          (localize! fixture "README.md")
+          (append-to-file! (string-append fixture "/README.md")
+                           "\nSee [the missing page](docs/no-such-page.org).\n"))
+        (lambda (result)
+          (assert-equal #:expect 1 #:got (car result)
+            #:name "a broken link in the README fails the gate")
+          (assert-mentions
+           (cdr result)
+           (string-append
+            "README.md: link (docs/no-such-page.org) points at "
+            "docs/no-such-page.org, which is not in the tree")
+           "the finding names the file, the link and its resolved target"))))
+
+    (test "an external Markdown link is somebody else's to keep"
+      (with-gate-fixture
+        (lambda (fixture)
+          (localize! fixture "README.md")
+          (append-to-file! (string-append fixture "/README.md")
+                           (string-append
+                            "\nSee [the site](https://example.org/nowhere) and"
+                            " [an anchor](#status).\n")))
+        (lambda (result)
+          (assert-equal #:expect 0 #:got (car result)
+            #:name "a URL and a bare anchor are not tree links"))))
 
     (test "an ADR number with no record and no documented gap is refused"
       (with-gate-fixture

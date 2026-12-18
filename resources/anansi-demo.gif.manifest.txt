@@ -1,28 +1,34 @@
 anansi demo gif
 ================
 output: resources/anansi-demo.gif
-sha256: 9e6d37eeef2c1b983e72b2a8217849d0bfdd5772b46ab661853f2f1443eb97a9
-bytes: 1919380
+sha256: 285ebe88f2922e9cec2329bcbe97a63a3301b72a9a63e38ce736c5d6156c303e
+bytes: 2511183
 format: gif
 cut: short
-scenes: 13
-captured: 29 of 29
-duration-seconds: 25.3
+scenes: 19
+captured: 40 of 40
+duration-seconds: 35.9
 speed: 30 fps motion frames
 film:
-  scene 01  the start page (1.8s)
-  scene 02  news.ycombinator.com, fetched live (2.2s)
-  scene 03  scrolling a real page on the host's frame clock (2.1s), 63 frames
-  scene 04  right click on a real page: links at the pointer (1.9s)
-  scene 05  Wikipedia, in a child tab (2.2s)
-  scene 06  reader mode: the article, quiet (2.2s)
-  scene 07  which-key: what C-x leads to (1.4s)
-  scene 08  M-x, every command (1.2s)
-  scene 09  the config file (1.8s)
-  scene 10  independent: live page in the bottom pane, gold accent (2.2s)
-  scene 11  the config reloaded: light theme, strip left (2.0s)
-  scene 12  right click, emacs style: the Vertico prompt (1.9s)
-  scene 13  M-x devtools: Chrome DevTools for the page (2.4s)
+  scene 01  the start page: the chrome at rest (1.6s)
+  scene 02  news.ycombinator.com, fetched live (1.4s)
+  scene 03  the wheel glides a live page down (2.1s), 63 frames
+  scene 04  right click on a live page: the pointer menu (1.6s)
+  scene 05  Wikipedia, in a child tab (1.4s)
+  scene 06  reader mode: the article, quiet (1.6s)
+  scene 07  C-x t o: walking the strip, page by page (2.4s), 72 frames
+  scene 08  which-key: what C-x leads to (1.4s)
+  scene 09  M-x: every command, with its preview (2.0s)
+  scene 10  M-x ui-preset: the shapes the session offers (2.2s)
+  scene 11  emacs-vertical: tabs down the left, inverse mode line (2.2s)
+  scene 12  chrome-glass: browser chrome, frosted surfaces (2.2s)
+  scene 13  frosted glass at 50%: the page shows through the menu (2.0s)
+  scene 14  C-x 2: one buffer in two panes (1.6s)
+  scene 15  independent: a live page in the second pane, gold accent (1.8s)
+  scene 16  C-x 3: a split to the right (1.6s)
+  scene 17  S-arrows: windmove walks the three panes (3.0s), 90 frames
+  scene 18  the config reloaded: light theme, glass, browser chrome (1.8s)
+  scene 19  M-x devtools: Chrome DevTools for the page (2.0s)
   (frames are kept under reports/demo-gif)
 engine: chromium
 frame-rate: 12
@@ -32,10 +38,10 @@ window: 1280x1080+0,0
 display: :160
 network: live pages: https://news.ycombinator.com/ https://en.wikipedia.org/wiki/Guile_(programming_language) https://srfi.schemers.org/ https://guix.gnu.org/ https://example.org/
 script: scripts/demo-gif.scm
-script-sha256: cb533c3771d5bfeaa801313c000c22636f25bd694195219eef69bb3e96715fda
+script-sha256: cb936401d8a06e77e746ccb11ac6dd4d867f94f547e36cccc6f2e7f8dd2cd9de
 config: reports/demo-gif/config.scm
 config-sha256: 4ae7423f4adda0bac96a040af4fe2c6f130d20f91dd8e2fc7c0f84db9c545ecb
-git-commit: c392e98b1865603d4e2808d6266cd7f738780834
+git-commit: bf343303eea8a3a9996bb0fb05def027ef3134e1
 
 git-status: dirty
 tools:

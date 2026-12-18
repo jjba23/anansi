@@ -5,7 +5,7 @@
 
 ;; The spec of the value M0-07 asks for: a buffer as an id, a URL, a title, a
 ;; load state, an engine, its own variables and a reserved visit cursor
-;; (README.org, Section 4.2).
+;; (README.md, Section 4.2).
 ;;
 ;; Every property here is about a value, so this file needs no socket, no thread
 ;; and no fixture: a buffer that cannot be built and looked at in three lines is

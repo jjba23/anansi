@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! `maak demo`, asserted (README.org, Sections 1.2 and 11; tasks M0-02, M0-07, M1-06).
+//! `maak demo`, asserted (README.md, Sections 1.2 and 11; tasks M0-02, M0-07, M1-06).
 //!
 //! The demo is the whole pipeline in one process tree: the real launcher starts the
 //! real host and the real core, the host attaches a real view to a real display

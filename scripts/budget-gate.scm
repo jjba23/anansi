@@ -8,7 +8,7 @@
 ;; turns it into a gate.  It reads the artifact and the baseline in
 ;; =config/budgets.scm=, compares every scenario *separately*, and fails when one
 ;; of them is more than the baseline plus its tolerance -- 10% by default, the
-;; number README.org Section 7.5 sets.  A regression names the scenario, the
+;; number README.md Section 7.5 sets.  A regression names the scenario, the
 ;; number it measured, the number the baseline allows and the factor.
 ;;
 ;; Three suites live in the baseline and stay apart: =scenarios= is the

@@ -3,7 +3,7 @@
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; A live Scheme prompt into the running browser (README.org, Section 4.8; task
+;; A live Scheme prompt into the running browser (README.md, Section 4.8; task
 ;; M3-07).
 ;;
 ;; Section 4.8 asks for four things, and each one is a decision this module makes
@@ -84,7 +84,7 @@ and this module appends nothing of its own."
 ;; milliseconds.  It is the price of the round-trip budget: the loop sleeps in
 ;; `poll' until either the host says something or this interval passes, so a form
 ;; waits at most one interval for the loop.  One millisecond keeps a round trip
-;; well inside the 5 ms budget of README.org, Section 7.6, and costs a syscall per
+;; well inside the 5 ms budget of README.md, Section 7.6, and costs a syscall per
 ;; millisecond only while somebody has asked for a REPL.
 (define %tick-milliseconds
   1)

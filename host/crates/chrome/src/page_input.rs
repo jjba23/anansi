@@ -5,7 +5,7 @@
 
 //! The page's input, from the window process to the host's engine.
 //!
-//! README.org, invariant 3 is the rule this module makes structural: *"Input has a
+//! README.md, invariant 3 is the rule this module makes structural: *"Input has a
 //! fast path.  Pointer, wheel, text, IME and unbound keys go from the view backend to
 //! the engine directly."*  The window is that backend for a windowed session (ADR-043),
 //! so what it sees on the page area is a [`PageInput`]: the view the event is for and

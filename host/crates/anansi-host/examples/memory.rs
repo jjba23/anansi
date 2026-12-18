@@ -25,7 +25,7 @@
 //! The harness fails when suspending does not release memory.  A *small* release
 //! is not rounded up: the measured number and the difference are in the artifact,
 //! and the check is that the suspended tree is smaller by at least one MiB.  A
-//! machine without `ANANSI_CEF` gets a named skip, as README.org Section 9 asks;
+//! machine without `ANANSI_CEF` gets a named skip, as README.md Section 9 asks;
 //! `maak bench-memory` supplies the distribution and builds the host this harness
 //! starts.
 //!

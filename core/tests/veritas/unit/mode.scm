@@ -3,7 +3,7 @@
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; The spec of M3-01's value half (README.org, Section 4.2; task M3-01).
+;; The spec of M3-01's value half (README.md, Section 4.2; task M3-01).
 ;;
 ;; The task's *done when* is one sentence: "two modes claiming one key resolve by
 ;; priority and the conflict is reported".  That sentence is two claims, and each

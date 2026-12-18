@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! The engine conformance suite (README.org, Section 9; task M1-06).
+//! The engine conformance suite (README.md, Section 9; task M1-06).
 //!
 //! Section 9's table has one row for this: *"engine conformance | navigate, evaluate,
 //! events, input, find, download per engine | scripted scenarios"*, and two principles
@@ -77,7 +77,7 @@ use anansi_view::{
 /// What one find should report on the scenario's page.
 ///
 /// The count is the *driver's*, never the suite's: a conformance suite has no HTML and no
-/// parser (README.org, Section 9 forbids giving it one), so it cannot count a page it has
+/// parser (README.md, Section 9 forbids giving it one), so it cannot count a page it has
 /// never seen.  The driver that knows the page says how many matches its text has, and the
 /// check compares the engine's own count against that.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -173,7 +173,7 @@ impl Scenario {
 /// [`Driver::engine`] hands out a *handle*: a suite run attaches its own views and
 /// drives them, so two calls may or may not reach the same underlying engine, and
 /// nothing here depends on which.  (The scripted double shares state between handles
-/// on purpose -- README.org, Section 3.1 has the control plane and the render plane
+/// on purpose -- README.md, Section 3.1 has the control plane and the render plane
 /// both needing the engine -- and a real adapter would too.)
 pub trait Driver {
     /// The engine's name, as [`Engine::name`] and a report spell it: `"mock"`,
@@ -643,7 +643,7 @@ fn load(driver: &dyn Driver, scenario: &Scenario) -> Outcome {
 fn load_failure(driver: &dyn Driver) -> Outcome {
     let Some(url) = driver.unloadable() else {
         return Outcome::Skip(
-            "the driver names no URL its engine cannot load, and inventing one for a real browser would be testing DNS (README.org, Section 9)"
+            "the driver names no URL its engine cannot load, and inventing one for a real browser would be testing DNS (README.md, Section 9)"
                 .to_owned(),
         );
     };
@@ -911,7 +911,7 @@ fn input(driver: &dyn Driver) -> Outcome {
 fn frames(driver: &dyn Driver) -> Outcome {
     if !driver.capabilities().supports(EngineCapability::Frames) {
         return Outcome::Skip(
-            "this engine presents into a live surface and hands no frame over, so there is no frame to measure (README.org, Section 3.3)"
+            "this engine presents into a live surface and hands no frame over, so there is no frame to measure (README.md, Section 3.3)"
                 .to_owned(),
         );
     }
@@ -998,7 +998,7 @@ fn find_report(
 fn find(driver: &dyn Driver, scenario: &Scenario) -> Outcome {
     let Some(want) = &scenario.find else {
         return Outcome::Skip(
-            "the driver names no find scenario, and a suite that counted a page it has never seen would be checking its own invention (README.org, Section 9)"
+            "the driver names no find scenario, and a suite that counted a page it has never seen would be checking its own invention (README.md, Section 9)"
                 .to_owned(),
         );
     };
@@ -1210,7 +1210,7 @@ fn unknown_view(driver: &dyn Driver) -> Outcome {
 fn missing_capability(driver: &dyn Driver) -> Outcome {
     let Some(mut engine) = driver.without(EngineCapability::ForwardedInput) else {
         return Outcome::Skip(
-            "the driver cannot build this engine without a capability, which only a scripted double can do on purpose (README.org, Section 9)"
+            "the driver cannot build this engine without a capability, which only a scripted double can do on purpose (README.md, Section 9)"
                 .to_owned(),
         );
     };

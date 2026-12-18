@@ -3,7 +3,7 @@
 - Status: accepted
 - Date: 2026-12-18
 - Milestone: documentation (the demo film; follows ADR-070)
-- Related: ADR-070 (the film drives either engine), ADR-026 (the release ritual), README.org Section 1 (the film is the first thing a reader sees)
+- Related: ADR-070 (the film drives either engine), ADR-026 (the release ritual), README.md Section 1 (the film is the first thing a reader sees)
 
 ## Context
 
@@ -81,7 +81,7 @@ feature's id and its scenes are one command away.  `ANANSI_FILM_FEATURE`,
 `ANANSI_FILM_SCENES` and `ANANSI_FILM_FORMAT` are the same choices for a `maak`
 task, which takes no arguments of its own.
 
-**The README shows the video.**  The figure at the top of `README.org` embeds
+**The README shows the video.**  The figure at the top of `README.md` embeds
 `resources/anansi-demo.mp4` (an HTML `<video>` with `controls`, `muted` and
 `playsinline`, in a `#+begin_html` block) and links the short GIF beside it, so a
 reader who cannot play the video still has the loop and both files are reachable.

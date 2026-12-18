@@ -1,24 +1,27 @@
 anansi demo gif
 ================
 output: resources/docs/web.gif
-sha256: ddb785535947e61327b91cd75561aea16b2bd5720cac525eaa7ef0f120bdae74
-bytes: 1099352
+sha256: d378794af6fb483faf8327694cc9b2e9cb1d6b5ab3c74b6214b0bdd10f362cf8
+bytes: 1464123
 format: gif
 cut: feature web
-scenes: 9
-captured: 29 of 29 (selected: web-news, web-scroll, web-wiki, web-find, web-zoom, web-reader, web-srfi, visit-tree, independent)
-duration-seconds: 18.1
+scenes: 12
+captured: 40 of 40 (selected: web-news, web-scroll, context-menu, web-wiki, web-find, web-zoom, web-reader, web-srfi, visit-tree, tabs-cycle, tab-new, independent)
+duration-seconds: 19.2
 speed: 30 fps motion frames
 film:
-  scene 01  news.ycombinator.com, fetched live (2.2s)
-  scene 02  scrolling a real page on the host's frame clock (2.1s), 63 frames
-  scene 03  Wikipedia, in a child tab (2.2s)
-  scene 04  find in page: "Lisp", counted by the engine (1.8s)
-  scene 05  zoom, 160% on a real article (1.6s)
-  scene 06  reader mode: the article, quiet (2.2s)
-  scene 07  srfi.schemers.org, a third site (2.0s)
-  scene 08  the visit tree, across three sites (1.8s)
-  scene 09  independent: live page in the bottom pane, gold accent (2.2s)
+  scene 01  news.ycombinator.com, fetched live (1.4s)
+  scene 02  the wheel glides a live page down (2.1s), 63 frames
+  scene 03  right click on a live page: the pointer menu (1.6s)
+  scene 04  Wikipedia, in a child tab (1.4s)
+  scene 05  find in page: "Lisp", counted by the engine (1.4s)
+  scene 06  zoom: 160% on a real article (1.2s)
+  scene 07  reader mode: the article, quiet (1.6s)
+  scene 08  srfi.schemers.org, a third site (1.4s)
+  scene 09  the visit tree, across three sites (1.3s)
+  scene 10  C-x t o: walking the strip, page by page (2.4s), 72 frames
+  scene 11  M-x tab-new: a live site in a tab of its own (1.6s)
+  scene 12  independent: a live page in the second pane, gold accent (1.8s)
   (frames are kept under reports/doc-gifs)
 engine: chromium
 frame-rate: 12
@@ -28,10 +31,10 @@ window: 1280x1080+0,0
 display: :160
 network: live pages: https://news.ycombinator.com/ https://en.wikipedia.org/wiki/Guile_(programming_language) https://srfi.schemers.org/ https://guix.gnu.org/ https://example.org/
 script: scripts/demo-gif.scm
-script-sha256: cb533c3771d5bfeaa801313c000c22636f25bd694195219eef69bb3e96715fda
+script-sha256: cb936401d8a06e77e746ccb11ac6dd4d867f94f547e36cccc6f2e7f8dd2cd9de
 config: reports/doc-gifs/config.scm
 config-sha256: 4ae7423f4adda0bac96a040af4fe2c6f130d20f91dd8e2fc7c0f84db9c545ecb
-git-commit: c392e98b1865603d4e2808d6266cd7f738780834
+git-commit: bf343303eea8a3a9996bb0fb05def027ef3134e1
 
 git-status: dirty
 tools:

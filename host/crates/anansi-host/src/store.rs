@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! The host's half of the derived index (README.org, Section 4.5; task M4-03).
+//! The host's half of the derived index (README.md, Section 4.5; task M4-03).
 //!
 //! The core owns the trees; the host owns the SQLite index derived from them.
 //! `docs/core.org` Section 4.5 rule 3 makes the division precise: the core writes

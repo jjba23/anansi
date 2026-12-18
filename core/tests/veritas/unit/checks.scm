@@ -1,5 +1,5 @@
 ;; anansi -- what a link check found, spec for `(anansi checks)' and the
-;; wrapper's reading (README.org, Section 11, task M4-07)
+;; wrapper's reading (README.md, Section 11, task M4-07)
 ;;
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>

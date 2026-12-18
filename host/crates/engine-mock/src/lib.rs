@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! The scripted engine: a test double, and only that (README.org, Section 9; task M0-05).
+//! The scripted engine: a test double, and only that (README.md, Section 9; task M0-05).
 //!
 //! anansi's display contract ([`anansi_view`]) has an engine half, and a display
 //! backend is untestable without an engine.  This crate is that engine, in process, in
@@ -14,25 +14,25 @@
 //!
 //! # What it must never become
 //!
-//! README.org, Section 9: *"The fake renderer is a test double with scripted
+//! README.md, Section 9: *"The fake renderer is a test double with scripted
 //! URL/title/events; it never grows an HTML parser."*  So: no HTML, no CSS, no layout, no
 //! rendering, no network, no DNS, no clock, no thread, no filesystem, no environment, no
 //! `unsafe`.  A URL the script does not know is not fetched -- it fails, with the sentence
 //! that says the script had nothing to say.  Its frames carry no pixels because it draws
 //! nothing (see [`Frame`]): a frame is a size and a serial, which is what a backend's
 //! frame path actually consumes.  Every one of those is also why the protocol calls the
-//! mock an engine rather than a test switch (README.org, Section 1.1): a test drives the
+//! mock an engine rather than a test switch (README.md, Section 1.1): a test drives the
 //! same messages a real engine drives.
 //!
 //! # Two handles, one engine
 //!
 //! A view's engine is moved into a backend and never handed back, while the *host's*
-//! control plane still has to navigate and reload it (README.org, Section 3.1: engine
+//! control plane still has to navigate and reload it (README.md, Section 3.1: engine
 //! commands travel on the control plane, not the render/input plane).  So a [`MockEngine`] is a
 //! handle: cloning it gives a second handle to the same engine, one goes into the backend
 //! and one stays with the test, which navigates and then reads [`MockEngine::record`] to
 //! see what arrived.  The shared state is an `Rc<RefCell<…>>` and not an `Arc<Mutex<…>>`
-//! because nothing in this tree puts a view backend on another thread (README.org,
+//! because nothing in this tree puts a view backend on another thread (README.md,
 //! Section 5.2 puts engine control on tasks, not the backend).
 //!
 //! # Its capability set
@@ -48,7 +48,7 @@
 //! # What it can search, and what that costs
 //!
 //! A find is a property of a page (M2-04), and the double's page is the *title* its script
-//! gave the URL: it has no body, no DOM and no HTML parser (README.org, Section 9), so the
+//! gave the URL: it has no body, no DOM and no HTML parser (README.md, Section 9), so the
 //! count is the number of non-overlapping occurrences of the query in that title,
 //! ASCII-case-insensitively unless the search distinguishes case.  A test that wants
 //! seventeen matches scripts a title with seventeen in it, and a test that wants a real
@@ -76,7 +76,7 @@ pub use record::{Input, Received, Record};
 pub use script::{LoadOutcome, Page, Script, load_state};
 
 /// The engine's name as [`Engine::name`] and a report spell it, which is also the
-/// protocol's `engine` field value for the double (README.org, Section 1.1).
+/// protocol's `engine` field value for the double (README.md, Section 1.1).
 pub const NAME: &str = "mock";
 
 /// The mock engine: a handle to one scripted double.
@@ -280,7 +280,7 @@ impl State {
     ///
     /// A view that has not navigated is on no page, so it has no text and a find in it
     /// matches nothing.  A scripted failure is a page with an empty title, which is the
-    /// same answer for the same reason: the double has nothing else to offer (README.org,
+    /// same answer for the same reason: the double has nothing else to offer (README.md,
     /// Section 9).
     fn page_title(&self, view: ViewId) -> String {
         self.views
@@ -811,7 +811,7 @@ impl Engine for MockEngine {
             Some(answer) => Ok(answer.to_owned()),
             None => Err(EngineError::Refused {
                 reason: format!(
-                    "the mock's script has no answer for {script:?}: it is a test double and answers only what it was scripted to (README.org, Section 9)"
+                    "the mock's script has no answer for {script:?}: it is a test double and answers only what it was scripted to (README.md, Section 9)"
                 ),
             }),
         }
@@ -1059,7 +1059,7 @@ fn search(known: &mut KnownView, request: &FindRequest, title: &str) -> (u32, u3
 /// unless `match_case` is on.
 ///
 /// ASCII folding and not Unicode's: the double is a test double, and a test that needs a
-/// page's real casing rules runs a real engine (README.org, Section 9).  Folding ASCII is
+/// page's real casing rules runs a real engine (README.md, Section 9).  Folding ASCII is
 /// also what keeps the byte offsets of the scan valid, since it maps one ASCII byte to one
 /// ASCII byte and leaves every other byte alone.
 fn occurrences(haystack: &str, needle: &str, match_case: bool) -> u32 {
@@ -1087,26 +1087,26 @@ fn occurrences(haystack: &str, needle: &str, match_case: bool) -> u32 {
 /// not wonder whether the browser tried to reach the network.
 fn unscripted(url: &str) -> String {
     format!(
-        "the mock's script has no page for {url}: it replays a scenario and has no network (README.org, Section 9)"
+        "the mock's script has no page for {url}: it replays a scenario and has no network (README.md, Section 9)"
     )
 }
 
 /// Why the double plays no video.
 const VIDEO: &str = concat!(
     "the scripted double renders nothing, so it plays no video: it replays URL, title and ",
-    "load events (README.org, Section 9), and claiming video would let a negotiation test ",
+    "load events (README.md, Section 9), and claiming video would let a negotiation test ",
     "believe a video path had been proved"
 );
 
 /// Why the double exports no accessibility tree.
 const ACCESSIBILITY_TREE: &str = concat!(
     "the scripted double has no page, so it has no tree to describe: an accessibility tree ",
-    "comes from a real renderer (README.org, Section 3.6), and a scripted one would be a ",
+    "comes from a real renderer (README.md, Section 3.6), and a scripted one would be a ",
     "test double describing its own script"
 );
 
 /// Why a capability taken away by [`without`] is absent.
 const REMOVED: &str = concat!(
     "the double was built without this capability on purpose, so that a test can drive the ",
-    "path where an engine cannot do what a view was asked for (README.org, invariant 6)"
+    "path where an engine cannot do what a view was asked for (README.md, invariant 6)"
 );

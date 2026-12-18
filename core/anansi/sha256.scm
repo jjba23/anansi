@@ -3,7 +3,7 @@
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; SHA-256, in Scheme, for the one thing the core needs a digest for (README.org,
+;; SHA-256, in Scheme, for the one thing the core needs a digest for (README.md,
 ;; Section 11, task M4-02).
 ;;
 ;; The history file is written atomically -- a temporary file and a rename -- so a

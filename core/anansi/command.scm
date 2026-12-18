@@ -4,7 +4,7 @@
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 ;; The command registry: every user-visible behaviour, named and documented
-;; (README.org, Sections 4.2 and 4.9).
+;; (README.md, Sections 4.2 and 4.9).
 ;;
 ;; A command is four things -- a name, an argument spec, a docstring and an
 ;; implementation -- and one registry powers `M-x`, completion, `describe-*` and

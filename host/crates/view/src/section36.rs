@@ -1,4 +1,4 @@
-// anansi-view -- the rows of README.org Section 3.6's capability matrix.
+// anansi-view -- the rows of README.md Section 3.6's capability matrix.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>

@@ -6,7 +6,7 @@
 
 # The workspace is the host side alone.  The Guile core in `core/` is not a
 # crate and is never built by cargo: it is a Guile 3 package that the host
-# launches as its own process (README.org, Section 3.2).  `protocol/` is data
+# launches as its own process (README.md, Section 3.2).  `protocol/` is data
 # both sides read, so it is not a crate either.
 #
 # Crates are found by the glob below rather than listed one by one: a milestone
@@ -21,6 +21,13 @@ members = ["host/crates/*"]
 # The version of this checkout, and the only one: the git tag says it too, and a
 # test compares the two rather than keeping a second copy.  The tree is still
 # experimenting, so every number here but 1.0.0 is an experimental snapshot --
+# 1.1.15 shows the browser's chrome in the film and quickens its pace
+# (ADR-090's update): forty scenes, nineteen in the short cut, with the tab
+# strip walked, M-x `ui-preset` applying `emacs-vertical` and `chrome-glass`,
+# the frosted glass over a live page and the windmove chords walking three
+# panes, all recorded; the film proves its own typing before it presses Return;
+# and README.org becomes README.md.
+#
 # 1.1.14 makes the demo film visit live sites and move (ADR-090): the long
 # film browses real pages -- Hacker News, a Wikipedia article, SRFI and
 # guix.gnu.org -- with a scroll recorded frame by frame on the host's frame
@@ -312,7 +319,7 @@ members = ["host/crates/*"]
 # view has its own request context and proxy, and block, upgrade and redirect
 # rules are applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-version = "1.1.14"
+version = "1.1.15"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"
@@ -345,7 +352,7 @@ url = "2"
 # adapter installs the same `aws-lc-rs` one Servo's own embedder example does.
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
 
-# The IPC transport is async because the host's IPC server is (README.org,
+# The IPC transport is async because the host's IPC server is (README.md,
 # Section 5.2): a request waits with a deadline instead of blocking a thread, and
 # a view backend's events can be handed in from another task.  The features are
 # named here rather than per crate so that two crates cannot compile two

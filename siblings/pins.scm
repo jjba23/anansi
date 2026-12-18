@@ -3,7 +3,7 @@
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; The pinned siblings (README.org, Section 11, task M4-01; Section 18).
+;; The pinned siblings (README.md, Section 11, task M4-01; Section 18).
 ;;
 ;; `lenkesamler' and `araneola' are anansi's two sibling libraries: bookmarks
 ;; and crawling.  Section 18's rule is *pinned, not vendored*: the tag and the

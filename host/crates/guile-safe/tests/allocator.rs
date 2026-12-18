@@ -6,7 +6,7 @@
 //! Allocator discipline: a buffer is freed exactly once, by the allocator that
 //! made it.
 //!
-//! Two allocators meet at this boundary (README.org, Section 16, rule 5):
+//! Two allocators meet at this boundary (README.md, Section 16, rule 5):
 //!
 //! - *Rust to Scheme.*  [`Runtime::string`](anansi_guile_safe::Runtime::string)
 //!   hands a `&str` to `scm_from_utf8_stringn`, which copies the bytes into
@@ -41,7 +41,7 @@
 //! `free` method, so the only thing that can happen to the pointer is its `Drop`.
 //!
 //! Guile is global and thread-affine, so this binary has its own `main` and does
-//! everything on one thread (README.org, Section 16, rule 1).
+//! everything on one thread (README.md, Section 16, rule 1).
 
 mod harness;
 
@@ -66,7 +66,7 @@ const TOLERATED_GROWTH_BYTES: u64 = 4 * 1024 * 1024;
 ///
 /// Read from `/proc/self/status` at run time, not behind an OS conditional: on a
 /// kernel without it this answers `None` and the case is skipped with a named
-/// reason (README.org, Section 9) rather than passed quietly.
+/// reason (README.md, Section 9) rather than passed quietly.
 fn resident_bytes() -> Option<u64> {
     let status = std::fs::read_to_string("/proc/self/status").ok()?;
 

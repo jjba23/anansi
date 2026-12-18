@@ -5,9 +5,9 @@
 #+startup: overview
 
 #+begin_quote
-This is part of the anansi spec, whose entry point is [[file:../README.org][README.org]].  Section
+This is part of the anansi spec, whose entry point is [[file:../README.md][README.md]].  Section
 numbers are stable and are what the source tree cites (a comment that says
-"README.org, Section 5.3" means the IPC subsection, wherever it is); the
+"README.md, Section 5.3" means the IPC subsection, wherever it is); the
 documentation map in the README says which file holds which section.
 #+end_quote
 
@@ -134,7 +134,7 @@ Hard constraints:
   while trackpad gestures and modified wheels keep the engine's own path
   (ADR-087).
 
-*What runs today (v1.1.14).*  The whole pipeline runs with a scripted engine
+*What runs today (v1.1.15).*  The whole pipeline runs with a scripted engine
 and no browser (=maak demo=), with real Chromium through CEF (=maak cef=,
 and, since M8-06 made the pinned distribution a package (ADR-088), from an
 installed =anansi= with no cache at all,

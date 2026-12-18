@@ -4,7 +4,7 @@
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 //! The local transport: the socket two anansi processes reach each other through
-//! (README.org, Sections 3.5 and 5.3; task M8-02).
+//! (README.md, Sections 3.5 and 5.3; task M8-02).
 //!
 //! The host and the core are two processes, and the protocol between them is
 //! newline-delimited JSON over a local socket: a Unix socket on Linux, a named

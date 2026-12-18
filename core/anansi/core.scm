@@ -3,7 +3,7 @@
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; The program the launcher starts: the core's own process (README.org, Section
+;; The program the launcher starts: the core's own process (README.md, Section
 ;; 3.2).
 ;;
 ;; `anansi-core' is a Guile 3 process that the launcher starts beside the host
@@ -309,7 +309,7 @@
 ;;
 ;; It is a path, and its absence means "no file": the session starts on the
 ;; table's defaults.  The launcher, not the core, is what knows the platform's
-;; config directory (README.org, Section 4.4); a core that guessed would be a
+;; config directory (README.md, Section 4.4); a core that guessed would be a
 ;; second answer to where a user's file lives.
 (define %config-variable
   "ANANSI_CONFIG")
@@ -550,7 +550,7 @@
 
 ;; The event name that ends the process cleanly.
 ;;
-;; It is a courtesy to a later host: v0's event table (README.org, Section 5.3)
+;; It is a courtesy to a later host: v0's event table (README.md, Section 5.3)
 ;; carries the view events, and a host asks the core to stop by closing the
 ;; socket, which is also a clean end below.  An event named `quit' is honoured
 ;; because the alternative -- ignoring something that plainly means "stop" -- is
@@ -822,7 +822,7 @@
 
 ;; Apply one event to the session, and answer whether the load it is about settled.
 ;;
-;; The `view.*' events are the protocol's view reports (README.org, Section 5.3) and
+;; The `view.*' events are the protocol's view reports (README.md, Section 5.3) and
 ;; each writes exactly what it is about: a URL change is the URL, a title change is
 ;; the title, a load change is the load state -- and, because the event repeats it,
 ;; the URL the load is for -- and a crash is the crash page.  Writing one thing keeps
@@ -1653,7 +1653,7 @@ for a browser that closed normally.
   "The effective policy bundle as the JSON the host's decoder reads.
 
 It is one line, like every message this tree writes: the version first, then the
-seven sections in README.org Section 7.3's order.  `--dump-policy' prints it, the
+seven sections in README.md Section 7.3's order.  `--dump-policy' prints it, the
 launcher's decoder validates it before the text reaches a person, and
 `protocol/fixtures/policy.json' is the same bytes for the default session."
   (let ((session (hostless-session config config-file key-scheme idle-seconds

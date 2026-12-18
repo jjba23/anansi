@@ -1,5 +1,5 @@
 ;; anansi -- the visit delta the host's index is built from, spec for the
-;; `tree.append` event a session sends (README.org, Section 11, task M4-03)
+;; `tree.append` event a session sends (README.md, Section 11, task M4-03)
 ;;
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>

@@ -4,7 +4,7 @@
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 ;; The bookmark tree: folders and links in lenkesamler's own shape, and the one
-;; file they are written to (README.org, Section 4.5; task M4-05).
+;; file they are written to (README.md, Section 4.5; task M4-05).
 ;;
 ;; Section 4.5 names bookmarks as the one tree whose canonical form is not an
 ;; anansi s-expression: it is the lenkesamler bookmarks module itself, a list of

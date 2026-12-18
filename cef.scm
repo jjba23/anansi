@@ -3,7 +3,7 @@
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; Chromium ships with anansi (README.org, Section 1.1), and the runtime it
+;; Chromium ships with anansi (README.md, Section 1.1), and the runtime it
 ;; ships is a pinned CEF distribution (ADR-041): one archive, one checksum, the
 ;; helper binaries and their resources.  Until v1.1.13 the only way to have it
 ;; was `maak cef-fetch', which filled a developer cache under ~/.cache/anansi/cef
@@ -43,7 +43,7 @@
 ;;
 ;; Two things this package deliberately does not do.  It does not disable the
 ;; sandbox to make anything load -- the sandbox stays CEF's own default, as
-;; README.org's invariant 7 asks, and the smoke test in `maak guix-package'
+;; README.md's invariant 7 asks, and the smoke test in `maak guix-package'
 ;; drives a real page with it on.  And it ships Linux x86-64 only: the archive
 ;; is `linux64_minimal', and a macOS or Windows distribution is a different
 ;; archive this tree has no machine to smoke on (M10, M11).

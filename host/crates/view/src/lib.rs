@@ -4,9 +4,9 @@
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 //! The display contract: what a view backend is, and what it may be asked to do
-//! (README.org, Section 3.3; task M0-05).
+//! (README.md, Section 3.3; task M0-05).
 //!
-//! anansi puts a real engine's page inside one host window (README.org, Section 1).
+//! anansi puts a real engine's page inside one host window (README.md, Section 1).
 //! There are two ways to do that -- the engine owns a child view in the window's widget
 //! stack (`native`), or the engine renders into a GPU texture the host composites
 //! (`texture`) -- and a third for machines with no display (`frame`).  The host must not
@@ -50,7 +50,7 @@
 //! # M0-05's seam, and the bodies that follow it
 //!
 //! `view-native` and `view-texture` implement [`ViewBackend`] and present into a
-//! [`RecordingSurface`]; their capability sets are the ones README.org, Section 3.3
+//! [`RecordingSurface`]; their capability sets are the ones README.md, Section 3.3
 //! documents, and the harness in `view-native/tests/harness.rs` proves that both can be
 //! attached, presented, fed input and interrogated through `Box<dyn ViewBackend>`.  The
 //! CEF bodies (a child view, an imported texture), the `view-frame` backend (CDP

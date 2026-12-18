@@ -607,7 +607,7 @@ impl WebKitEngine {
     /// The pixels of frame `serial`, when this adapter still holds them.
     ///
     /// The shared contract's frame is a size and a serial with no pixels
-    /// (README.org, invariant 1); the host asks the adapter for the engine's own
+    /// (README.md, invariant 1); the host asks the adapter for the engine's own
     /// output beside it, exactly as it asks Chromium's.
     pub fn take_bitmap(&mut self, view: ViewId, serial: FrameSerial) -> Option<Bitmap> {
         let mut state = self.state.borrow_mut();

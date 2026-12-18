@@ -23,7 +23,7 @@ The [[https://github.com/jjba23/anansi/milestones][milestone list]] is the
 progress view.  A tracking issue opens with the goal, the task checklist and
 the exit criteria; each task issue holds its scope and its "done when".
 
-* The active plan (2026-12-18, v1.1.14)
+* The active plan (2026-12-18, v1.1.15)
 
 M9 is closed; the Linux 1.0 blockers in M6/M7/M8 are what stands between this
 tree and 1.0.0.
@@ -93,6 +93,26 @@ evidence.  Beside it `anansi-host` names one feature preset per engine --
 `build-webkit`, `build-servo` and `build-all-engines` tasks; the default build
 and the gate still carry no engine.  What is still M12's is the next slice:
 multiprocess, devtools, native find and the other gaps ADR-082 names.
+
+** Settled in v1.1.15: the film shows the chrome, faster, and the README is Markdown
+
+ADR-090 gains an update: the film covers the browser's own interface and holds
+each scene for less.  The scene table grows from 29 to 40 and the short cut from
+13 to 19, with scenes for the tab strip walked page by page (`tabs-cycle`,
+recorded) and a tab opened through M-x's `tab-new`, the preset prompt and the
+shapes it applies (`emacs-vertical`: tabs down the left and the inverse mode
+line; `chrome-glass`: browser chrome, CUA keys, frosted surfaces), the frosted
+glass at 50% over a live page with the same pointer menu opaque beside it,
+`C-x 3` and the four windmove chords walking three panes (`split-nav`,
+recorded).  Motion scenes are three, the long cut's extra is a third of a second
+and every hold is shorter; the film checks the prompt really shows the rows a
+typed line names before pressing Return (retrying a mis-typed line up to three
+times), which fixes the find scene that had filmed "Lpsi" and no match.  The
+features `preset`, `glass` and `vertical` join the clip set, so `maak doc-gifs`
+writes fifteen clips and the manual embeds `preset.gif`, `glass.gif` and
+`vertical.gif`.  The README is `README.md` -- Markdown, with the video figure and
+the links converted -- and `scripts/docs-consistency.scm` reads it and checks its
+Markdown links the way it checks the org ones.
 
 ** Settled in v1.1.14: the film browses, moves, and the manual gets clips
 
@@ -202,6 +222,7 @@ control rather than a renderer; its first slice is =v1.1.9='s).
 
 | Tag | What it is | Installable |
 |-----+------------+-------------|
+| =1.1.15= | the film shows the chrome, faster, and the README is Markdown (ADR-090's update): =scripts/demo-gif.scm= grows from 29 scenes to 40 (the short cut from 13 to 19) with the tab strip walked page by page (motion), a tab through M-x's =tab-new=, =M-x ui-preset= with =emacs-vertical= and =chrome-glass=, the frosted glass at 50% over a live page and the same pointer menu opaque, =C-x 3= and the windmove chords walking three panes (motion); holds are shorter and the long cut's extra is 0.3 s, so forty scenes fit about seventy-five seconds; the film waits for a prompt's snapshot to show the rows a typed line names and types a mis-typed line again (the find scene had filmed "Lpsi"), the features =preset=, =glass= and =vertical= join =maak doc-gifs= (fifteen clips, embedded in the manual), and =README.org= becomes =README.md= with =scripts/docs-consistency.scm= checking Markdown links | yes |
 | =1.1.14= | the demo film visits live sites, moves and ships a clip per feature (ADR-090): =scripts/demo-gif.scm= gains live-site scenes (Hacker News, the Wikipedia article on GNU Guile, =srfi.schemers.org=, =guix.gnu.org=, =example.org=, each waited on and probed at start-up with a named refusal), a *motion* scene recorded with =x11grab= at 30 frames a second while the host eases the wheel, =--by-feature DIR= (one GIF per feature from one session) and =--gif-width=; =maak film=, =maak doc-gifs= and =maak reshot= join =maak gif= and =maak video=; the README embeds the 74-second video, the manual embeds twelve 720-wide clips from =resources/docs/=, and =docs/hacking.org= says a visible change re-shoots the film before it cuts the release | yes |
 | =1.1.13= | M8-06 (#43, ADR-088): the pinned CEF runtime is a package -- =cef.scm= and =cef.nix= pin the archive by SHA-256 and unpack it into the layout the bindings read; =guix.scm= and =default.nix= compile =cef-runtime= in, set =CEF_PATH= for the build, install the runtime's resources beside the binaries and export =ANANSI_CEF= from the wrapper, so an installed =anansi --engines= answers chromium available with no cache and no network; the packaging smoke asks that question and the new =maak packaged-conformance= drives the Chromium conformance suite against the packaged distribution with the sandbox on | yes |
 | =1.1.12= | Smooth scrolling in the host: unmodified wheel notches (80 logical points) and =view.command scroll= are eased over the 16 ms frame clock in capped steps that sum exactly, while trackpad gestures and modified wheels keep the engine's path (ADR-087); =scroll-page-down= / =scroll-page-up= move the focused page by 90% of the pane and are bound to =C-v= / =M-v= in Emacs and =PGDN= / =PGUP= in every scheme; prompts gain =C-n= / =C-p=, =TAB= / =S-TAB=, =M-n= / =M-p=, =C-g=, =PGDN= / =PGUP=, =HOME= / =END= and =C-r= / =C-s= with canonical =prompt.input= keys; =C-r= opens backward find in Emacs | yes |
@@ -211,7 +232,7 @@ control rather than a renderer; its first slice is =v1.1.9='s).
 | =1.1.8= | M7-03 (#10, ADR-081) and the first experimental Servo slice (M12, #21, ADR-082) with engine build presets: Chromium's page accessibility tree comes from CEF's windowless accessibility handler -- the render handler returns it, =--force-renderer-accessibility= makes the renderer build the tree, the adapter applies Chromium's =AXTreeUpdate= stream per view and exports =role=/=name=/=description=/=children= JSON (=source: "cef-ax"=, capped at 1,200 nodes/depth 40); =m7_03= proves heading/link/button and a second page replacing the first, =cef_capture= requires =view.command accessibility-tree=, Section 3.6's row and =--capabilities= are =yes=, and the chrome's smoke test walks the accessibility bus like a screen reader.  =anansi-engine-servo= drives =libservo= 0.9 on a software rendering surface behind =servo-runtime=, marked =experimental= in =--engines=/=--doctor=, its Section 3.6 column honest about every gap, =maak servo-probe= passing against real libservo and a non-blocking CI job; =anansi-host= gains =chromium=/=webkit=/=servo=/=all-engines= feature presets and =maak build-chromium=/=build-webkit=/=build-servo=/=build-all-engines=; =anansi-store= moves to =rusqlite= 0.38 for one workspace SQLite | yes |
 | =1.1.7= | M6-01c (#30): Chromium's permission handler sends =view.permission-request= to the core and applies =view.permission-decision= through =Engine::apply_permission=; the core answers a stored decision or the duration prompt without leaving a page waiting, CEF's own content setting is reset on the next visit, Section 3.6's permissions row and =--capabilities= are =yes=, and real-browser checks prove deny/grant on geolocation and a stored denial across two sessions | yes |
 | =1.1.6= | ADR-080's last named gap (#45): each pane-hosted WebKit view's wrapper is a labelled accessible group (=anansi webkit view <n>=), so =accessibility_tree= finds the view by name on the AT-SPI bus, =M-x accessibility-tree= answers in a windowed session, and two views in a split export their own pages; =host/crates/chrome/tests/native_engine.rs= loads two pages with distinct headings and requires each export to carry its own (named skip without an accessibility bus; =dbus-run-session= is enough) | yes |
-| =1.1.5= | two gates: =maak docs-consistency= checks README.org, the docs chapters and the ADR records against the live config/key modules and the tree (file links, ADR and Section numbers, paths, =maak= tasks, =ANANSI_*= variables, manual settings and key tables, the Section 3.6 matrix, ADR headers and index rows), and the display-backed check =host/crates/chrome/tests/golden.rs= renders fixed chrome states through =anansi-window= on a private Xvfb and compares named region crops against committed golden images under =host/crates/chrome/tests/golden/= (both run in =maak ci=) | yes |
+| =1.1.5= | two gates: =maak docs-consistency= checks README.md, the docs chapters and the ADR records against the live config/key modules and the tree (file links, ADR and Section numbers, paths, =maak= tasks, =ANANSI_*= variables, manual settings and key tables, the Section 3.6 matrix, ADR headers and index rows), and the display-backed check =host/crates/chrome/tests/golden.rs= renders fixed chrome states through =anansi-window= on a private Xvfb and compares named region crops against committed golden images under =host/crates/chrome/tests/golden/= (both run in =maak ci=) | yes |
 | =1.1.4= | independent tabs and buffers: a =split-buffer= row (=same= or =independent=), a navigation away from a shared buffer forks a new buffer for the focused pane, =new-buffer= / =open-url-new-buffer= / =switch-buffer-here= under the new =C-x 4= prefix, a gold accent on a split whose panes show different pages, and a twenty-scene demo film | yes |
 | =1.1.3= | the `C-x 8` character and emoji pickers: `insert-char` (`C-x 8 RET`) searches a curated table of characters by name, alias or code point and accepts any Unicode scalar value typed as `2014`, `#x2014`, `0x2014`, `U+2014` or `#d8212`, and `insert-emoji` (`C-x 8 e`) searches a curated emoji table grouped as smileys, gestures and people, animals and nature, food and drink, travel and places, activities, objects, symbols and flags; both insert at the caret of the focused page field through one `evaluate` script with the input events a page framework expects, and a page with no focused editable field refuses by name | yes |
 | =1.1.2= | more UI presets and a more Emacs-shaped chrome: ten presets ship (`emacs`, `chrome`, `vi` and their `-glass` and `-vertical` variants, plus `minimal`), the emacs scheme adds =C-x b= (switch-buffer) and =C-x C-s= (save-page) beside `C-x C-f` (open) and puts the completion stack under the =M-s= prefix (=M-s l= =consult-open=, =M-s r= =consult-search=), and the frosted glass, blur, chrome opacity, accent colour, theme and which-key rows each have a command that changes them at once (`enable-frosted-glass`, `set-blur`, `set-chrome-opacity`, `set-accent-color`, `set-theme`, `toggle-which-key` and their siblings) | yes |

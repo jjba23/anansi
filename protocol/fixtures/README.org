@@ -3,7 +3,7 @@
 
 The conformance corpus of the anansi IPC contract.  Each file is UTF-8
 newline-delimited JSON, one message per line, exactly as it would appear on the
-wire (README.org, Section 5.3), and every line is validated against
+wire (README.md, Section 5.3), and every line is validated against
 =protocol/schema.json= by the tests in =host/crates/ipc/tests/=.  The M0 and M1
 files are complete conversations from handshake to quit; =valid-m2.jsonl= holds
 an ordinary prompt snapshot, four =prompt.input= edits (text, two keys -- =RET=
@@ -63,7 +63,7 @@ They are not a mistake: they are the corpus's proof that an unknown *field* is
 ignored, which is what keeps a newer peer loadable.  Do not remove them; the
 unknown-field test fails without them.
 
-The values are the ones README.org's own transcript uses -- view =v7=, buffer
+The values are the ones README.md's own transcript uses -- view =v7=, buffer
 =b7=, the =example.org= URLs -- so that the file and Section 5.3 can be read
 side by side.
 
@@ -240,7 +240,7 @@ of those names is picked up with no test change.
 * keys-emacs.json
 
 Not a transcript: one line of JSON, and the compiled keymap snapshot the core
-hands the host (README.org, Sections 5.4 and 7.3; task M1-03).  It is here because
+hands the host (README.md, Sections 5.4 and 7.3; task M1-03).  It is here because
 it is the same kind of artefact as the corpus above -- a value that crosses the
 seam between the two processes -- and because it has two readers that must agree:
 
@@ -270,7 +270,7 @@ same kind of value: a newer core stays loadable in an older host.
 * policy.json
 
 Not a transcript either: one line of JSON, and the whole *policy bundle* the core
-compiles for the host to execute (README.org, Section 7.3; task M3-06).  It is
+compiles for the host to execute (README.md, Section 7.3; task M3-06).  It is
 the larger sibling of =keys-emacs.json= -- the keys section is that same snapshot
 -- with the other six sections beside it: =events=, =prompt=, =intercept=,
 =chrome=, =content= and =capabilities=.

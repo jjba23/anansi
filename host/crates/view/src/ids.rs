@@ -11,14 +11,14 @@
 //!
 //! [`ViewId`] is the host's handle for one engine view: minted where the view is
 //! created, stable for the view's life, and never reused while the host runs.  The
-//! IPC layer spells it to the core as an opaque string (README.org, Section 5.3),
+//! IPC layer spells it to the core as an opaque string (README.md, Section 5.3),
 //! which is why nothing outside this crate may do arithmetic on the number: a handle
 //! is identity, not an index.
 //!
 //! [`BufferId`] is here for the same reason, and only for that reason: an engine
 //! view is attached *for* a buffer, and the host records which one so that a crash
 //! report can name it.  What a buffer *is* -- its modes, its history, whether it is
-//! current -- is core state (README.org, invariant 4) and this crate knows none of
+//! current -- is core state (README.md, invariant 4) and this crate knows none of
 //! it.  The handle is a name the host can carry, not a model.
 
 use std::fmt;

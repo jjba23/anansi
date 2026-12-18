@@ -3,7 +3,7 @@
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; URL-versus-search for the prompt commands (README.org, Section 4.5; task
+;; URL-versus-search for the prompt commands (README.md, Section 4.5; task
 ;; M2-03).
 ;;
 ;; The sibling `lenkesamler' library owns this question for the browser as a

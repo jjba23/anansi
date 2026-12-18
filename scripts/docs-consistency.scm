@@ -11,7 +11,8 @@
 ;; describe -- because the v1.1.1 documentation pass found real drift that no
 ;; step failed on:
 ;;
-;;   * a `[[file:...]]' link whose target does not exist;
+;;   * a `[[file:...]]' link -- or a Markdown `[text](path)' link, which is what
+;;     the README uses now that it is Markdown -- whose target does not exist;
 ;;   * an `ADR-NNN' reference to a number with no record in `docs/adr/', or a
 ;;     number that is not one of the gaps `docs/adr/README.org' documents;
 ;;   * a `Section N.M' reference with no numbered heading in `docs/';
@@ -71,11 +72,11 @@
 
 ;; ====== The documents ======
 
-;; README.org, the org chapters under docs/ (release notes are history, not a
+;; README.md, the org chapters under docs/ (release notes are history, not a
 ;; current-tree claim), and every ADR record.
 (define (document-files)
   (append
-   (list "README.org")
+   (list "README.md")
    (map (lambda (name) (string-append "docs/" name))
         (sort (filter (lambda (name)
                         (and (string-suffix? ".org" name)
@@ -162,24 +163,70 @@
         (loop (+ end 2)
               (cons (substring text (+ start 2) end) inners))))))
 
+;; Markdown links are `[text](target)' or `![alt](target)'.  The README is
+;; Markdown, so a link in it is checked like an org one; an external URL, a bare
+;; anchor and a `mailto:' are somebody else's to keep.  The target's `#anchor' and
+;; `?query' are dropped and a trailing `"title"' is not part of the path.
+(define (markdown-link-targets text)
+  "Return the target of every Markdown link in TEXT, in order."
+  (let loop ((offset 0) (targets '()))
+    (let* ((close (string-contains text "](" offset))
+           (start (and close (+ close 2)))
+           (end (and start (string-index text #\) start))))
+      (if (or (not close) (not end))
+        (reverse targets)
+        (loop (+ end 1) (cons (substring text start end) targets))))))
+
+;; The local path a Markdown link TARGET names, or #f for a link that is not a
+;; repository file.
+(define (markdown-local-path target)
+  (let* ((trimmed (string-trim-both target))
+         (bare (car (string-split trimmed #\space)))
+         (anchor (string-index bare #\#))
+         (query (string-index bare #\?))
+         (end (cond
+                [(and anchor query) (min anchor query)]
+                [anchor anchor]
+                [query query]
+                [else (string-length bare)]))
+         (local (substring bare 0 end)))
+    (and (not (string-null? local))
+      (not (string-prefix? "/" local))
+      (not (string-prefix? "~" local))
+      (not (string-contains local "://"))
+      (not (string-prefix? "mailto:" local))
+      local)))
+
 (define (link-findings documents)
   (append-map
    (lambda (document)
      (let ((path (car document))
            (text (cdr document)))
        (let ((directory (dirname path)))
-         (filter-map
-          (lambda (inner)
-            (let* ((target (org-link-target inner))
-                   (local (local-link-path target)))
-              (and local
-                (let ((resolved (if (string=? directory ".")
-                                  local
-                                  (string-append directory "/" local))))
-                  (and (not (file-exists? (root-path resolved)))
-                    (finding path "link [[~a]] points at ~a, which is not in the tree"
-                             inner resolved))))))
-          (org-link-inners text)))))
+         (define (resolve local)
+           (if (string=? directory ".")
+             local
+             (string-append directory "/" local)))
+         (append
+          (filter-map
+           (lambda (inner)
+             (let* ((target (org-link-target inner))
+                    (local (local-link-path target)))
+               (and local
+                 (let ((resolved (resolve local)))
+                   (and (not (file-exists? (root-path resolved)))
+                     (finding path "link [[~a]] points at ~a, which is not in the tree"
+                              inner resolved))))))
+           (org-link-inners text))
+          (filter-map
+           (lambda (target)
+             (let ((local (markdown-local-path target)))
+               (and local
+                 (let ((resolved (resolve local)))
+                   (and (not (file-exists? (root-path resolved)))
+                     (finding path "link (~a) points at ~a, which is not in the tree"
+                              target resolved))))))
+           (markdown-link-targets text))))))
    documents))
 
 ;; ====== ADR numbers ======

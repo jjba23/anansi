@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! The display-backend bake-off (README.org, Section 11, M0-11).
+//! The display-backend bake-off (README.md, Section 11, M0-11).
 //!
 //! M0-11 asks for the same workload through both display backends and for the
 //! numbers and the chosen default to be written into ADR-034.  This module is
@@ -12,7 +12,7 @@
 //! present, and the two input fast paths), reports the capability sets side by
 //! side, and counts the tree's own size.
 //!
-//! The third arm is the serialised-screen backend (README.org, Section 3.3's
+//! The third arm is the serialised-screen backend (README.md, Section 3.3's
 //! `frame` path, issue #4).  ADR-034 keeps it out of the *default* decision -- it
 //! is the test and SSH path, not the normal one -- and it is measured here anyway,
 //! because a seam that is never measured is a seam whose cost nobody knows, and

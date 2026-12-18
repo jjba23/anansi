@@ -1,16 +1,16 @@
 anansi demo gif
 ================
 output: resources/docs/zoom.gif
-sha256: 808d4764bf3114a926366830aa5fc18df0fb5c761cd608ed352679d75f66c313
-bytes: 117531
+sha256: 69a6de89b69b159de5910e5981fa98d240e5eb3bd296d80ea307f5cb9c36e47a
+bytes: 117406
 format: gif
 cut: feature zoom
 scenes: 1
-captured: 29 of 29 (selected: web-zoom)
-duration-seconds: 1.6
+captured: 40 of 40 (selected: web-zoom)
+duration-seconds: 1.2
 speed: 30 fps motion frames
 film:
-  scene 01  zoom, 160% on a real article (1.6s)
+  scene 01  zoom: 160% on a real article (1.2s)
   (frames are kept under reports/doc-gifs)
 engine: chromium
 frame-rate: 12
@@ -20,10 +20,10 @@ window: 1280x1080+0,0
 display: :160
 network: live pages: https://news.ycombinator.com/ https://en.wikipedia.org/wiki/Guile_(programming_language) https://srfi.schemers.org/ https://guix.gnu.org/ https://example.org/
 script: scripts/demo-gif.scm
-script-sha256: cb533c3771d5bfeaa801313c000c22636f25bd694195219eef69bb3e96715fda
+script-sha256: cb936401d8a06e77e746ccb11ac6dd4d867f94f547e36cccc6f2e7f8dd2cd9de
 config: reports/doc-gifs/config.scm
 config-sha256: 4ae7423f4adda0bac96a040af4fe2c6f130d20f91dd8e2fc7c0f84db9c545ecb
-git-commit: c392e98b1865603d4e2808d6266cd7f738780834
+git-commit: bf343303eea8a3a9996bb0fb05def027ef3134e1
 
 git-status: dirty
 tools:

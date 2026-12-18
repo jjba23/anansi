@@ -4,7 +4,7 @@
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 ;; The sibling pin check, the sibling fetch and the upstream tests we depend on
-;; (README.org, Section 11, task M4-01; Section 18).
+;; (README.md, Section 11, task M4-01; Section 18).
 ;;
 ;;   guile -L . -L core scripts/siblings.scm check
 ;;   guile -L . -L core scripts/siblings.scm fetch

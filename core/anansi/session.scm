@@ -4,7 +4,7 @@
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 ;; The session: the state one core owns while it is running, and the commands the
-;; core has to have (README.org, Section 4.2; tasks M0-07 and M1-01).
+;; core has to have (README.md, Section 4.2; tasks M0-07 and M1-01).
 ;;
 ;; A session is the current buffer, the frame of windows it is shown in, the
 ;; command registry and the counter that mints buffer ids.  It exists as a module

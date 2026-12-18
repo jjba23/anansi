@@ -37,7 +37,7 @@
 ;;   maak bench-webkit-native  the windowed WebKit session's latency, measured and gated (#48)
 ;;
 ;; `ci' is the gate and it is the only thing a change has to pass: it is what
-;; README.org, Section 7.5 and Section 9 name, and what the task's "done when"
+;; README.md, Section 7.5 and Section 9 name, and what the task's "done when"
 ;; asks for.  Its steps run in a fixed order -- formatting, linting, documenting,
 ;; building, testing -- because each is a weaker claim than the next, and a
 ;; failure should be reported by the cheapest step that can see it.  Documenting
@@ -106,12 +106,12 @@
 
 ;; The portability lint: the program that fails the gate when an OS conditional
 ;; appears outside the crates whose job is to be one platform's answer
-;; (README.org, invariant 12).  Its own commentary lists what it accepts and why.
+;; (README.md, invariant 12).  Its own commentary lists what it accepts and why.
 (define %portability-lint
   "scripts/portability-lint.scm")
 
 ;; The docs gate: the program that fails the gate when a command cannot be
-;; discovered or an export of the stable surface cannot be described (README.org,
+;; discovered or an export of the stable surface cannot be described (README.md,
 ;; Section 4.9, items 4 and 10).  It reads the *live* core -- the registry the
 ;; session owns and the docstrings the running image holds -- rather than the
 ;; source text, which is why it is a step of the gate and not a linter.
@@ -149,7 +149,7 @@
 ;; the first one on PATH is not always the one with guile-json.  So the
 ;; interpreter is chosen by asking it rather than by assuming it, and the choice
 ;; travels to the test suites in `ANANSI_GUILE' -- the same variable the
-;; launcher reads when it starts the core (README.org, Section 3.2).
+;; launcher reads when it starts the core (README.md, Section 3.2).
 (define %interpreter-candidates
   '("guile" "/usr/bin/guile"))
 
@@ -316,7 +316,7 @@ something wrong.
 The third reader is `scripts/portability-lint.scm`, which is not a style linter
 at all: it fails the gate when an OS conditional appears outside the crates whose
 job is to be one platform's answer, which is what makes invariant 12 structural
-rather than aspirational (README.org, Section 2)."
+rather than aspirational (README.md, Section 2)."
   (run (list "cargo" "clippy" "--workspace" "--all-targets" "--locked" "--"
              "-D" "warnings")
        #:verbose? #t)
@@ -343,7 +343,7 @@ the docstrings themselves and cannot drift from them."
 (define (docs)
   "Fail when a command cannot be discovered or a public export cannot be described.
 
-README.org Section 4.9 asks for two promises with tests: every command is in
+README.md Section 4.9 asks for two promises with tests: every command is in
 `M-x`, and a command without a docstring fails the docs gate (item 4); docstrings
 generate the manual and the API reference (item 10).  `scripts/docs-gate.scm` is
 what turns both into a status: it loads the *live* core, takes the registry out of
@@ -365,7 +365,7 @@ suites use, for the same reason: the core's protocol needs `(json)', and the fir
 (define (docs-consistency)
   "Fail when a document disagrees with the tree it describes (issue #46).
 
-`scripts/docs-consistency.scm` reads README.org, the chapters under `docs/`
+`scripts/docs-consistency.scm` reads README.md, the chapters under `docs/`
 and the ADR records, and compares them with the live modules and the files:
 it refuses a broken `[[file:...]]` link; an `ADR-NNN` with no record or no
 documented gap; a `Section N.M` with no numbered heading; a tree path,
@@ -971,7 +971,7 @@ succeeds: a CI runner may have no browser, and a red job has to mean the engine
 started and failed, not that the runner never had one.  The skip names what is
 missing and how to fill it, so a green log with the skip says no browser ran;
 @code{maak conformance} is the half that needs no browser at all.  A direct run
-of the test binary prints the same skip (README.org, Section 9).
+of the test binary prints the same skip (README.md, Section 9).
 
 ROOT is the distribution to drive, defaulting to the one this machine names
 (@code{cef-root}).  Passing it is what @code{maak packaged-conformance} does:
@@ -1122,7 +1122,7 @@ Both package managers are optional, as they are everywhere else in this file: a
 machine with neither prints a named skip and passes.  The suites themselves,
 their display wrapper and their own named skips are
 @code{conformance-chromium}'s -- this task only chooses the root.  CEF's sandbox
-stays at CEF's default (README.org, invariant 7): nothing here turns it off."
+stays at CEF's default (README.md, invariant 7): nothing here turns it off."
   (let ((root (packaged-cef-root)))
     (if (not root)
         (log-info "skipped: neither guix nor nix answered with the anansi-cef package this tree's recipes build, so the Chromium conformance suite was not driven against a packaged runtime (#43; `maak guix-package' or `maak nix-package' builds one)~%")
@@ -1482,7 +1482,7 @@ asserts the same transcript.
 
 The window's binary is built here even though no window opens -- the launcher starts
 it beside the host -- so a machine without GTK 4.18's development files gets a named
-refusal instead of a build log (README.org, Section 3's requirements)."
+refusal instead of a build log (README.md, Section 3's requirements)."
   (require-gtk-chrome! "maak demo")
   (run (list "cargo" "build" "--locked" "--bins"
              "-p" "anansi-host" "-p" "anansi-chrome")
@@ -1684,16 +1684,17 @@ the host starts it as a sibling and refuses the session when it is missing."
 
 This is `scripts/demo-gif.scm --format gif' as a task.  The script starts a
 private Xvfb at a fixed size and DPI, runs the real `maak window' on the core's
-own start page with `resources/demo/config.scm', drives the window with the
-chords a person would press -- the which-key panel under a held `C-x', `M-x' and
-its narrowing, the config page, a traditional right-click menu at the pointer,
-the settings it resolves to in a child tab, a split, a zoom, the visit tree,
-find in page, the config edited and reloaded under the running browser so the
-chrome flips from dark to light, the strip moves left and the right-click menu
-becomes the Emacs + Vertico bottom prompt, and M-x devtools opening Chrome
-DevTools -- captures each settled state, and assembles the *short cut* into
-`reports/demo-gif/anansi-demo.gif': the scenes a README embeds, at 960 pixels
-wide and 12 frames a second.
+start page with `resources/demo/config.scm', drives the window with the chords
+a person would press -- the live sites, the tab strip walked page by page, the
+which-key panel under a held `C-x', `M-x' and its narrowing, `M-x ui-preset'
+applying `emacs-vertical' and `chrome-glass', the frosted glass over a live page
+and the same pointer menu opaque, a split, a split to the right and the windmove
+chords across three panes, find in page, the visit tree, the config edited and
+reloaded under the running browser so the chrome flips from dark to light and
+the right-click menu becomes the Emacs + Vertico bottom prompt, and M-x devtools
+opening Chrome DevTools -- captures each settled state, and assembles the *short
+cut* into `reports/demo-gif/anansi-demo.gif': the scenes a README embeds, at 960
+pixels wide and 12 frames a second.  Three scenes are recorded motion.
 
 `maak video' writes the long cut of the same session as a video.  One *feature*
 at a time is the script's own selection: @env{ANANSI_FILM_FEATURE} (a feature's
@@ -1757,10 +1758,11 @@ each with its own manifest and SHA-256 in `reports/demo-gif/'.  `maak gif' and
 This is `scripts/demo-gif.scm --by-feature resources/docs --gif-width 720' as a
 task: one session drives every scene once and the assembler writes a GIF per
 feature -- `which-key.gif', `buffers.gif', `context-menu.gif', `config.gif',
-`devtools.gif', `find.gif', `history.gif', `palette.gif', `start.gif',
-`tabs.gif', `web.gif', `zoom.gif' -- each at 720 pixels wide with its manifest
-and SHA-256 beside it.  They are the clips `docs/manual.org' embeds where a
-paragraph describes something easier to show than to say (ADR-090).
+`devtools.gif', `find.gif', `glass.gif', `history.gif', `palette.gif',
+`preset.gif', `start.gif', `tabs.gif', `vertical.gif', `web.gif', `zoom.gif' --
+each at 720 pixels wide with its manifest and SHA-256 beside it.  They are the
+clips `docs/manual.org' embeds where a paragraph describes something easier to
+show than to say (ADR-090).
 
 A feature with one scene is a two-second loop; `buffers' is the long one, a
 split, an independent buffer and the four `C-x 4' commands in one clip.  The
@@ -2024,7 +2026,7 @@ with a named reason, because a browser that is not there is not a passing test."
           (build-cef-probe root)
           ;; A one-second video fixture, so the probe can play something.  Generated
           ;; rather than committed, and skipped with a sentence when `ffmpeg` is not on
-          ;; the machine (README.org, Section 9).
+          ;; the machine (README.md, Section 9).
           (if (zero? (status:exit-val
                       (system* "ffmpeg" "-hide_banner" "-loglevel" "error"
                                "-f" "lavfi" "-i" "testsrc=size=160x120:rate=10"
@@ -2056,7 +2058,7 @@ with a named reason, because a browser that is not there is not a passing test."
   "Run the stop-only CEF probe, or skip it with a named reason.
 
 @code{cef-stop-probe} is plain @code{std}: it checks @code{ANANSI_CEF} before
-CEF's libraries are loaded, prints the skip README.org, Section 9 asks for, and
+CEF's libraries are loaded, prints the skip README.md, Section 9 asks for, and
 exits successfully.  With a distribution it builds @code{cef-probe} and runs
 @code{cef-probe --stop-only}, which holds a local page open, stops the load and
 requires a terminal load event.
@@ -2234,7 +2236,7 @@ wrote."
 ;; store's interpreter instead of looking for `core' in the current directory.
 ;;
 ;; Two tasks and one smoke test, because the two tools are not always both on a
-;; machine: each task prints a named skip when its tool is absent (README.org,
+;; machine: each task prints a named skip when its tool is absent (README.md,
 ;; Section 9 -- a skip that is silent is a pass nobody earned).
 ;;
 ;; What the smoke test is: the installed launcher's own answers.  `anansi
@@ -2467,7 +2469,7 @@ list."
 (define (ci)
   "The gate a change passes: formatted, linted, documented, built, and green.
 
-This is README.org, Section 11's @emph{done when}: `maak ci' passes on a clean
+This is README.md, Section 11's @emph{done when}: `maak ci' passes on a clean
 checkout, and fails when a lint violation is introduced on purpose.  The list of
 steps is Section 10's: `maak ci' names its toolchain, formats, lints, checks the
 docs, builds and tests.  It is also the task every later milestone adds its own

@@ -5,7 +5,7 @@
 
 ;; Structural portability, as a thing the gate can fail.
 ;;
-;; README.org invariant 12 says portability is structural: an OS conditional
+;; README.md invariant 12 says portability is structural: an OS conditional
 ;; lives in `platform/`, `view/` or an engine adapter, and nowhere else.  A rule
 ;; nobody can check is a rule that holds until the first hurried commit, so this
 ;; program is what `maak lint` runs: it walks the checkout, reads every Rust and
@@ -233,7 +233,7 @@ the start of a comment."
       [else
         (report findings)
         (format (current-error-port)
-                "~%~a OS conditional(s) outside ~a (README.org, invariant 12)~%"
+                "~%~a OS conditional(s) outside ~a (README.md, invariant 12)~%"
                 (length findings)
                 (allowed-text))
         1])))

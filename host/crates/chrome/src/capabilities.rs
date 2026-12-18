@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! What a chrome backend can do, and what it cannot (README.org, invariant 6).
+//! What a chrome backend can do, and what it cannot (README.md, invariant 6).
 //!
 //! Every backend of this crate answers the three capabilities a chrome has: it shapes
 //! text, it receives input methods, and its content reaches the platform's accessibility

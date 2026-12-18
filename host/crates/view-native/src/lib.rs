@@ -4,7 +4,7 @@
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 //! The `native` display backend: the engine owns a surface inside the host window
-//! (README.org, Section 3.3; task M0-05).
+//! (README.md, Section 3.3; task M0-05).
 //!
 //! In this backend the engine is not given pixels to show; it is given a place to draw.
 //! A CEF browser is created as a child of the host window, a WebKitGTK `WebView` is
@@ -218,7 +218,7 @@ impl<S: Surface> ViewBackend for NativeBackend<S> {
     }
 }
 
-/// The child-view backend's capability set, as README.org, Section 3.3 defines it.
+/// The child-view backend's capability set, as README.md, Section 3.3 defines it.
 #[must_use]
 pub fn capabilities() -> BackendCapabilities {
     BackendCapabilities::declare(capability)
@@ -256,32 +256,32 @@ pub fn capability(capability: Capability) -> Support {
 /// Why a child view has no GPU import.
 ///
 /// There is no texture to import: the engine composes into its own surface inside the
-/// window, and the host never sees a pixel (README.org, Section 3.3 names this backend's
+/// window, and the host never sees a pixel (README.md, Section 3.3 names this backend's
 /// whole advantage as "the engine owns its GPU surface").
 const GPU_IMPORT: &str = concat!(
     "the engine presents into its own child surface, so the host never receives a ",
     "texture to import: being off the GPU-import path is this backend's design and its ",
-    "performance advantage (README.org, Section 3.3)"
+    "performance advantage (README.md, Section 3.3)"
 );
 
 /// Why a child view cannot have overlays.
 const OVERLAYS: &str = concat!(
     "a child view is a platform widget in the window's stack, so the host cannot draw ",
     "above the page without a second surface of its own; the overlay path belongs to the ",
-    "composited backend, which owns the window (README.org, Section 3.3)"
+    "composited backend, which owns the window (README.md, Section 3.3)"
 );
 
 /// Why a child view cannot present HDR itself.
 const HDR: &str = concat!(
     "a child view's colour space belongs to the engine's own surface: the host never sees ",
     "the pixels, so it cannot present them in an HDR colour space of its own; the engine ",
-    "may do so, and README.org, Section 3.6 lists colour handling as per engine"
+    "may do so, and README.md, Section 3.6 lists colour handling as per engine"
 );
 
 /// Why accessibility is negotiated rather than claimed.
 const ACCESSIBILITY: &str = concat!(
     "the child view is the engine's own platform widget, so the page is in the platform's ",
-    "accessibility tree to exactly the extent the engine exposes it (README.org, Section ",
+    "accessibility tree to exactly the extent the engine exposes it (README.md, Section ",
     "3.6 lists the accessibility tree as per engine, and CEF's needs a runtime flag); the ",
     "host exports nothing of its own here, and claiming it would be a guess"
 );
@@ -297,7 +297,7 @@ const DAMAGE_RECTS: &str = concat!(
 /// Why per-view scale is negotiated.
 const PER_VIEW_SCALE: &str = concat!(
     "a child view's scale follows the window's device scale, so two views in one window ",
-    "cannot differ; a per-view scale means the engine's own zoom, which README.org, ",
+    "cannot differ; a per-view scale means the engine's own zoom, which README.md, ",
     "Section 3.6 lists per engine and which the CEF adapter brings with M0-06"
 );
 
@@ -305,6 +305,6 @@ const PER_VIEW_SCALE: &str = concat!(
 const INPUT_PROTOCOL: &str = concat!(
     "input arrives as the platform's own events and is handed to the engine's input API ",
     "unchanged, which is faster and keeps the engine's hit testing authoritative ",
-    "(README.org, invariant 3); the serialized input protocol of Section 3.3 is the frame ",
+    "(README.md, invariant 3); the serialized input protocol of Section 3.3 is the frame ",
     "backend's way in, and it belongs to view-frame"
 );

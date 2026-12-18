@@ -4,7 +4,7 @@
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 //! The host's half of the three view methods, against the one engine this build can
-//! really drive (README.org, Sections 3.3, 5.3 and 6.2; tasks M0-05 and M1-06).
+//! really drive (README.md, Sections 3.3, 5.3 and 6.2; tasks M0-05 and M1-06).
 //!
 //! `view.create`, `view.command` and `view.destroy` are the core's whole vocabulary
 //! for a page, and until this module existed the host answered all three with
@@ -24,7 +24,7 @@
 //! # Why the double is opt-in
 //!
 //! A browser that opened a page nothing renders because no engine was installed would
-//! be the silent approximation README.org, Section 3.6 refuses.  So the default
+//! be the silent approximation README.md, Section 3.6 refuses.  So the default
 //! engine stays `chromium`, an absent one still answers `capability-missing` with the
 //! reason that names M0-06, and the double is reached only by asking for it by name.
 //!
@@ -35,7 +35,7 @@
 //! own find, or the double's title -- and reports its count as `view.find-changed` on the
 //! frame clock, because a real engine counts as it searches and can revise the number.
 //! The two searches no engine's native find takes are the host's: a regular expression
-//! (README.org, Section 3.6 says nobody's native find takes one) and any search at all on
+//! (README.md, Section 3.6 says nobody's native find takes one) and any search at all on
 //! an engine that can only evaluate a script.  Those are counted by the content script in
 //! [`crate::find`], which is engine-neutral host code that runs inside the page, counts
 //! text and highlights it without mutating the document.  An engine with neither
@@ -917,7 +917,7 @@ struct OpenView {
     /// failed; without this the chrome would say `finished` over a failed address.
     display_state: Option<LoadState>,
     /// The title the page last reported.  Empty is a title of length zero, not an
-    /// absent one: the window draws what the page said (README.org, Section 5.3).
+    /// absent one: the window draws what the page said (README.md, Section 5.3).
     title: String,
     /// The load state the engine last reported, `None` before any navigation.
     load: Option<LoadState>,
@@ -1336,7 +1336,7 @@ impl Browser {
     ///
     /// Invariant 3's fast path is the default: an unbound key names its view, that
     /// view's engine takes it, and the core never sees it.  A key the compiled keymap
-    /// binds is the other case (README.org, Section 5.4): the router names the command,
+    /// binds is the other case (README.md, Section 5.4): the router names the command,
     /// this method sends it to the core, and neither the key nor the text it would have
     /// typed reaches the page.  A prefix is consumed the same way and kept by the router
     /// until the next chord completes or abandons it.
@@ -1832,7 +1832,7 @@ impl Browser {
     /// presents it, one for the control plane that commands it.
     ///
     /// Two, because a view's engine is moved into its backend and never handed back
-    /// (README.org, Section 3.3) while `view.command` still has to navigate,
+    /// (README.md, Section 3.3) while `view.command` still has to navigate,
     /// reload, stop and evaluate.  Both are handles to the same engine: the double
     /// shares its state, and the CEF adapter shares its process.
     fn handles(&self) -> (Box<dyn anansi_view::Engine>, Box<dyn anansi_view::Engine>) {
@@ -2286,7 +2286,7 @@ impl Browser {
                     // The engine's own find is the search.  It knows the page it is
                     // rendering, so its count is the engine's answer and arrives as
                     // `view.find-changed` on the frame clock, like a page's other
-                    // reports (README.org, Section 3.6).  The call is accepted, never
+                    // reports (README.md, Section 3.6).  The call is accepted, never
                     // awaited: a real engine counts as it searches and can revise the
                     // number, which is why the count is an event and not this answer.
                     self.views[index]
@@ -2615,7 +2615,7 @@ impl Browser {
     /// Apply an event the core sent: where a view sits, which view has the focus,
     /// the tab strip, and the open prompt.
     ///
-    /// These are the two messages the core *states* rather than asks for (README.org,
+    /// These are the two messages the core *states* rather than asks for (README.md,
     /// Section 5.3; task M1-01).  A frame's layout and its focused window are core state
     /// (Section 4.2, invariant 4), so the core decides them and this host applies them to
     /// the display backend it chose -- it never answers with a rectangle of its own.
@@ -3804,7 +3804,7 @@ impl Browser {
     /// absent engine has no view, which is why a windowed `maak demo` shows the frame's
     /// geometry and no page.  The adapter is asked through its own interface and not
     /// through `anansi_view::Engine`: a frame there is a size and a serial and no pixels
-    /// (README.org, invariant 1; ADR-044).
+    /// (README.md, invariant 1; ADR-044).
     fn take_bitmap(&mut self, view: ViewId, serial: FrameSerial) -> Option<Bitmap> {
         match &mut self.engine {
             #[cfg(feature = "cef-runtime")]
@@ -3840,7 +3840,7 @@ impl std::fmt::Debug for Browser {
     }
 }
 
-/// The protocol's message for one engine event (README.org, Section 5.3).
+/// The protocol's message for one engine event (README.md, Section 5.3).
 ///
 /// The mapping lives here and not in `anansi-view` because the view crate is the
 /// engine contract and must not know the wire format; it is one `match` with no

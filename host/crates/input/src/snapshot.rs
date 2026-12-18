@@ -43,7 +43,7 @@ use serde::Deserialize;
 use crate::chord::{Chord, ChordError};
 use crate::router::EngineMode;
 
-/// One compiled keymap: exactly the six fields README.org, Section 5.4 names.
+/// One compiled keymap: exactly the six fields README.md, Section 5.4 names.
 ///
 /// The bindings are a [`BTreeMap`] rather than a `HashMap` so that a report, a diff
 /// and this crate's own tests read in one order; the routing lookup is a lookup

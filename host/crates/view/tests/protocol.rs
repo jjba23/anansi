@@ -4,7 +4,7 @@
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 //! The event names and load states this crate declares are the ones
-//! `protocol/schema.json` declares (README.org, Section 5.3).
+//! `protocol/schema.json` declares (README.md, Section 5.3).
 //!
 //! It matters because the host's only job with a [`ViewEvent`] is to put it in a `view.*`
 //! message: a name that drifted by one character would be an unknown event name to the

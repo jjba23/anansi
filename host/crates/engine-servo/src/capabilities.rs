@@ -7,7 +7,7 @@
 //! lives (M12, ADR-082).
 //!
 //! [`section36`] is the audit `anansi --capabilities` prints, the same shape the
-//! Chromium and WebKit adapters answer (README.org, Section 3.6).  It is
+//! Chromium and WebKit adapters answer (README.md, Section 3.6).  It is
 //! deliberately wider than [`EngineCapabilities`]: that type is the view seam's
 //! narrow list, while Section 3.6 also names the control plane's downloads,
 //! permissions, print and devtools.

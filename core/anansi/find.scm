@@ -4,7 +4,7 @@
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 ;; The page search: the query a buffer asked for, the options it asked with, and
-;; the count the engine answered (README.org, Section 3.6; task M2-04).
+;; the count the engine answered (README.md, Section 3.6; task M2-04).
 ;;
 ;; A find is three facts and an answer.  The facts are what a person set: the text
 ;; they typed, whether upper and lower case are told apart, and whether the text is

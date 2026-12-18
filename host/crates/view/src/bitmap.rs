@@ -15,7 +15,7 @@
 //! # Why a bitmap is beside the frame and not inside it
 //!
 //! A [`crate::Frame`] is still a view, a serial and a size, and deliberately no pixels
-//! (README.org, invariant 1: the engine renders, and a host that copied pixels through
+//! (README.md, invariant 1: the engine renders, and a host that copied pixels through
 //! the contract would be a second renderer on a slower path).  The bitmap is the
 //! *engine's own output*; it is a shared value here so that the host can be
 //! engine-agnostic about pixels -- one type for every adapter's `take_bitmap` --

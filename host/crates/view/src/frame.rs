@@ -5,14 +5,14 @@
 
 //! Frames, damage, and the surface a backend presents into.
 //!
-//! README.org, Section 3.3 gives the backend one job in one sentence: *"present a
+//! README.md, Section 3.3 gives the backend one job in one sentence: *"present a
 //! frame at a rectangle, scale and damage"*.  This module is those four nouns.
 //!
 //! # A frame carries no pixels
 //!
 //! [`Frame`] says which view has a new picture, which serial it has and how big it
 //! is.  It deliberately does not carry the pixels, and that is invariant 1 of
-//! README.org ("the engine renders"): the pixels live in the engine's own surface
+//! README.md ("the engine renders"): the pixels live in the engine's own surface
 //! (`native`) or in a texture the engine handed over (`texture`), and a host that
 //! copied them through this crate would be a second renderer with a slower path.
 //! What the recording surface below records is therefore the *presentation* -- where
@@ -26,7 +26,7 @@
 //! so a surface that could not be presented into has already failed by then, by
 //! name.  Making `present` fallible would create a per-frame error path that no
 //! caller could do anything with, and the honest place for "the GPU context went
-//! away" is the engine's crash path (README.org, Section 6.5), not the frame loop.
+//! away" is the engine's crash path (README.md, Section 6.5), not the frame loop.
 
 use std::cell::RefCell;
 use std::fmt;
@@ -184,7 +184,7 @@ pub trait Surface {
 /// A surface that records every present instead of drawing it.
 ///
 /// It is not a stub and not a mock: it is the surface a `frame`/headless backend and
-/// every backend harness present into (README.org, Section 3.3 lists `frame` as a
+/// every backend harness present into (README.md, Section 3.3 lists `frame` as a
 /// real backend for CI and SSH, and Section 9 names a recording surface as how "the
 /// view backends" layer is tested).  Because it keeps the whole [`Presented`] value,
 /// a test can assert the rectangle, the scale and the damage a backend claims, which

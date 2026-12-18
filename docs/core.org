@@ -5,9 +5,9 @@
 #+startup: overview
 
 #+begin_quote
-This is part of the anansi spec, whose entry point is [[file:../README.org][README.org]].  Section
+This is part of the anansi spec, whose entry point is [[file:../README.md][README.md]].  Section
 numbers are stable and are what the source tree cites (a comment that says
-"README.org, Section 5.3" means the IPC subsection, wherever this file is); the
+"README.md, Section 5.3" means the IPC subsection, wherever this file is); the
 documentation map in the README says which file holds which section.
 #+end_quote
 * 4. The core (Guile 3)

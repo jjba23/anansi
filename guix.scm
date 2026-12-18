@@ -46,7 +46,7 @@
 ;;   share/guile/site/3.0/anansi/   the core, as `(anansi ...)' modules
 ;;   share/guile/site/3.0/config/   the configuration vocabulary the core imports
 ;;   share/applications/anansi.desktop, share/icons/hicolor/256x256/apps/anansi.jpeg
-;;   share/doc/anansi/README.org, LICENSE
+;;   share/doc/anansi/README.md, LICENSE
 ;;
 ;; The launcher is *wrapped*: `ANANSI_CORE_DIR' names the store's core,
 ;; `ANANSI_GUILE' the store's interpreter, and `GUILE_LOAD_PATH' carries the site
@@ -70,7 +70,7 @@
              (gnu packages sqlite)
              (gnu packages webkit))
 
-;; The pinned siblings (README.org, Section 11, task M4-01; Section 18).
+;; The pinned siblings (README.md, Section 11, task M4-01; Section 18).
 ;; `lenkesamler' and `araneola' are consumed from a checkout at these tags, not
 ;; vendored; `siblings/pins.scm' is the truth, `maak siblings' compares the two,
 ;; and this define is what makes the pins visible here rather than only in a
@@ -96,7 +96,7 @@
 (define-public anansi
   (package
     (name "anansi")
-    (version "1.1.14")
+    (version "1.1.15")
     (source
      (local-file %source-dir
                  #:recursive? #t
@@ -190,7 +190,7 @@
                (install-file "resources/anansi.jpeg"
                              (string-append out
                                             "/share/icons/hicolor/256x256/apps"))
-               (install-file "README.org" (string-append out "/share/doc/anansi"))
+               (install-file "README.md" (string-append out "/share/doc/anansi"))
                (install-file "LICENSE" (string-append out "/share/doc/anansi"))
                ;; Chromium's resources, beside the three binaries: CEF resolves
                ;; its .pak files, icudtl.dat and the locales from the

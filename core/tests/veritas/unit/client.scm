@@ -50,6 +50,18 @@
 (define (join-quietly thread)
   (catch #t (lambda () (join-thread thread (cons 2 0))) (lambda arguments #t)))
 
+;; The version `(anansi api)' holds now, resolved at run time.
+;;
+;; `(anansi-version)' imported into a compiled module is a constant the compiler
+;; can fold into the module's bytecode: a warm `~/.cache/guile/ccache' entry for
+;; this file, built before a version bump, then answers the version of the tree
+;; it was compiled against and the assertion below fails on a bump that changed
+;; nothing else.  The endpoint resolves the version the same way (`core-version'
+;; in `(anansi client)') and for the same reason, so this is the same question
+;; asked of the same module.
+(define (version-now)
+  ((module-ref (resolve-module '(anansi api) #t) 'anansi-version)))
+
 (define %sockets 0)
 
 (define (temporary-directory)
@@ -257,7 +269,7 @@
              (assert-equal #:expect "anansi-core"
                #:got (assoc-ref body "name")
                #:name "and names the core as the peer")
-             (assert-equal #:expect (anansi-version)
+             (assert-equal #:expect (version-now)
                #:got (assoc-ref body "version")
                #:name "with the version the core reports"))
            (close-port port)))))

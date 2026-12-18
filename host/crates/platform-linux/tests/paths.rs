@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! The path rules of README.org, Sections 3.5 and 4.4, proved one scenario at a
+//! The path rules of README.md, Sections 3.5 and 4.4, proved one scenario at a
 //! time: the overrides, the XDG bases, the home-directory fallbacks, the refusal a
 //! process with no home gets, the modes `create` promises, and the file paths that
 //! must stay paths.

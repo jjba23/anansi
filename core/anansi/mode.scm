@@ -3,7 +3,7 @@
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; Modes: a file that adds behaviour to a buffer (README.org, Sections 4.2 and
+;; Modes: a file that adds behaviour to a buffer (README.md, Sections 4.2 and
 ;; 4.9; task M3-01).
 ;;
 ;; A mode is what makes this browser programmable instead of configurable.  The

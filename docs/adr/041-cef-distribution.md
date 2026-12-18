@@ -9,7 +9,7 @@
 M0-06 is "CEF adapter: pin CEF, build the shim, create a browser, navigate,
 load/title/URL events, input, scroll, video, sandbox on", and its "done when" is a
 real page in Chromium. M0-11 is the `native` vs `texture` bake-off, which needs
-the same runtime to measure. README.org, Section 1.1 already settles the policy
+the same runtime to measure. README.md, Section 1.1 already settles the policy
 ("Chromium ships with us"; a pinned CEF distribution and its helper binaries are a
 release dependency), and Section 6.2 settles the embedding (CEF on Linux, macOS
 and Windows; a native child view by default, OSR where the host composites).

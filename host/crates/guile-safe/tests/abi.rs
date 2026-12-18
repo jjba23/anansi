@@ -37,7 +37,7 @@
 //! representation being handled, not about Scheme's error messages.
 //!
 //! Guile is global and thread-affine, so this binary has its own `main` and does
-//! everything on one thread (README.org, Section 16, rule 1).
+//! everything on one thread (README.md, Section 16, rule 1).
 
 mod harness;
 
@@ -124,7 +124,7 @@ fn main() {
         || {
             // `scm_from_utf8_stringn`/`scm_to_utf8_stringn` take and answer a
             // length.  A NUL-terminated conversion would cut this string at the
-            // interior NUL, which is the bug README.org, Section 16, rule 9 names.
+            // interior NUL, which is the bug README.md, Section 16, rule 9 names.
             // The length is asked of the interpreter, through a procedure call, so
             // the Scheme side of the crossing is asserted and not just the Rust one.
             let text = "before\0after".to_owned();
@@ -232,7 +232,7 @@ fn main() {
 
     cases.case("#f is not zero, and not the empty list", || {
         // The cached `#f` is compared by word.  These are four different words,
-        // which is the whole of README.org, Section 16, rule 7.
+        // which is the whole of README.md, Section 16, rule 7.
         let falsity = guile.eval_rooted("(not #t)").expect("#f evaluates");
         let nil = guile.eval_rooted("'()").expect("'() evaluates");
         let zero = guile.eval_rooted("0").expect("0 evaluates");

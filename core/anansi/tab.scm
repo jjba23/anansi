@@ -3,7 +3,7 @@
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; Tabs and the workspace that holds them (README.org, Section 4.6; task M1-09).
+;; Tabs and the workspace that holds them (README.md, Section 4.6; task M1-09).
 ;;
 ;; A tab is a slot in the layout: it owns one frame, and the frame owns the split
 ;; tree and the buffers its panes show.  A workspace holds a *forest* of tabs, so

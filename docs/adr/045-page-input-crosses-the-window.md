@@ -21,7 +21,7 @@ window's GTK controllers did not exist, and the host had no way to receive an ev
 from the window.
 
 The window is another process (ADR-043), so this is a wire question. Two rules
-bound the answer. First, typing must not cross into Lisp: README.org's invariant 3
+bound the answer. First, typing must not cross into Lisp: README.md's invariant 3
 and the "no Lisp in the fast path" promise mean a keystroke may not be a core
 request, or typing would cost a process round trip per character. Second, the
 window is already talking to the host: it writes `ready` and `closed` on its

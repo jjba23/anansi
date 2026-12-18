@@ -4,7 +4,7 @@
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 //! The `anansi` launcher: paths, environment, two children and a way out
-//! (README.org, Section 3.2, and task M0-02 in Section 11).
+//! (README.md, Section 3.2, and task M0-02 in Section 11).
 //!
 //! The launcher is the only process a user starts.  It decides where the runtime
 //! directory is, mints the handshake token, starts `anansi-host` with the
@@ -53,11 +53,11 @@
 //! all.  The path *rules* (XDG, cache, config, temp) belong to `platform-linux`
 //! from M0-04; the runtime-directory rule is here, in plain `std`, with no
 //! `cfg(target_os)` and no `cfg!(...)` anywhere: this module never asks which OS
-//! it is on, which is invariant 12 of README.org, Section 2.
+//! it is on, which is invariant 12 of README.md, Section 2.
 //!
 //! # What this launcher deliberately does not do
 //!
-//! - *No restart policy.*  README.org, Section 6.5 gives the launcher backoff,
+//! - *No restart policy.*  README.md, Section 6.5 gives the launcher backoff,
 //!   a maximum number of attempts and a safe mode without user configuration.
 //!   None of it is here: v0's core has no state to restore, so a restart would
 //!   restart nothing, and inventing the policy before the thing it protects

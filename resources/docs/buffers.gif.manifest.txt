@@ -1,25 +1,27 @@
 anansi demo gif
 ================
 output: resources/docs/buffers.gif
-sha256: 388fbbf1f6c4afd3b546c6946dc93c84fb3769950ef17cea452165b4496dd62e
-bytes: 542813
+sha256: 472fbaea86a866baf8537dc8df9283a3f79361f768f7423536a7c31cada6065a
+bytes: 599867
 format: gif
 cut: feature buffers
-scenes: 10
-captured: 29 of 29 (selected: which-key-cx4, palette-narrow, split, independent, focus, new-buffer, switch-buffer, switch-buffer-done, open-url-new-buffer, second-tab)
-duration-seconds: 16.8
+scenes: 12
+captured: 40 of 40 (selected: which-key-cx4, palette-narrow, split, independent, focus, new-buffer, switch-buffer, switch-buffer-done, open-url-new-buffer, split-right, split-nav, second-tab)
+duration-seconds: 19.8
 speed: 30 fps motion frames
 film:
-  scene 01  which-key: the C-x 4 independent-buffer prefix (1.5s)
-  scene 02  M-x, narrowed to the independent-buffer commands (1.5s)
-  scene 03  a split: one buffer in two panes (1.4s)
-  scene 04  independent: live page in the bottom pane, gold accent (2.2s)
-  scene 05  C-x o: the other pane has the keyboard (1.3s)
-  scene 06  C-x 4 n: a fresh buffer in this pane (1.6s)
-  scene 07  C-x 4 b: choose any buffer for this pane (1.6s)
-  scene 08  a pane pointed at another tab's buffer (1.8s)
-  scene 09  open-url-new-buffer: any URL, its own buffer (1.9s)
-  scene 10  the second tab's independent buffers, kept (2.0s)
+  scene 01  which-key: the C-x 4 independent-buffer prefix (1.4s)
+  scene 02  M-x: narrowed to the C-x 4 commands (1.6s)
+  scene 03  C-x 2: one buffer in two panes (1.6s)
+  scene 04  independent: a live page in the second pane, gold accent (1.8s)
+  scene 05  C-x o: the other pane takes the keyboard (1.2s)
+  scene 06  C-x 4 n: a fresh buffer in this pane (1.4s)
+  scene 07  C-x 4 b: choose any buffer for this pane (1.4s)
+  scene 08  a pane pointed at another tab's buffer (1.6s)
+  scene 09  open-url-new-buffer: any URL, its own buffer (1.6s)
+  scene 10  C-x 3: a split to the right (1.6s)
+  scene 11  S-arrows: windmove walks the three panes (3.0s), 90 frames
+  scene 12  C-x t o: the settings tab, its three panes kept (1.6s)
   (frames are kept under reports/doc-gifs)
 engine: chromium
 frame-rate: 12
@@ -29,10 +31,10 @@ window: 1280x1080+0,0
 display: :160
 network: live pages: https://news.ycombinator.com/ https://en.wikipedia.org/wiki/Guile_(programming_language) https://srfi.schemers.org/ https://guix.gnu.org/ https://example.org/
 script: scripts/demo-gif.scm
-script-sha256: cb533c3771d5bfeaa801313c000c22636f25bd694195219eef69bb3e96715fda
+script-sha256: cb936401d8a06e77e746ccb11ac6dd4d867f94f547e36cccc6f2e7f8dd2cd9de
 config: reports/doc-gifs/config.scm
 config-sha256: 4ae7423f4adda0bac96a040af4fe2c6f130d20f91dd8e2fc7c0f84db9c545ecb
-git-commit: c392e98b1865603d4e2808d6266cd7f738780834
+git-commit: bf343303eea8a3a9996bb0fb05def027ef3134e1
 
 git-status: dirty
 tools:

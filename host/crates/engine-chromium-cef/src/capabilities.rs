@@ -8,7 +8,7 @@
 //! [`section36`] is the audit `anansi --capabilities` prints.  It is deliberately
 //! wider than [`EngineCapabilities`]: that type is the view seam's narrow list, while
 //! Section 3.6 also names the control plane's downloads, permissions, print and
-//! devtools (README.org, Section 3.1).  A row that maps to a view capability still
+//! devtools (README.md, Section 3.1).  A row that maps to a view capability still
 //! reads its answer from [`engine_capabilities`], so the two reports cannot drift.
 //!
 //! This module is compiled without the `cef-runtime` feature on purpose: a report

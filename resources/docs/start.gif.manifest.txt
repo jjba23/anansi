@@ -1,16 +1,16 @@
 anansi demo gif
 ================
 output: resources/docs/start.gif
-sha256: e84339f7f577757ab71cc82a0444e5559422f67c8f58545d88a918ccb6ab35fb
-bytes: 29093
+sha256: 455fee298bc134c5db570350aea3100e38091210deb0ee90faa727a403f03fdf
+bytes: 29043
 format: gif
 cut: feature start
 scenes: 1
-captured: 29 of 29 (selected: start)
-duration-seconds: 1.8
+captured: 40 of 40 (selected: start)
+duration-seconds: 1.6
 speed: 30 fps motion frames
 film:
-  scene 01  the start page (1.8s)
+  scene 01  the start page: the chrome at rest (1.6s)
   (frames are kept under reports/doc-gifs)
 engine: chromium
 frame-rate: 12
@@ -20,10 +20,10 @@ window: 1280x1080+0,0
 display: :160
 network: none (no web scene plays in this cut)
 script: scripts/demo-gif.scm
-script-sha256: cb533c3771d5bfeaa801313c000c22636f25bd694195219eef69bb3e96715fda
+script-sha256: cb936401d8a06e77e746ccb11ac6dd4d867f94f547e36cccc6f2e7f8dd2cd9de
 config: reports/doc-gifs/config.scm
 config-sha256: 4ae7423f4adda0bac96a040af4fe2c6f130d20f91dd8e2fc7c0f84db9c545ecb
-git-commit: c392e98b1865603d4e2808d6266cd7f738780834
+git-commit: bf343303eea8a3a9996bb0fb05def027ef3134e1
 
 git-status: dirty
 tools:

@@ -45,7 +45,7 @@
       supportedSystems = [ "x86_64-linux" "aarch64-linux" ];
       forAllSystems = nixpkgs.lib.genAttrs supportedSystems;
 
-      # The pinned siblings (README.org, Section 11, task M4-01; Section 18).
+      # The pinned siblings (README.md, Section 11, task M4-01; Section 18).
       # `lenkesamler' and `araneola' are consumed from a checkout at these tags,
       # never vendored; `siblings/pins.scm' is the truth and `maak siblings'
       # compares this file, `manifest.scm' and `guix.scm' against it.  The

@@ -1,4 +1,4 @@
-;; anansi -- the pages the browser shows about itself (README.org, Section
+;; anansi -- the pages the browser shows about itself (README.md, Section
 ;; 4.2; task M1-04).
 ;;
 ;; A page is an SXML document and nothing else: a list whose head is an element

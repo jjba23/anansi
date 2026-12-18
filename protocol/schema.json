@@ -3,7 +3,7 @@
   "$comment": "SPDX-License-Identifier: MIT -- Copyright © Josep Bigorra <jjbigorra@gmail.com>.  JSON has no comment syntax, so the header every source file in this tree carries is a $comment here; validators ignore it.",
   "$id": "https://anansi.org/protocol/v0/schema.json",
   "title": "anansi IPC v0 message",
-  "description": "One anansi IPC message as it appears on the wire (README.org, Section 5.3): UTF-8, newline-delimited JSON, exactly one message per line, and no line break inside a message. A line is bounded to 1 MiB, because a peer that can make the other side allocate without a limit is a peer that can stop it. Every line the core sends the host and every line the host sends the core is validated against this schema before it is looked at, so this file, and not a struct in either process, is the single source of truth for what may cross the socket. Two rules decide every case here: an unknown FIELD is ignored (no object in this schema is closed with \"additionalProperties\": false, so a newer peer can add to a message and an older peer still loads it), and an unknown METHOD or EVENT NAME is an error (a closed enum in $defs.methodName and $defs.eventName, answered with error kind \"unknown-method\"), because a peer that silently accepts a call it cannot answer is harder to debug than one that says so. The fields \"id\", \"method\", \"params\", \"ok\", \"error\", \"value\", \"event\", \"hello\" and \"hello-ack\" are reserved: they are what this schema discriminates envelopes on.",
+  "description": "One anansi IPC message as it appears on the wire (README.md, Section 5.3): UTF-8, newline-delimited JSON, exactly one message per line, and no line break inside a message. A line is bounded to 1 MiB, because a peer that can make the other side allocate without a limit is a peer that can stop it. Every line the core sends the host and every line the host sends the core is validated against this schema before it is looked at, so this file, and not a struct in either process, is the single source of truth for what may cross the socket. Two rules decide every case here: an unknown FIELD is ignored (no object in this schema is closed with \"additionalProperties\": false, so a newer peer can add to a message and an older peer still loads it), and an unknown METHOD or EVENT NAME is an error (a closed enum in $defs.methodName and $defs.eventName, answered with error kind \"unknown-method\"), because a peer that silently accepts a call it cannot answer is harder to debug than one that says so. The fields \"id\", \"method\", \"params\", \"ok\", \"error\", \"value\", \"event\", \"hello\" and \"hello-ack\" are reserved: they are what this schema discriminates envelopes on.",
   "type": "object",
   "oneOf": [
     { "$ref": "#/$defs/hello" },
@@ -15,7 +15,7 @@
   ],
   "$defs": {
     "protocolVersion": {
-      "description": "The IPC protocol version this schema describes, and the only number a peer speaking it may declare or agree to. The version is an integer rather than a version string so that a comparison is a comparison and not a parse; a hello that declares another number is refused, which is why this is a const and not a range. A refused handshake is not answered with an error message: there is no request id at that point to answer, so the socket is closed and the side that refused reports unsupported-version locally (README.org, Section 5.3).",
+      "description": "The IPC protocol version this schema describes, and the only number a peer speaking it may declare or agree to. The version is an integer rather than a version string so that a comparison is a comparison and not a parse; a hello that declares another number is refused, which is why this is a const and not a range. A refused handshake is not answered with an error message: there is no request id at that point to answer, so the socket is closed and the side that refused reports unsupported-version locally (README.md, Section 5.3).",
       "type": "integer",
       "const": 1
     },
@@ -25,22 +25,22 @@
       "minimum": 1
     },
     "handshakeToken": {
-      "description": "The random token the launcher mints and both sides compare, alongside the socket in the runtime directory that is mode 0600 (README.org, Section 5.3). It is the protocol's own proof that the process on the other end is the one the launcher started, so it is compared byte for byte and never interpreted. The shape is fixed rather than bounded: 32 random bytes written as 64 lowercase hex characters, which is what the launcher mints and what the transport accepts, and stating it here is what keeps one rule instead of two.",
+      "description": "The random token the launcher mints and both sides compare, alongside the socket in the runtime directory that is mode 0600 (README.md, Section 5.3). It is the protocol's own proof that the process on the other end is the one the launcher started, so it is compared byte for byte and never interpreted. The shape is fixed rather than bounded: 32 random bytes written as 64 lowercase hex characters, which is what the launcher mints and what the transport accepts, and stating it here is what keeps one rule instead of two.",
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
     },
     "bufferId": {
-      "description": "An opaque handle for one core buffer, minted by the core. The host records it with the view it created, so that a view can be reported against the buffer that owns it, but it never decides which buffer is current: buffers are core state (README.org, Section 4.2). It is a string, not an integer, because the core owns the numbering space and neither side should be able to do arithmetic on a handle.",
+      "description": "An opaque handle for one core buffer, minted by the core. The host records it with the view it created, so that a view can be reported against the buffer that owns it, but it never decides which buffer is current: buffers are core state (README.md, Section 4.2). It is a string, not an integer, because the core owns the numbering space and neither side should be able to do arithmetic on a handle.",
       "type": "string",
       "minLength": 1
     },
     "viewId": {
-      "description": "An opaque handle for one engine view, minted by the host and stable for the life of that view. The core stores it and passes it back in every message about that view; it is never interpreted, and it is not a buffer id, because one buffer can lose its view in an engine crash and be given another one (README.org, Section 6.5).",
+      "description": "An opaque handle for one engine view, minted by the host and stable for the life of that view. The core stores it and passes it back in every message about that view; it is never interpreted, and it is not a buffer id, because one buffer can lose its view in an engine crash and be given another one (README.md, Section 6.5).",
       "type": "string",
       "minLength": 1
     },
     "downloadId": {
-      "description": "An opaque handle for one download, minted by the host's download table and stable for the life of that download. The core records it with the row it draws and passes it back in download.cancel, download.open and download.reveal; it is never interpreted, and it is not a view id, because a download belongs to the session and outlives the page that asked for it (README.org, Section 4.7).",
+      "description": "An opaque handle for one download, minted by the host's download table and stable for the life of that download. The core records it with the row it draws and passes it back in download.cancel, download.open and download.reveal; it is never interpreted, and it is not a view id, because a download belongs to the session and outlives the page that asked for it (README.md, Section 4.7).",
       "type": "string",
       "minLength": 1
     },
@@ -50,7 +50,7 @@
       "enum": ["completed", "cancelled", "failed"]
     },
     "viewRect": {
-      "description": "Where a view sits in its window, in logical pixels: [x, y, width, height]. The core decides the layout because frames, windows and splits are core state (README.org, Section 4.2, invariant 4), and the host applies it to whatever display backend it chose; it never invents a rectangle of its own for a view the core has placed. A width or height below one is not a rectangle, so a collapsed pane is a layout bug the schema refuses rather than a zero-sized surface an engine has to survive.",
+      "description": "Where a view sits in its window, in logical pixels: [x, y, width, height]. The core decides the layout because frames, windows and splits are core state (README.md, Section 4.2, invariant 4), and the host applies it to whatever display backend it chose; it never invents a rectangle of its own for a view the core has placed. A width or height below one is not a rectangle, so a collapsed pane is a layout bug the schema refuses rather than a zero-sized surface an engine has to survive.",
       "type": "array",
       "minItems": 4,
       "maxItems": 4,
@@ -63,13 +63,13 @@
       ]
     },
     "url": {
-      "description": "An absolute URL as the engine or the core spells it, kept verbatim. anansi does not rewrite URLs on the way through IPC: the engine is the authority on what it loaded, and canonicalisation is araneola's job on the core side (README.org, Section 4.5). The pattern requires a scheme and forbids whitespace, which is all the protocol itself can check without owning a URL parser.",
+      "description": "An absolute URL as the engine or the core spells it, kept verbatim. anansi does not rewrite URLs on the way through IPC: the engine is the authority on what it loaded, and canonicalisation is araneola's job on the core side (README.md, Section 4.5). The pattern requires a scheme and forbids whitespace, which is all the protocol itself can check without owning a URL parser.",
       "type": "string",
       "maxLength": 8192,
       "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:[^\\s]*$"
     },
     "engine": {
-      "description": "Which engine renders a view, named as the user sees it. \"chromium\" is the required engine, \"webkit\" and \"servo\" are adapters with their own milestones, and \"mock\" is the in-process scripted test double (README.org, Section 1.1). The mock is a member of this enum rather than a test-only switch in the core, so that a test exercises the same messages a real engine does.",
+      "description": "Which engine renders a view, named as the user sees it. \"chromium\" is the required engine, \"webkit\" and \"servo\" are adapters with their own milestones, and \"mock\" is the in-process scripted test double (README.md, Section 1.1). The mock is a member of this enum rather than a test-only switch in the core, so that a test exercises the same messages a real engine does.",
       "type": "string",
       "enum": ["chromium", "webkit", "servo", "mock"]
     },
@@ -85,7 +85,7 @@
       "enum": ["navigate", "reload", "stop", "zoom", "scroll", "evaluate", "find", "proxy", "clear-storage", "save-page", "devtools", "accessibility-tree", "permission"]
     },
     "errorKind": {
-      "description": "Why a request failed, as a small closed vocabulary the core can switch on. \"unknown-method\": the method is not a key of $defs.methods, which is an error even though an unknown field is not. \"malformed\": the line was not a message this schema accepts, or was too large. \"timeout\": the host gave up waiting for the engine, because every call has a timeout and a cancellation path (README.org, Section 5.2). \"unsupported-version\": the peer declared a protocol version this side does not speak. \"capability-missing\": the engine cannot do what was asked, and the reason names the missing capability; it is a named failure and never a crash or a silent no-op (README.org, Section 3.6). \"store-failed\": the derived index refused the request -- it could not be opened, the file a rebuild named is not the canonical shape, or SQLite said no -- with the store's own sentence in the message, because an index that failed silently would answer every later question from stale rows. A failure that is none of these is a schema change, made in this file first.",
+      "description": "Why a request failed, as a small closed vocabulary the core can switch on. \"unknown-method\": the method is not a key of $defs.methods, which is an error even though an unknown field is not. \"malformed\": the line was not a message this schema accepts, or was too large. \"timeout\": the host gave up waiting for the engine, because every call has a timeout and a cancellation path (README.md, Section 5.2). \"unsupported-version\": the peer declared a protocol version this side does not speak. \"capability-missing\": the engine cannot do what was asked, and the reason names the missing capability; it is a named failure and never a crash or a silent no-op (README.md, Section 3.6). \"store-failed\": the derived index refused the request -- it could not be opened, the file a rebuild named is not the canonical shape, or SQLite said no -- with the store's own sentence in the message, because an index that failed silently would answer every later question from stale rows. A failure that is none of these is a schema change, made in this file first.",
       "type": "string",
       "enum": [
         "unknown-method",
@@ -167,7 +167,7 @@
       "enum": ["view.create", "view.command", "view.destroy", "prompt.rank", "tree.subtree", "tree.siblings", "tree.search", "tree.rebuild", "job.start", "job.cancel", "download.cancel", "download.open", "download.reveal", "policy.set", "quit"]
     },
     "eventName": {
-      "description": "Every event in the protocol, in either direction. Like the method list, it is closed: an event name outside it is a malformed message, because a peer that has to ignore unknown events would never notice that the other side forgot to send a known one. Each event's direction is part of its declaration in $defs.events: the host reports view.load-changed, view.title-changed, view.url-changed, view.crashed, view.find-changed, a routed command, prompt input, a page's request for a new tab, a secondary click that asks for the context menu, a click on the tab strip, a supervised job's progress and end and a download's progress and end to the core, and the core tells the host where a view is, whether it has focus, which compiled keymap to route with, what its mode line, tab strip, prompt and echo area show, and what a reload or a mode changed through view.show, view.focus, keymap.changed, faces.changed, chrome.mode-line, chrome.rows, view.hide, view.suspend, view.resume, tab.strip, prompt and prompt.close (README.org, Section 5.3). The core also states what its trees gained through tree.append, so the host can write the derived index (host.org, Section 5.3; M4-03). The view reports, the job and download progress, the layout, the keymap, the mode line and the tab strip are coalescible because only the newest value is meaningful; command, prompt.input, tab.click, view.permission-request, view.permission-decision, job.finished, download.finished and tree.append are reliable, because a dropped keystroke is a command or character the user gave, a dropped tab click is a switch the person asked for, a dropped permission request or decision leaves a page waiting on a callback nobody answers, a dropped job or download end leaves a row that never goes away, and a dropped node is history the index never had. Fifteen travel host to core and fifteen core to host. A test asserts that this enum, the keys of $defs.events and anansi_ipc::EVENTS agree.",
+      "description": "Every event in the protocol, in either direction. Like the method list, it is closed: an event name outside it is a malformed message, because a peer that has to ignore unknown events would never notice that the other side forgot to send a known one. Each event's direction is part of its declaration in $defs.events: the host reports view.load-changed, view.title-changed, view.url-changed, view.crashed, view.find-changed, a routed command, prompt input, a page's request for a new tab, a secondary click that asks for the context menu, a click on the tab strip, a supervised job's progress and end and a download's progress and end to the core, and the core tells the host where a view is, whether it has focus, which compiled keymap to route with, what its mode line, tab strip, prompt and echo area show, and what a reload or a mode changed through view.show, view.focus, keymap.changed, faces.changed, chrome.mode-line, chrome.rows, view.hide, view.suspend, view.resume, tab.strip, prompt and prompt.close (README.md, Section 5.3). The core also states what its trees gained through tree.append, so the host can write the derived index (host.org, Section 5.3; M4-03). The view reports, the job and download progress, the layout, the keymap, the mode line and the tab strip are coalescible because only the newest value is meaningful; command, prompt.input, tab.click, view.permission-request, view.permission-decision, job.finished, download.finished and tree.append are reliable, because a dropped keystroke is a command or character the user gave, a dropped tab click is a switch the person asked for, a dropped permission request or decision leaves a page waiting on a callback nobody answers, a dropped job or download end leaves a row that never goes away, and a dropped node is history the index never had. Fifteen travel host to core and fifteen core to host. A test asserts that this enum, the keys of $defs.events and anansi_ipc::EVENTS agree.",
       "type": "string",
       "enum": [
         "view.load-changed",
@@ -500,7 +500,7 @@
     "methods": {
       "description": "The method table: every method a request may name, keyed by its name in request.method, with the schema of its params and the schema of its result. This table is the protocol, not a copy of it: the request envelope validates params against it, both processes read it to know what a call means, and a test asserts that its keys are exactly anansi_ipc::METHODS. A name that is not a key here is an unknown-method error.",
       "view.create": {
-        "description": "Create an engine view in the host window for a buffer the core already has, and load nothing yet; the core follows with view.command navigate. The view is attached hidden: a tab that is not active yet, or that will stay in the background, must not paint over the page a person is reading. The core makes a view visible with view.show, whose rectangle is both its placement and its appearance. The host chooses the presentation backend (native, texture or frame, README.org, Section 3.3) and must attach the engine named here or answer capability-missing naming the engine it cannot serve: it does not substitute one adapter for another. The engine it can serve is the one it named in hello-ack. The answer carries the view handle the core must use from then on. A buffer that already has a view asks for nothing: one buffer, one view.",
+        "description": "Create an engine view in the host window for a buffer the core already has, and load nothing yet; the core follows with view.command navigate. The view is attached hidden: a tab that is not active yet, or that will stay in the background, must not paint over the page a person is reading. The core makes a view visible with view.show, whose rectangle is both its placement and its appearance. The host chooses the presentation backend (native, texture or frame, README.md, Section 3.3) and must attach the engine named here or answer capability-missing naming the engine it cannot serve: it does not substitute one adapter for another. The engine it can serve is the one it named in hello-ack. The answer carries the view handle the core must use from then on. A buffer that already has a view asks for nothing: one buffer, one view.",
         "params": {
           "type": "object",
           "required": ["buffer", "engine"],
@@ -520,7 +520,7 @@
         }
       },
       "view.command": {
-        "description": "Send one command to one view. This is one method with a command name rather than one method per operation, because the operations share a timeout, a cancellation path and an error shape, and the core's adapter interface has the same list (README.org, Section 6.1). v0 declares thirteen commands: \"navigate\" loads a URL, \"reload\" loads the page the view is already showing again, \"stop\" cancels the load in progress, \"zoom\" sets the page's zoom factor, \"scroll\" moves the page by a number of logical points and is eased over frames by the host, \"evaluate\" runs a script in the page and answers with its result, \"find\" searches the page for text and reports its match count as a view.find-changed event, \"proxy\" gives the view its own network route, or restores the engine's direct one, \"clear-storage\" clears one origin's cookies, local storage, cache and service workers, \"save-page\" writes the page as a PDF or a BMP screenshot, \"devtools\" opens the page's inspector, \"accessibility-tree\" exports the page's accessibility tree, and \"permission\" applies one decision to one origin's permission for the view. An engine that cannot give a view its own request context answers capability-missing with proxy as the reason, one that cannot clear answers it with storage as the reason, one that cannot save answers it with save-page, one with no inspector answers it with devtools, one with no accessibility export answers it with accessibility-tree, and one with no permission handler answers it with permissions.",
+        "description": "Send one command to one view. This is one method with a command name rather than one method per operation, because the operations share a timeout, a cancellation path and an error shape, and the core's adapter interface has the same list (README.md, Section 6.1). v0 declares thirteen commands: \"navigate\" loads a URL, \"reload\" loads the page the view is already showing again, \"stop\" cancels the load in progress, \"zoom\" sets the page's zoom factor, \"scroll\" moves the page by a number of logical points and is eased over frames by the host, \"evaluate\" runs a script in the page and answers with its result, \"find\" searches the page for text and reports its match count as a view.find-changed event, \"proxy\" gives the view its own network route, or restores the engine's direct one, \"clear-storage\" clears one origin's cookies, local storage, cache and service workers, \"save-page\" writes the page as a PDF or a BMP screenshot, \"devtools\" opens the page's inspector, \"accessibility-tree\" exports the page's accessibility tree, and \"permission\" applies one decision to one origin's permission for the view. An engine that cannot give a view its own request context answers capability-missing with proxy as the reason, one that cannot clear answers it with storage as the reason, one that cannot save answers it with save-page, one with no inspector answers it with devtools, one with no accessibility export answers it with accessibility-tree, and one with no permission handler answers it with permissions.",
         "params": {
           "type": "object",
           "required": ["view", "command", "arguments"],
@@ -688,7 +688,7 @@
                       },
                       "regex": {
                         "type": "boolean",
-                        "description": "Whether the query is a regular expression rather than literal text. Absent means false. No engine's native find takes one, so this is the option that makes the host search with a content script instead (README.org, Section 6.1; M2-04)."
+                        "description": "Whether the query is a regular expression rather than literal text. Absent means false. No engine's native find takes one, so this is the option that makes the host search with a content script instead (README.md, Section 6.1; M2-04)."
                       }
                     },
                     "description": "The arguments of find: the query, and the orientation and match options that decide how it searches."
@@ -793,7 +793,7 @@
         }
       },
       "view.destroy": {
-        "description": "Destroy one engine view and release whatever the host holds for it: the engine view, its GPU surface and its place in the window. The buffer survives, because a buffer is core state and closing a view is not closing what the user is reading (README.org, Section 4.6). A view id that is already gone is not an error worth inventing a kind for: the host answers ok, since the view being absent is what was asked for.",
+        "description": "Destroy one engine view and release whatever the host holds for it: the engine view, its GPU surface and its place in the window. The buffer survives, because a buffer is core state and closing a view is not closing what the user is reading (README.md, Section 4.6). A view id that is already gone is not an error worth inventing a kind for: the host answers ok, since the view being absent is what was asked for.",
         "params": {
           "type": "object",
           "required": ["view"],
@@ -999,7 +999,7 @@
         }
       },
       "tree.rebuild": {
-        "description": "Rebuild the derived index's visit tree from the canonical s-expression the core wrote, and answer how many nodes were written. It is the only method that writes the index from a file (README.org, Section 4.5 rule 3), and it exists for the case the index was deleted, is stale, or was never built -- losing a derived index must cost nothing, so the file the core owns must be able to fill it again in one call. The write is one transaction over a file that is read and validated first, so a file that is refused for any reason leaves the index exactly as it was: a half-applied rebuild would be an index that matches neither the file nor what it held. The path is a path on the host's filesystem and not a URL, because the file is the core's and both processes share the session's directories. The answer is the count and not the nodes: a ten-thousand-node history does not fit one line, and the core already holds the tree it just asked to be indexed. This build rebuilds the visit tree; a bookmark or an outline rebuild is capability-missing, naming the tree, because their files and readers belong to the tasks that produce them (M4-02, M6).",
+        "description": "Rebuild the derived index's visit tree from the canonical s-expression the core wrote, and answer how many nodes were written. It is the only method that writes the index from a file (README.md, Section 4.5 rule 3), and it exists for the case the index was deleted, is stale, or was never built -- losing a derived index must cost nothing, so the file the core owns must be able to fill it again in one call. The write is one transaction over a file that is read and validated first, so a file that is refused for any reason leaves the index exactly as it was: a half-applied rebuild would be an index that matches neither the file nor what it held. The path is a path on the host's filesystem and not a URL, because the file is the core's and both processes share the session's directories. The answer is the count and not the nodes: a ten-thousand-node history does not fit one line, and the core already holds the tree it just asked to be indexed. This build rebuilds the visit tree; a bookmark or an outline rebuild is capability-missing, naming the tree, because their files and readers belong to the tasks that produce them (M4-02, M6).",
         "params": {
           "type": "object",
           "required": ["tree", "path"],
@@ -1027,7 +1027,7 @@
         }
       },
       "job.start": {
-        "description": "Start a supervised background child: a crawl, a link check, a history import, or any other work that would block the core's loop if it ran there (README.org, Sections 4.3 and 5.2; M3-09). The host spawns the process, watches its standard output for progress lines, enforces the time and URL budgets the request carries, and reports with job.progress and job.finished. The child is unprivileged and has no access to the browser's profile; a job is a program the browser runs, not a second browser. The kind decides what is run -- the host's table maps a kind to a program and its arguments -- and a kind this host has no table entry for is refused with capability-missing naming it, never guessed at. The answer is the job id the host minted; every later progress and the one finished report carry it.",
+        "description": "Start a supervised background child: a crawl, a link check, a history import, or any other work that would block the core's loop if it ran there (README.md, Sections 4.3 and 5.2; M3-09). The host spawns the process, watches its standard output for progress lines, enforces the time and URL budgets the request carries, and reports with job.progress and job.finished. The child is unprivileged and has no access to the browser's profile; a job is a program the browser runs, not a second browser. The kind decides what is run -- the host's table maps a kind to a program and its arguments -- and a kind this host has no table entry for is refused with capability-missing naming it, never guessed at. The answer is the job id the host minted; every later progress and the one finished report carry it.",
         "params": {
           "type": "object",
           "required": ["kind", "budget"],
@@ -1112,7 +1112,7 @@
         }
       },
       "download.open": {
-        "description": "Ask the host to open a finished download with the desktop's own opener (M4-09). A download is a file on disk and a row the host wrote, so the core names one by the id the events carried and the host decides what opening means on its platform; the core never resolves a path or spawns a program (README.org, invariant 12). The answer is empty once the opener was started. Only a completed download has a whole file, so a download the host does not hold, one that is still being written, and one that ended cancelled or failed are refused with malformed naming the download; a completed download whose file is gone is refused the same way, and a machine with no opener is capability-missing with the service's own sentence.",
+        "description": "Ask the host to open a finished download with the desktop's own opener (M4-09). A download is a file on disk and a row the host wrote, so the core names one by the id the events carried and the host decides what opening means on its platform; the core never resolves a path or spawns a program (README.md, invariant 12). The answer is empty once the opener was started. Only a completed download has a whole file, so a download the host does not hold, one that is still being written, and one that ended cancelled or failed are refused with malformed naming the download; a completed download whose file is gone is refused the same way, and a machine with no opener is capability-missing with the service's own sentence.",
         "params": {
           "type": "object",
           "required": ["download"],
@@ -1153,7 +1153,7 @@
         }
       },
       "quit": {
-        "description": "Ask the host to shut down: close the window, stop the engines it supervises and exit. The core sends this when the user quits, so that the host, which owns the window and the engine processes, tears them down in its own order instead of being killed by a closed socket (README.org, Section 3.2). It takes no parameters and answers before the process goes away, so the core's last request gets a reply.",
+        "description": "Ask the host to shut down: close the window, stop the engines it supervises and exit. The core sends this when the user quits, so that the host, which owns the window and the engine processes, tears them down in its own order instead of being killed by a closed socket (README.md, Section 3.2). It takes no parameters and answers before the process goes away, so the core's last request gets a reply.",
         "params": {
           "type": "object",
           "description": "Empty: quit has nothing to configure, and an empty object says so deliberately rather than leaving the field out."
@@ -1226,7 +1226,7 @@
         }
       },
       "view.find-changed": {
-        "description": "The match count and the active match of the page's last find, as the engine reports them. Coalescible: an engine counts a page it is still searching incrementally, so an undelivered count for the same query is superseded by the newer one, and the core only ever shows the latest. The query is repeated so that a core that has typed past it can drop the report instead of showing a count for text nobody is looking for. matches is the number of matches the engine found in the page, which is the engine's answer and never the host's or the core's guess; active is the one-based ordinal of the match the engine moved to, or 0 when it is on none. final says the engine has finished counting: a report with final false may be followed by another for the same query, and a report with final true is the answer for it. A scroll does not clear a find: the engine keeps its match state for the page, so the count a person sees after scrolling is the count they saw before (README.org, Section 3.6; M2-04).",
+        "description": "The match count and the active match of the page's last find, as the engine reports them. Coalescible: an engine counts a page it is still searching incrementally, so an undelivered count for the same query is superseded by the newer one, and the core only ever shows the latest. The query is repeated so that a core that has typed past it can drop the report instead of showing a count for text nobody is looking for. matches is the number of matches the engine found in the page, which is the engine's answer and never the host's or the core's guess; active is the one-based ordinal of the match the engine moved to, or 0 when it is on none. final says the engine has finished counting: a report with final false may be followed by another for the same query, and a report with final true is the answer for it. A scroll does not clear a find: the engine keeps its match state for the page, so the count a person sees after scrolling is the count they saw before (README.md, Section 3.6; M2-04).",
         "direction": "host-to-core",
         "coalescible": true,
         "type": "object",
@@ -1309,7 +1309,7 @@
         ]
       },
       "view.show": {
-        "description": "Tell the host where one view sits in its window, and make it visible: the core has laid out a frame and this is one leaf of it (README.org, Section 4.2, M1-01). A view created by view.create is attached hidden, so the first view.show for it is also the event that puts it in the window; a second view.show for the same view is a resize, because a view has one rectangle and the newest one is the one it occupies. Sent by the core, applied by the host to whichever display backend it chose. Coalescible: an undelivered rectangle for a view is worthless once a newer one exists.",
+        "description": "Tell the host where one view sits in its window, and make it visible: the core has laid out a frame and this is one leaf of it (README.md, Section 4.2, M1-01). A view created by view.create is attached hidden, so the first view.show for it is also the event that puts it in the window; a second view.show for the same view is a resize, because a view has one rectangle and the newest one is the one it occupies. Sent by the core, applied by the host to whichever display backend it chose. Coalescible: an undelivered rectangle for a view is worthless once a newer one exists.",
         "direction": "core-to-host",
         "coalescible": true,
         "type": "object",
@@ -1368,7 +1368,7 @@
         }
       },
       "view.focus": {
-        "description": "Tell the host which view the keyboard belongs to. Focus is core state -- the core owns the frame's focused window -- and the host only applies it to the engine and the platform, which is why this is a core-to-host event and not a host query (README.org, Section 5.4, M1-01). Coalescible: an undelivered answer for a view is superseded by the next one, and a view that never hears otherwise stays unfocused.",
+        "description": "Tell the host which view the keyboard belongs to. Focus is core state -- the core owns the frame's focused window -- and the host only applies it to the engine and the platform, which is why this is a core-to-host event and not a host query (README.md, Section 5.4, M1-01). Coalescible: an undelivered answer for a view is superseded by the next one, and a view that never hears otherwise stays unfocused.",
         "direction": "core-to-host",
         "coalescible": true,
         "type": "object",
@@ -1479,7 +1479,7 @@
         }
       },
       "view.new-tab-request": {
-        "description": "The engine asked for a new tab: a link with target=_blank, a popup, or a page that called window.open. Reliable, not coalescible: each request is a page the user asked to see, and dropping one would silently lose it. The host reports the view that made the request, the URL, and whether the engine wanted the tab in front; the core decides where it lands with open-new-tab-policy (README.org, Section 4.6; M1-09).",
+        "description": "The engine asked for a new tab: a link with target=_blank, a popup, or a page that called window.open. Reliable, not coalescible: each request is a page the user asked to see, and dropping one would silently lose it. The host reports the view that made the request, the URL, and whether the engine wanted the tab in front; the core decides where it lands with open-new-tab-policy (README.md, Section 4.6; M1-09).",
         "direction": "host-to-core",
         "coalescible": false,
         "type": "object",
@@ -1570,7 +1570,7 @@
         }
       },
       "tab.click": {
-        "description": "The person clicked a tab in the horizontal strip. The host's tab widgets hit-test the click themselves, so the event names the core's tab id and what the click asked for: \"activate\" switches to that tab and \"close\" closes it. The core owns tab order and which tab is active, so the click is a request the core applies through the same tab switch and close paths the keyboard commands use; an id the workspace no longer holds is ignored, because a click can race a strip that changed (README.org, Section 4.6; M1-09). Reliable, not coalescible: each click names a tab the person chose.",
+        "description": "The person clicked a tab in the horizontal strip. The host's tab widgets hit-test the click themselves, so the event names the core's tab id and what the click asked for: \"activate\" switches to that tab and \"close\" closes it. The core owns tab order and which tab is active, so the click is a request the core applies through the same tab switch and close paths the keyboard commands use; an id the workspace no longer holds is ignored, because a click can race a strip that changed (README.md, Section 4.6; M1-09). Reliable, not coalescible: each click names a tab the person chose.",
         "direction": "host-to-core",
         "coalescible": false,
         "type": "object",
@@ -1590,7 +1590,7 @@
         }
       },
       "view.hide": {
-        "description": "Take one view out of the window without destroying it. The core owns which tab is current, so switching tabs hides every view of the tab being left and shows the new tab's views; the engine, its page and its scroll position stay alive and are shown again by a later view.show. Coalescible: only the newest visibility of a view matters, so an undelivered hide may be dropped when a show follows it (README.org, Section 4.6; M1-09).",
+        "description": "Take one view out of the window without destroying it. The core owns which tab is current, so switching tabs hides every view of the tab being left and shows the new tab's views; the engine, its page and its scroll position stay alive and are shown again by a later view.show. Coalescible: only the newest visibility of a view matters, so an undelivered hide may be dropped when a show follows it (README.md, Section 4.6; M1-09).",
         "direction": "core-to-host",
         "coalescible": true,
         "type": "object",
@@ -1601,7 +1601,7 @@
         }
       },
       "view.suspend": {
-        "description": "Release the engine surface behind one view while keeping its handle. This is the memory policy M1-10 designs: a tab that is unloaded, or a hidden tab the idle policy has decided to release, has no engine browser, no renderer and no GPU surface, but its view id stays valid because the core's frame and buffer still name it. The host detaches the display backend, drops its control handle and records the view as suspended; a later view.resume rebuilds it under the same id and the core navigates it back to the page it kept. Coalescible: only the newest suspension state of a view matters, and a resume that follows makes an undelivered suspend harmless (README.org, Sections 4.6 and 5.3; M1-10).",
+        "description": "Release the engine surface behind one view while keeping its handle. This is the memory policy M1-10 designs: a tab that is unloaded, or a hidden tab the idle policy has decided to release, has no engine browser, no renderer and no GPU surface, but its view id stays valid because the core's frame and buffer still name it. The host detaches the display backend, drops its control handle and records the view as suspended; a later view.resume rebuilds it under the same id and the core navigates it back to the page it kept. Coalescible: only the newest suspension state of a view matters, and a resume that follows makes an undelivered suspend harmless (README.md, Sections 4.6 and 5.3; M1-10).",
         "direction": "core-to-host",
         "coalescible": true,
         "type": "object",
@@ -1612,7 +1612,7 @@
         }
       },
       "view.resume": {
-        "description": "Rebuild a suspended view under the handle it already has, so the core's frame, window and buffer keep naming the same view. The host attaches a fresh engine surface at the rectangle it recorded and marks the view live; the page itself comes from the core's next view.command navigate, because the address belongs to the core, and focus comes from the core's next view.focus, because a suspended view is always unfocused. Resuming a view that is already live is a no-op, which makes a retry after a lost answer safe. Coalescible: only the newest suspension state matters (README.org, Sections 4.6 and 5.3; M1-10).",
+        "description": "Rebuild a suspended view under the handle it already has, so the core's frame, window and buffer keep naming the same view. The host attaches a fresh engine surface at the rectangle it recorded and marks the view live; the page itself comes from the core's next view.command navigate, because the address belongs to the core, and focus comes from the core's next view.focus, because a suspended view is always unfocused. Resuming a view that is already live is a no-op, which makes a retry after a lost answer safe. Coalescible: only the newest suspension state matters (README.md, Sections 4.6 and 5.3; M1-10).",
         "direction": "core-to-host",
         "coalescible": true,
         "type": "object",
@@ -1623,7 +1623,7 @@
         }
       },
       "tab.strip": {
-        "description": "The horizontal strip as the core's workspace currently draws it. The core owns tab order, which tab is active, pinning, depth and each tab's lifecycle; the host draws the rows in a chrome bar and never decides which one is current. Sent only when a rendered row differs from the last snapshot the core sent (a tab added, closed, activated, moved, pinned or unloaded, a crash or recovery, or the text a row draws changed), so a repeated title or a URL hidden under a title does not redraw the strip. Coalescible: the newest strip is the only one a window can show (README.org, Section 4.6; M1-09, M1-10).",
+        "description": "The horizontal strip as the core's workspace currently draws it. The core owns tab order, which tab is active, pinning, depth and each tab's lifecycle; the host draws the rows in a chrome bar and never decides which one is current. Sent only when a rendered row differs from the last snapshot the core sent (a tab added, closed, activated, moved, pinned or unloaded, a crash or recovery, or the text a row draws changed), so a repeated title or a URL hidden under a title does not redraw the strip. Coalescible: the newest strip is the only one a window can show (README.md, Section 4.6; M1-09, M1-10).",
         "direction": "core-to-host",
         "coalescible": true,
         "type": "object",

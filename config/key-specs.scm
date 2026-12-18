@@ -3,7 +3,7 @@
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; The configuration inventory: one row per setting (README.org, Section 4.4;
+;; The configuration inventory: one row per setting (README.md, Section 4.4;
 ;; task M3-04).
 ;;
 ;; A key-spec is the *single* place a setting's name, type, default, choices,

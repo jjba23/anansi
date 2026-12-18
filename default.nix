@@ -10,7 +10,7 @@
 #   share/guile/site/3.0/anansi/   the core, as `(anansi ...)' modules
 #   share/guile/site/3.0/config/   the configuration vocabulary the core imports
 #   share/applications/anansi.desktop, share/icons/hicolor/256x256/apps/anansi.jpeg
-#   share/doc/anansi/README.org, LICENSE
+#   share/doc/anansi/README.md, LICENSE
 #
 # The launcher is wrapped for the same three reasons it is in the Guix package:
 # `ANANSI_CORE_DIR' names the store's core, `ANANSI_GUILE' the store's
@@ -58,7 +58,7 @@
 
 rustPlatform.buildRustPackage {
   pname = "anansi";
-  version = "1.1.14";
+  version = "1.1.15";
 
   src = ./.;
 
@@ -133,7 +133,7 @@ rustPlatform.buildRustPackage {
     install -m644 siblings/pins.scm "$siteDir/siblings/"
     install -m644 resources/anansi.desktop "$out/share/applications/anansi.desktop"
     install -m644 resources/anansi.jpeg "$out/share/icons/hicolor/256x256/apps/anansi.jpeg"
-    install -m644 README.org LICENSE "$out/share/doc/anansi/"
+    install -m644 README.md LICENSE "$out/share/doc/anansi/"
 
     # Chromium's resources, beside the binaries: CEF resolves its .pak files,
     # icudtl.dat and the locales from the executable's own directory, and

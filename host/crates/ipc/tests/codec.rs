@@ -263,7 +263,7 @@ fn the_codec_names_are_the_crates_constants() {
 
 #[test]
 fn an_unknown_field_is_ignored_and_the_params_survive() {
-    // README.org, Section 5.3: an unknown field is ignored so a newer peer stays
+    // README.md, Section 5.3: an unknown field is ignored so a newer peer stays
     // loadable, and it is *not* a reason to lose the rest of the message.
     let line = r#"{"id":44,"method":"view.command","params":{"view":"v7","x-unknown-field":"a newer core sent this"},"x-unknown-field":"and this"}"#;
     let message = decode_line(line).expect("an unknown field must be ignored");

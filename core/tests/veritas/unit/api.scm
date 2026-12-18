@@ -9,7 +9,7 @@
 ;; version as a procedure; the version has the shape of a release; the version
 ;; equals the one the workspace names in `Cargo.toml'; and the export list is
 ;; exactly the one the tasks promised, so an accidental addition to the public
-;; surface fails here rather than shipping (README.org, invariant 10).
+;; surface fails here rather than shipping (README.md, invariant 10).
 ;;
 ;; M0-07 is the task that widened the surface to the buffer and window records,
 ;; the command registry, and the session with its two commands; M1-02 widened it

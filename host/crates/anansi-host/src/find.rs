@@ -9,7 +9,7 @@
 //! double's -- but two cases need a script inside the page:
 //!
 //! - a *regular-expression* search.  No engine's native find takes one: Chromium's is
-//!   literal text, as WebKit's and Servo's are (README.org, Section 3.6), so a host that
+//!   literal text, as WebKit's and Servo's are (README.md, Section 3.6), so a host that
 //!   offers one searches with a script rather than pretending the engine can.
 //! - an engine that cannot find at all but *can* evaluate a script.  The capability is
 //!   asked for by name ([`anansi_view::EngineCapability::Evaluate`]) before the host

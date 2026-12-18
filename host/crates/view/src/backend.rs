@@ -6,7 +6,7 @@
 //! The backend contract: one trait, one error type, and the bookkeeping every
 //! backend shares.
 //!
-//! README.org, Section 3.3 gives the contract in one paragraph: *"A `ViewBackend`
+//! README.md, Section 3.3 gives the contract in one paragraph: *"A `ViewBackend`
 //! contract: attach/destroy a view and its engine; present a frame at a rectangle,
 //! scale and damage; forward native input or, for `frame`, send it through the
 //! engine's input protocol; resize and report capabilities.  The core sees a view and
@@ -19,7 +19,7 @@
 //! no way to ask a caller what to do next.  The only method a backend can reach from
 //! one of them is [`Engine`]'s, so a keystroke's path is backend, engine, page: there is
 //! no second route to write by accident, and no place for a Lisp evaluation to be
-//! inserted without changing this trait.  That is README.org, invariants 2 and 3 as a
+//! inserted without changing this trait.  That is README.md, invariants 2 and 3 as a
 //! property of the signatures.
 //!
 //! # Why `Attachment` and `Attachments` are here
@@ -47,7 +47,7 @@ use crate::input::{ImeEvent, KeyEvent, PointerEvent, ScrollEvent, WheelEvent};
 /// empty refusal, or the word "unsupported", tells a user filing a report and the next
 /// person implementing the backend nothing.  A caller that needs to know whether a
 /// failure was a *missing capability* (because the IPC layer answers those with
-/// `capability-missing`, README.org, Section 3.6) asks
+/// `capability-missing`, README.md, Section 3.6) asks
 /// [`BackendError::missing_capability`] instead of matching variants itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BackendError {
@@ -263,7 +263,7 @@ impl fmt::Debug for Attachment {
 
 /// The views one backend holds.
 ///
-/// A window may hold several (a split is two views in one window, README.org, Section
+/// A window may hold several (a split is two views in one window, README.md, Section
 /// 4.6), so this is a small list and not a single slot; lookups are by [`ViewId`] and a
 /// view that is not here is [`BackendError::NoEngine`].  A backend owns one of these and
 /// its surface; everything else about it is this type's job.
@@ -398,7 +398,7 @@ impl Attachments {
 
 /// What a display backend is.
 ///
-/// One implementation per display path (README.org, Section 3.3: `native`, `texture`,
+/// One implementation per display path (README.md, Section 3.3: `native`, `texture`,
 /// `frame`), and this trait is the whole of what the host may assume about one.  It is
 /// object-safe so that the host holds `Box<dyn ViewBackend>` and the harness can drive
 /// two backends through the same hand.

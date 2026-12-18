@@ -1,44 +1,55 @@
 anansi demo video
 ================
 output: resources/anansi-demo.mp4
-sha256: 7ec162dc0d95b68b8a6796649097df081ce1a57c8e932f3fb3b0ec9d298d053a
-bytes: 9814618
+sha256: 58c14b25bb0e35ac05cc8686cc41d7f6a155caae283ccc50fb8a7f87a2dd7c41
+bytes: 11118570
 format: video
 cut: long
-scenes: 29
-captured: 29 of 29
-duration-seconds: 74.2
+scenes: 40
+captured: 40 of 40
+duration-seconds: 77.1
 speed: 30 fps motion frames
 film:
-  scene 01  the start page (2.6s)
-  scene 02  news.ycombinator.com, fetched live (3.0s)
-  scene 03  scrolling a real page on the host's frame clock (2.1s), 63 frames
-  scene 04  right click on a real page: links at the pointer (2.7s)
-  scene 05  Wikipedia, in a child tab (3.0s)
-  scene 06  find in page: "Lisp", counted by the engine (2.6s)
-  scene 07  zoom, 160% on a real article (2.4s)
-  scene 08  reader mode: the article, quiet (3.0s)
-  scene 09  srfi.schemers.org, a third site (2.8s)
-  scene 10  the visit tree, across three sites (2.6s)
-  scene 11  which-key: what C-x leads to (2.2s)
-  scene 12  which-key: the C-x 4 independent-buffer prefix (2.3s)
-  scene 13  M-x, every command (2.0s)
-  scene 14  M-x, narrowed to the independent-buffer commands (2.3s)
-  scene 15  the config file (2.6s)
-  scene 16  the settings, in a child tab (2.6s)
-  scene 17  a split: one buffer in two panes (2.2s)
-  scene 18  independent: live page in the bottom pane, gold accent (3.0s)
-  scene 19  C-x o: the other pane has the keyboard (2.1s)
-  scene 20  C-x 4 n: a fresh buffer in this pane (2.4s)
-  scene 21  C-x 4 b: choose any buffer for this pane (2.4s)
-  scene 22  a pane pointed at another tab's buffer (2.6s)
-  scene 23  open-url-new-buffer: any URL, its own buffer (2.7s)
-  scene 24  the config reloaded: light theme, strip left (2.8s)
-  scene 25  the parent tab, reloaded in the new layout (2.4s)
-  scene 26  right click, emacs style: the Vertico prompt (2.7s)
-  scene 27  the second tab's independent buffers, kept (2.8s)
-  scene 28  M-x devtools (2.1s)
-  scene 29  M-x devtools: Chrome DevTools for the page (3.2s)
+  scene 01  the start page: the chrome at rest (1.9s)
+  scene 02  news.ycombinator.com, fetched live (1.7s)
+  scene 03  the wheel glides a live page down (2.1s), 63 frames
+  scene 04  right click on a live page: the pointer menu (1.9s)
+  scene 05  Wikipedia, in a child tab (1.7s)
+  scene 06  find in page: "Lisp", counted by the engine (1.7s)
+  scene 07  zoom: 160% on a real article (1.5s)
+  scene 08  reader mode: the article, quiet (1.9s)
+  scene 09  srfi.schemers.org, a third site (1.7s)
+  scene 10  the visit tree, across three sites (1.6s)
+  scene 11  C-x t o: walking the strip, page by page (2.4s), 72 frames
+  scene 12  M-x tab-new: a live site in a tab of its own (1.9s)
+  scene 13  which-key: what C-x leads to (1.7s)
+  scene 14  which-key: the C-x 4 independent-buffer prefix (1.7s)
+  scene 15  M-x: every command, with its preview (2.3s)
+  scene 16  M-x: narrowed to the C-x 4 commands (1.9s)
+  scene 17  M-x ui-preset: the shapes the session offers (2.5s)
+  scene 18  emacs-vertical: tabs down the left, inverse mode line (2.5s)
+  scene 19  chrome-glass: browser chrome, frosted surfaces (2.5s)
+  scene 20  frosted glass at 50%: the page shows through the menu (2.3s)
+  scene 21  frosted glass off: the same menu, opaque (1.9s)
+  scene 22  emacs-vertical again: Emacs keys for what follows (1.7s)
+  scene 23  the config file (1.7s)
+  scene 24  the resolved settings, in a child tab (1.7s)
+  scene 25  C-x 2: one buffer in two panes (1.9s)
+  scene 26  independent: a live page in the second pane, gold accent (2.1s)
+  scene 27  C-x o: the other pane takes the keyboard (1.5s)
+  scene 28  C-x 4 n: a fresh buffer in this pane (1.7s)
+  scene 29  C-x 4 b: choose any buffer for this pane (1.7s)
+  scene 30  a pane pointed at another tab's buffer (1.9s)
+  scene 31  open-url-new-buffer: any URL, its own buffer (1.9s)
+  scene 32  C-x 3: a split to the right (1.9s)
+  scene 33  S-arrows: windmove walks the three panes (3.0s), 90 frames
+  scene 34  C-x t O: the tab that holds the config page (1.7s)
+  scene 35  the config reloaded: light theme, glass, browser chrome (2.1s)
+  scene 36  the parent tab, reloaded in the new layout (1.7s)
+  scene 37  right click, emacs style: the Vertico prompt (1.9s)
+  scene 38  C-x t o: the settings tab, its three panes kept (1.9s)
+  scene 39  M-x devtools (1.5s)
+  scene 40  M-x devtools: Chrome DevTools for the page (2.3s)
   (frames are kept under reports/demo-gif)
 engine: chromium
 codec: h264 (libx264, mp4)
@@ -49,10 +60,10 @@ window: 1280x1080+0,0
 display: :160
 network: live pages: https://news.ycombinator.com/ https://en.wikipedia.org/wiki/Guile_(programming_language) https://srfi.schemers.org/ https://guix.gnu.org/ https://example.org/
 script: scripts/demo-gif.scm
-script-sha256: cb533c3771d5bfeaa801313c000c22636f25bd694195219eef69bb3e96715fda
+script-sha256: cb936401d8a06e77e746ccb11ac6dd4d867f94f547e36cccc6f2e7f8dd2cd9de
 config: reports/demo-gif/config.scm
 config-sha256: 4ae7423f4adda0bac96a040af4fe2c6f130d20f91dd8e2fc7c0f84db9c545ecb
-git-commit: c392e98b1865603d4e2808d6266cd7f738780834
+git-commit: bf343303eea8a3a9996bb0fb05def027ef3134e1
 
 git-status: dirty
 tools:

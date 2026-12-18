@@ -4,7 +4,7 @@
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 //! The `frame` backend's one failure at the door: a screen it cannot write is a named
-//! refusal, not a panic and not a silence (README.org, Section 9: a clear error instead of
+//! refusal, not a panic and not a silence (README.md, Section 9: a clear error instead of
 //! a silent degradation; invariant 6: capabilities, not assumptions).
 //!
 //! A headless run's surface is a file, so the first thing that can go wrong is the file.

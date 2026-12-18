@@ -5,7 +5,7 @@
 
 //! The value the core compiles, decoded (task M3-06).
 //!
-//! README.org, Section 7.3 says the core compiles commands, modes, hooks,
+//! README.md, Section 7.3 says the core compiles commands, modes, hooks,
 //! keymaps, prompt sources, intercept rules, chrome rows and content scripts
 //! into one versioned *policy bundle* and that the host executes the data.  The
 //! core's half is `(anansi policy)`, and `scripts/policy-bundle.scm` and

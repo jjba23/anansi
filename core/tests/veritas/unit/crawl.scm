@@ -1,5 +1,5 @@
 ;; anansi -- one site as an outline, spec for `(anansi crawl)' and
-;; `(anansi outline-file)' (README.org, Section 11, task M6-06)
+;; `(anansi outline-file)' (README.md, Section 11, task M6-06)
 ;;
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>

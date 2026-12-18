@@ -4,7 +4,7 @@
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 ;; The policy bundle: what the core compiles for the host to execute, as one
-;; value (README.org Sections 4.2 and 7.3; task M3-06).
+;; value (README.md Sections 4.2 and 7.3; task M3-06).
 ;;
 ;; Section 7.3 gives the bundle seven sections -- keys, events, prompt,
 ;; intercept, chrome, content and capabilities -- and says the core compiles

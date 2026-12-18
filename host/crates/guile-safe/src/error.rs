@@ -6,7 +6,7 @@
 //! Everything the boundary refuses, and why it refused.
 //!
 //! A Scheme exception never becomes a Rust panic and never unwinds through a
-//! foreign frame (README.org, Section 16, rule 3).  It becomes an [`Error`],
+//! foreign frame (README.md, Section 16, rule 3).  It becomes an [`Error`],
 //! and the error carries what the caller needs to fix the Scheme that raised:
 //! which form was being evaluated, the exception's key, and Guile's own report
 //! of the message and its arguments.
@@ -23,7 +23,7 @@ use std::fmt;
 
 /// The most elements one walk of a list, alist or vector will visit.
 ///
-/// Configuration is user input (README.org, Section 16, rule 6), so a walk is
+/// Configuration is user input (README.md, Section 16, rule 6), so a walk is
 /// bounded by construction rather than by the size of whatever the file
 /// happened to build.  4096 is far more than any real settings file needs and
 /// far less than anything that would exhaust memory.
@@ -53,7 +53,7 @@ pub enum Error {
     /// Guile is already running in this process.
     ///
     /// Guile is global: it is started once, by the thread that owns it, and a
-    /// second start corrupts it (README.org, Section 16, rules 1 and 11).  A
+    /// second start corrupts it (README.md, Section 16, rules 1 and 11).  A
     /// failed second attempt answers this instead, which is also what a caller
     /// sees after a first `init` that failed half way.
     AlreadyInitialized,
@@ -62,7 +62,7 @@ pub enum Error {
     ///
     /// The interpreter was started on one thread and something tried to touch
     /// it from another.  Guile is thread-affine: a worker must marshal its work
-    /// to the owner instead (README.org, Section 16, rule 1).
+    /// to the owner instead (README.md, Section 16, rule 1).
     WrongThread,
 
     /// Scheme raised, and the exception was caught at the boundary.
@@ -127,7 +127,7 @@ pub enum Error {
     /// A module has no public procedure under that name.
     ///
     /// A public reference that is missing or is not a procedure is a degraded
-    /// answer, not a reason to abort on someone's event loop (README.org,
+    /// answer, not a reason to abort on someone's event loop (README.md,
     /// Section 16, rule 4).
     NoPublicProcedure {
         /// The module it was looked for in.

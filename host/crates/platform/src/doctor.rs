@@ -4,7 +4,7 @@
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 //! The `--doctor` report: what this build is, where it keeps its files, and what
-//! it cannot do (README.org, Sections 3.5 and 11; task M8-02).
+//! it cannot do (README.md, Sections 3.5 and 11; task M8-02).
 //!
 //! A platform that cannot do something has to be able to *say so* before a user
 //! discovers it by trying.  Section 3.5 puts the sentence in one place: "a missing
@@ -20,7 +20,7 @@
 //!
 //! Three things go in it, in the order a user reads them:
 //!
-//! 1. *The platform*: the name and the tier of README.org, Section 3.5's table, so
+//! 1. *The platform*: the name and the tier of README.md, Section 3.5's table, so
 //!    that a bug report from a terminal says which tier it came from.
 //! 2. *The paths*: the four directories the platform resolved, plus the socket,
 //!    because "where did it put my history?" is the first question a report of a
@@ -65,14 +65,14 @@ use crate::{Platform as PlatformContract, Service, ServiceStatus};
 
 /// The platform this build is: the tier, and its name.
 ///
-/// The pair is the row of README.org, Section 3.5's tier table that a bug report
+/// The pair is the row of README.md, Section 3.5's tier table that a bug report
 /// has to start with.  There is no session type here (Wayland or X11) on purpose:
 /// which display protocol this session speaks is a question the clipboard and the
 /// IME backends answer, and guessing it from `WAYLAND_DISPLAY` in a report would be
 /// a guess wearing a report's clothes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Platform {
-    /// The tier number from README.org, Section 3.5.  Linux is tier 1.
+    /// The tier number from README.md, Section 3.5.  Linux is tier 1.
     pub tier: u8,
     /// The platform's name: `linux`, `macos` or `windows`.
     pub name: &'static str,

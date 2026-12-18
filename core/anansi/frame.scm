@@ -3,7 +3,7 @@
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; One frame: the split tree a tab shows (README.org, Section 4.2, Section 4.6;
+;; One frame: the split tree a tab shows (README.md, Section 4.2, Section 4.6;
 ;; task M1-01).
 ;;
 ;; A frame is a value with two jobs.  It *is* the layout -- a root that is either
@@ -16,7 +16,7 @@
 ;; *Why the tree is in the core at all.*  Because `C-x 2' is a decision and not a
 ;; gesture: which pane splits, which way, what the new pane shows and where focus
 ;; stays are all things a mode can change and a user can write Scheme about
-;; (README.org, Section 4.2: "layout, tabs and modes are Lisp data").  The host is
+;; (README.md, Section 4.2: "layout, tabs and modes are Lisp data").  The host is
 ;; told the *result* -- a rectangle and a focus flag per view -- and never the
 ;; tree.
 ;;

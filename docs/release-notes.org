@@ -1,3 +1,87 @@
+* v1.1.15 -- the film shows the chrome, faster, and the README is Markdown
+
+This is =v1.1.15=.  The demo film covers the browser's own interface -- the tab
+strip, the preset prompt and the shapes it applies, the frosted glass, splits and
+the navigation that walks them -- and holds each scene for less (ADR-090's
+update).  The README is =README.md= now.
+
+** The film: forty scenes, nineteen of them in the GIF
+
+The long film (77 s, 40 scenes, H.264, 1280x1080, 30 fps) keeps everything
+v1.1.14 showed and adds: the tab strip *walked page by page* through three live
+tabs (=C-x t o=, recorded) and a tab opened through =M-x tab-new <URL>=, which
+is also the palette collecting an argument; =M-x ui-preset= listing the ten
+shapes with the rows they set and a preview, then =emacs-vertical= (tabs down
+the left at twenty columns, the Emacs interface's inverse mode line) and
+=chrome-glass= (CUA keys, browser chrome, frosted surfaces); the frosted glass
+at 50% opacity over a live page with the same pointer menu opaque beside it
+(=set-chrome-opacity 50=, =set-blur 24=, then =toggle-frosted-glass=); =C-x 3=
+(a split to the right) and the four windmove chords walking three panes, the
+last direction one with no pane in it so the film shows that it does not wrap.
+The short cut is nineteen scenes (about 36 s, 960 wide, 12 fps).
+
+Every hold is shorter than v1.1.14's and the long cut's extra is a third of a
+second instead of eight tenths: the film shows more and stays fast-paced.
+
+** Three motion scenes**
+
+=web-scroll= is joined by =tabs-cycle= and =split-nav=: the strip's active row
+moving across the pages, and the focus ring walking the three panes, both
+recorded with =x11grab= at 30 frames a second like the scroll.
+
+** The film proves its own typing**
+
+v1.1.14's find scene had filmed =no match=: the query "Lisp" reached the engine
+as "Lpsi", and a palette line a busy display mis-typed can match no command at
+all.  The script now waits for the prompt's last published snapshot to show the
+rows a typed line names before it presses Return, and types the line again
+(=Escape=, reopen, retype) up to three times; the find query is waited for in
+the engine's own order.  Typing runs at 40 ms a key instead of 8.
+
+** The clips: fifteen features**
+
+=preset=, =glass= and =vertical= join the film's feature list, so =maak
+doc-gifs= writes fifteen GIFs into =resources/docs/= and =docs/manual.org=
+embeds =preset.gif=, =glass.gif= and =vertical.gif= where a paragraph used to
+talk around them.
+
+** README.org is README.md**
+
+The README is Markdown now: the same content (the video figure as raw HTML, the
+tables as pipe tables, the links as Markdown links), with the badges linked to
+what they name.  =scripts/docs-consistency.scm= reads =README.md= and checks its
+Markdown links the way it checks the org ones -- a relative link that is not in
+the tree is a finding, an external URL or a bare anchor is not -- and
+=core/tests/veritas/unit/docs-consistency.scm= gains the two tests for that.
+=guix.scm= and =default.nix= install =README.md=, and the tree's own citations
+of the spec read "README.md, Section …".
+
+** Checks
+
+=maak reshot= ran both sessions on a private Xvfb with the packaged CEF: 40 of
+40 scenes captured, the long video (77.1 s, 11.1 MB, h264 30 fps 1280x1080) and
+the short GIF (35.9 s, 2.5 MB, 960 wide, 19 scenes) written with their manifests
+and checksums, then the fifteen feature clips (720 wide, 4.7 MB with their
+records).  =maak ci= (format, lint, docs, docs-consistency, build, tiers, the
+Rust and Veritas suites, the Emacs client, the sibling suites) was green, and
+the two new docs-consistency tests prove a broken Markdown link is refused and
+an external URL or bare anchor is not a tree link.  The film's typing check was
+exercised by the run itself: an early full run of the new script died on a
+palette line it had typed wrong and typed it again, and the =C-x t O= chord
+turned out not to match a real Shift-o in this tree, so that scene reaches the
+previous tab through =M-x tab-previous=.  With the version bumped, the client
+spec failed on its own warm bytecode cache -- the same inlining hazard the
+endpoint's =core-version= already works around -- so the spec resolves the
+version at run time too and a bump no longer fails that assertion.
+
+** What this costs
+
+Fifteen clips and a 77-second film are more media in the tree, and the film's
+own typing retries can add a few seconds to a run that hits a hiccup.  The one
+behaviour change is the README's name: a link to =README.org= outside this tree
+is now a dead link.
+
+
 * v1.1.14 -- the film visits live sites, moves, and the manual gets clips
 
 This is =v1.1.14=.  The demo film now browses: it fetches real pages over the

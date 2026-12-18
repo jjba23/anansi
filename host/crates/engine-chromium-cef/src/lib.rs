@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! The required engine (README.org, Section 1.1; task M0-06).
+//! The required engine (README.md, Section 1.1; task M0-06).
 //!
 //! This crate is the engine half of a view for Chromium: it implements
 //! [`anansi_view::Engine`] by driving CEF and nothing else.  No browser policy,

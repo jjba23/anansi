@@ -5,7 +5,7 @@
 
 #+begin_quote
 This is the *user* manual.  The design and the plan live in
-[[file:../README.org][README.org]] and the chapters beside this file; the
+[[file:../README.md][README.md]] and the chapters beside this file; the
 contributor guide is [[file:hacking.org][hacking.org]].  Where this manual and the
 code disagree, the manual is wrong — and that is a bug worth reporting.
 #+end_quote
@@ -832,6 +832,11 @@ visit tree and an open prompt stay where they were.  The preset's rows win over
 the settings in force until the next reload or preset, so switching back is one
 more =M-x ui-preset=.
 
+#+caption: The preset prompt: every shape with the rows it sets and its documentation as the preview; applying =emacs-vertical= moves the strip down the left and draws the inverse mode line, =chrome-glass= returns to the browser chrome with CUA keys and frosted surfaces.
+#+attr_html: :width 640
+#+attr_org: :width 640
+[[../resources/docs/preset.gif]]
+
 To start a session in a preset, name it in =config.scm=:
 
 #+begin_src scheme
@@ -1084,10 +1089,11 @@ guile scripts/demo-gif.scm --list        # every scene, feature and cut
 #+end_src
 
 One scripted session, filmed once, in two cuts.  The *short cut* is what a
-README embeds: thirteen scenes, 960 pixels wide, 12 frames a second, a palette
+README embeds: nineteen scenes, 960 pixels wide, 12 frames a second, a palette
 built from the film's own colours.  The *long cut* is the whole session,
-twenty-nine scenes, each held a little longer, written as H.264 at the window's
-own width and 30 frames a second ([[file:adr/089-the-film-is-a-short-gif-a-long-video-and-one-feature-at-a-time.md][ADR-089]],
+forty scenes, each held a third of a second longer, written as H.264 at the
+window's own width and 30 frames a second
+([[file:adr/089-the-film-is-a-short-gif-a-long-video-and-one-feature-at-a-time.md][ADR-089]],
 [[file:adr/090-the-film-visits-live-sites-moves-and-ships-a-clip-per-feature.md][ADR-090]]).
 `--format both` writes both from the same captures; each output gets its own
 manifest and SHA-256 beside it, naming the format, the cut, the scenes and
@@ -1100,9 +1106,19 @@ that page's own finished load, so a slow network slows the film down rather than
 breaking it.  Because those scenes need the network, a run that keeps one probes
 the sites at start-up and refuses by name when one does not answer; a run that
 keeps only local scenes (=ANANSI_FILM_FEATURE=devtools maak gif=) needs no
-network at all.  One scene is *motion*: a scroll through the front page is
-recorded frame by frame at 30 a second while the host eases the wheel over its
-frame clock, so the video shows the page gliding and the GIF samples it.
+network at all.  It also shows the browser's own chrome, in the shapes a person
+chooses: the tab strip walked page by page through M-x's =tab-new=, the which-key
+panel, the palette and its narrowing, =M-x ui-preset= applying =emacs-vertical=
+(the strip down the left, the inverse mode line) and =chrome-glass= (browser
+chrome, frosted surfaces), the frosted glass at 50% over a live page with the
+same pointer menu opaque beside it, splits in both directions, the windmove
+arrows walking three panes, and the config reloaded under the running browser.
+
+Three scenes are *motion*: a scroll through the front page, the tab strip walked
+by its chord, and the focus ring carried across three panes by the windmove
+arrows.  Each is recorded frame by frame at 30 a second while the action runs, so
+the video shows the page gliding, the strip's active row moving and the ring
+walking, and the GIF samples it.
 
 #+caption: The web scenes on their own: a live front page gliding under the wheel, a Wikipedia article in reader mode, a third site, and the visit tree across all three.
 #+attr_html: :width 640
@@ -1110,16 +1126,23 @@ frame clock, so the video shows the page gliding and the GIF samples it.
 [[../resources/docs/web.gif]]
 
 Every scene has an id and belongs to one or more *features* — =which-key=,
-=palette=, =buffers=, =tabs=, =context-menu=, =config=, =zoom=, =history=,
-=find=, =web=, =devtools=, =start=.  =--scenes ID,ID= and =--feature NAME= pick
-the scenes a run keeps; the session still plays every step, because a scene's
-state is the one the scenes before it built, and only the selected ones are
-captured.  A `maak` task takes no arguments of its own, so the same choices come
-from =ANANSI_FILM_FEATURE=, =ANANSI_FILM_SCENES= and =ANANSI_FILM_FORMAT= —
-=ANANSI_FILM_FEATURE=devtools maak gif= is a two-second GIF of the DevTools
-scenes.  =--by-feature DIR= writes one GIF per feature from a single session,
-and that is what the clips embedded in this manual are: =maak doc-gifs= writes
-them into =resources/docs/= at 720 pixels wide.
+=palette=, =buffers=, =tabs=, =vertical=, =preset=, =glass=, =context-menu=,
+=config=, =zoom=, =history=, =find=, =web=, =devtools=, =start=.  =--scenes
+ID,ID= and =--feature NAME= pick the scenes a run keeps; the session still plays
+every step, because a scene's state is the one the scenes before it built, and
+only the selected ones are captured.  A `maak` task takes no arguments of its
+own, so the same choices come from =ANANSI_FILM_FEATURE=, =ANANSI_FILM_SCENES=
+and =ANANSI_FILM_FORMAT= — =ANANSI_FILM_FEATURE=devtools maak gif= is a
+two-second GIF of the DevTools scenes.  =--by-feature DIR= writes one GIF per
+feature from a single session, and that is what the clips embedded in this
+manual are: =maak doc-gifs= writes them into =resources/docs/= at 720 pixels
+wide.
+
+The film types its way rather than assuming the keys landed: a prompt's last
+published snapshot must show the rows the line names before Return is pressed,
+and a line that arrived wrong -- a dropped space or a mangled hyphen from a burst
+the display was busy on -- is typed again, up to three times, before the run
+gives up by name.
 
 The script needs =maak=, =cargo=, =ffmpeg= (with =x11grab=, the GIF filters and
 =libx264=), =xdotool=, a Guile that can load =(json)=, the engine it films
@@ -1665,6 +1688,11 @@ the configuration names and =M-x reload-config= applies without restarting.
 The =ui-preset= row names a bundle of these rows to start from; see
 [[*UI presets][UI presets]].
 
+#+caption: The vertical strip: =emacs-vertical= moves the tabs down the left at twenty columns wide, with the strip's own rows and the page beside them.
+#+attr_html: :width 640
+#+attr_org: :width 640
+[[../resources/docs/vertical.gif]]
+
 ** Checking and printing
 
 #+begin_src shell
@@ -1797,6 +1825,11 @@ overlaid on the settings in force and the faces, layout, keymap and policy are
 republished through the same comparisons, so a command that changed nothing the
 window draws sends nothing.  Like a preset chosen with =M-x ui-preset=, the change
 lasts until the next reload or preset.
+
+#+caption: The glass on and off: the same right click on a live page with =set-chrome-opacity 50= and =set-blur 24= (the page shows through the menu's surface) and with =toggle-frosted-glass= after it (opaque, the same rows).
+#+attr_html: :width 640
+#+attr_org: :width 640
+[[../resources/docs/glass.gif]]
 
 ** Accessibility
 
@@ -2682,6 +2715,9 @@ rm -rf ~/.cache/guile/ccache/*/$(pwd)/core
 
 The packaged browser ships compiled modules and runs with auto-compilation off
 (Section 7.4 of [[file:core.org][the core]]), so this only affects a checkout read from source.
+The client endpoint's handshake and its spec both resolve the version at run time
+for this reason, so a bare version bump no longer trips on it; a stale string
+anywhere else is still cleared by the command above.
 
 ** Everything else
 

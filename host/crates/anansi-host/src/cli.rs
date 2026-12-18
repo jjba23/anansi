@@ -6,7 +6,7 @@
 //! The command line: what `anansi-host` answers before it serves anything.
 //!
 //! Three questions a person asks of a browser, one index they may need to rebuild,
-//! and one answer that has to be honest about what is missing (README.org,
+//! and one answer that has to be honest about what is missing (README.md,
 //! Section 11, M0-09; M4-03):
 //!
 //! - `--version` says what this binary is: the smallest answer, and the one a
@@ -240,7 +240,7 @@ pub fn usage() -> String {
          --rebuild-index reads an (anansi-history (version 1) (node ...)) file and\n\
          writes the session's derived SQLite index from it.  The index is derived, so\n\
          this is how a deleted one comes back; nothing else in the host reads a history\n\
-         file (README.org, Section 4.5; M4-03).\n",
+         file (README.md, Section 4.5; M4-03).\n",
         crate::NAME
     ));
     text

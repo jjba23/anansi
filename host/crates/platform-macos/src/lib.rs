@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! The macOS platform crate (README.org, Section 3.5; task M8-02).
+//! The macOS platform crate (README.md, Section 3.5; task M8-02).
 //!
 //! This is a *compile-checked stub*: it implements the portable
 //! [`anansi_platform::Platform`] trait with macOS's tier and service inventory,
@@ -28,7 +28,7 @@ use anansi_platform::{
 /// The name this crate answers to, in a report and in a sentence.
 pub const NAME: &str = "anansi-platform-macos";
 
-/// The platform's name, as the tier table spells it (README.org, Section 3.5).
+/// The platform's name, as the tier table spells it (README.md, Section 3.5).
 pub const PLATFORM: &str = "macos";
 
 /// The platform tier: macOS is tier 2.

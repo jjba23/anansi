@@ -749,7 +749,7 @@ fn check() -> Ending {
             // the GTK backend, so a panic in a label, a CSS class or a present would be a
             // failure here instead of a report that says "it compiles".  What is still not
             // asserted is the *picture*: that needs a screenshot and the golden-image test
-            // of README.org, Section 9's chrome row.
+            // of README.md, Section 9's chrome row.
             for load in [LoadState::Started, LoadState::Finished] {
                 let state = ChromeState::mode_line("https://example.org/", "Example", load)
                     .with_error("the native backend drew this");

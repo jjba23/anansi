@@ -3,7 +3,7 @@
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; The core's half of the IPC contract (README.org, Section 5.3).
+;; The core's half of the IPC contract (README.md, Section 5.3).
 ;;
 ;; The core and the host are two processes that speak one language: UTF-8,
 ;; newline-delimited JSON, exactly one message per line.  `protocol/schema.json'

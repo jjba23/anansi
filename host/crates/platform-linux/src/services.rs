@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! The platform services of README.org, Section 3.5, and this build's honest
+//! The platform services of README.md, Section 3.5, and this build's honest
 //! answer about each of them.
 //!
 //! The design gives a platform crate one list of services -- paths, clipboard,
@@ -171,7 +171,7 @@ const CLIPBOARD_REASON: &str = concat!(
     "clipboard means a Wayland (wl_data_device) or X11 (selections) client, and that ",
     "client is part of this crate's platform completion task; wl-copy, xclip and the ",
     "desktop portal are not used in its place, because a different service with ",
-    "different semantics is not a substitute (README.org, Section 3.5)"
+    "different semantics is not a substitute (README.md, Section 3.5)"
 );
 
 /// Why notifications refuse.
@@ -180,7 +180,7 @@ const NOTIFICATIONS_REASON: &str = concat!(
     "call to org.freedesktop.Notifications on the session bus, and that client is ",
     "part of this crate's platform completion task; notify-send is not spawned in its ",
     "place, because a program that formats the notification is a different service ",
-    "with different semantics (README.org, Section 3.5)"
+    "with different semantics (README.md, Section 3.5)"
 );
 
 /// Why the URL scheme is not registered.
@@ -262,5 +262,5 @@ const SIGNING_HOOKS_REASON: &str = concat!(
 const PEER_CREDENTIALS_REASON: &str = concat!(
     "the peer-credential gate is in place on Linux: every accepted socket carries ",
     "the peer's uid, gid and pid from SO_PEERCRED, and the handshake refuses a peer ",
-    "that is not the user the endpoint belongs to (README.org, Section 5.3)"
+    "that is not the user the endpoint belongs to (README.md, Section 5.3)"
 );

@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! The one contract a chrome backend implements (README.org, Section 3.4; task M0-08).
+//! The one contract a chrome backend implements (README.md, Section 3.4; task M0-08).
 //!
 //! Section 3.4's table names three backends for one state: `native` (GTK 4 in the host
 //! window), `page` (a `anansi:ui` page rendered by an engine) and `headless` (tests,
@@ -20,7 +20,7 @@
 //!   rule of [`Chrome`](crate::Chrome) meaningful.
 //! - [`ChromeBackend::present`] takes nothing and returns nothing to decide.  GTK needs
 //!   it (the toolkit paints on its own frame clock; there is no synchronous flush to
-//!   call), and a backend that needed no such step simply does nothing.  README.org,
+//!   call), and a backend that needed no such step simply does nothing.  README.md,
 //!   Section 3.3's rule for view backends holds here too: a present is not where a caller
 //!   is asked for permission.
 //! - [`ChromeBackend::capabilities`] and [`ChromeBackend::name`] are what a report, a log
@@ -48,7 +48,7 @@ use crate::state::ChromeState;
 ///
 /// Two variants, both named: "the toolkit is not available here" is the state this tree
 /// is developed in (no display, so no GTK window) and "the window is gone" is the state a
-/// restart path meets.  Neither is a panic and neither is a silent no-op -- README.org,
+/// restart path meets.  Neither is a panic and neither is a silent no-op -- README.md,
 /// Section 9 asks for a clear error, and Section 3.5's rule for platform services ("a
 /// missing service is a runtime error with a reason") is the same rule here.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -104,7 +104,7 @@ impl ChromeError {
 /// The trait is object-safe, so the host holds a boxed backend; it takes no callback and
 /// returns no instruction, so nothing on this path can reach a core, an interpreter or a
 /// command (invariant 2).  A backend draws *chrome*: the spans it is given, and nothing
-/// else (README.org, Section 5.1).
+/// else (README.md, Section 5.1).
 pub trait ChromeBackend {
     /// The backend's name as a report and a log line print it: `"native"`,
     /// `"headless"`, and later `"page"`.
@@ -123,7 +123,7 @@ pub trait ChromeBackend {
     /// says.  The GTK backend's implementation is infallible today (setting a label's
     /// text cannot fail), and it still returns a [`Result`] because the contract is the
     /// contract for every backend: the `page` backend's render crosses a typed bridge to
-    /// an engine page (M1+, README.org, Section 3.4) and can fail, and a trait whose
+    /// an engine page (M1+, README.md, Section 3.4) and can fail, and a trait whose
     /// failure channel appears later would have to change every caller.
     fn render(&mut self, state: &ChromeState) -> Result<(), ChromeError>;
 

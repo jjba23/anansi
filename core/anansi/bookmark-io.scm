@@ -4,7 +4,7 @@
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 ;; Bookmarks in and out: another browser's export becomes a tree, and the tree
-;; becomes a document in one of seven modes (README.org, Section 4.5; task M4-06).
+;; becomes a document in one of seven modes (README.md, Section 4.5; task M4-06).
 ;;
 ;; Both directions go through the pinned sibling and nothing here parses HTML or
 ;; JSON: `bookmarks-of-import-text' chooses its reader by the file's own content --

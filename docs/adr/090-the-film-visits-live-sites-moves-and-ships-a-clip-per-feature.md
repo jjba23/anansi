@@ -123,3 +123,47 @@ cuts the release, not only to pass the gate.
 ADR-089's "no network" property is thereby narrowed, not broken: the gate, the
 local scenes and every feature that does not carry the `web` tag still film with
 no network at all.
+
+## Update (v1.1.15) — the film shows the chrome, faster
+
+The v1.1.14 film was still thin on the browser's own interface: the tab strip,
+the preset prompt, the vertical strip and the frosted glass went by in a scene
+each or not at all, and the splits were shown without the navigation that walks
+them.  Two changes answer that, and they pull in opposite directions on purpose:
+the film *covers more* and *holds each scene for less*.
+
+**More of the chrome.**  The scene table grows from 29 to 40 and the short cut
+from 13 to 19.  New scenes: `tabs-cycle` (recorded: the strip walked page by
+page through three live tabs) and `tab-new` (M-x with the URL on the line, which
+is also the palette collecting an argument); `preset-prompt`, `preset-vertical`
+(`emacs-vertical`: the strip down the left, the Emacs interface's inverse mode
+line), `preset-glass` (`chrome-glass`: CUA keys, browser chrome, frosted
+surfaces) and `preset-back`; `glass-on` (`set-chrome-opacity 50` and `set-blur
+24`, then a right click on a live page) and `glass-off` (`toggle-frosted-glass`,
+the same menu opaque); `split-right` (`C-x 3`) and `split-nav` (recorded: the
+four windmove chords walking three panes, including a direction with no pane in
+it, which does not wrap).  Two features join the film's list — `preset` and
+`glass` — and `vertical` with them, so `--by-feature` writes fifteen clips and
+the manual embeds `preset.gif`, `glass.gif` and `vertical.gif` where a paragraph
+used to talk around them.
+
+**Faster pacing.**  Every scene's hold is shorter than v1.1.14's and the long
+cut's extra is a third of a second instead of eight tenths, so forty scenes fit
+about seventy-five seconds: more is shown and each thing is shown for less time.
+
+**Three motion scenes, not one.**  `%motion-scenes` now names `web-scroll`,
+`tabs-cycle` and `split-nav`; the same `x11grab` frame recording plays each, so
+the tab switch and the focus ring move in the video and are sampled in the GIF.
+
+**The film checks its own typing.**  A burst of keys a busy display was
+mid-frame on can arrive as a different line: the v1.1.14 film's find scene
+forwarded "Lisp" to the engine as "Lpsi" and filmed "no match", and a palette
+line the core could not read showed no rows at all and ran nothing.  The script
+now waits for the prompt's last published snapshot to show the rows its line
+names before pressing Return — and retries the line up to three times (`Escape`,
+reopen, type again) — and the find query is waited for in the engine's own
+order (`view.command … find "Lisp"`).  Typing runs at 40 ms a key rather than 8.
+
+**The README is Markdown.**  The film's caption and the video figure live in
+`README.md` now; `scripts/docs-consistency.scm` reads it and checks Markdown
+links the way it checks org ones.

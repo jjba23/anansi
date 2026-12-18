@@ -64,4 +64,4 @@ the film's frame.
   stays =yes= through =WebKitWebInspector=, and Servo keeps its named refusal.
 - The CEF probe and =cef_capture= exercise real DevTools; the README demo GIF
   shows the window, and docs/architecture.org, docs/manual.org, docs/design.org
-  and README.org no longer describe a Chromium DevTools refusal.
+  and README.md no longer describe a Chromium DevTools refusal.

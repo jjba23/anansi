@@ -6,7 +6,7 @@
 
 #+begin_quote
 This is the document M8-03 asks for: the two values a port has to speak so it can
-be written without reading the core (README.org, Section 5; task M8-03).  It is
+be written without reading the core (README.md, Section 5; task M8-03).  It is
 the companion of =protocol/schema.json= (the host/core socket) and of the engine
 contract in =docs/architecture.org= Section 3.6.
 #+end_quote
@@ -37,7 +37,7 @@ The *engine* adapter is a separate contract (=docs/architecture.org= Section 3.6
 and the =anansi-view= crate); the *core* is not reimplemented by a port.
 
 The policy bundle is the third value a port may read: the core compiles its
-policy into it and the host executes it (README.org, Section 7.3).  A port that
+policy into it and the host executes it (README.md, Section 7.3).  A port that
 draws the chrome only needs the window state line; a port that also executes
 policy (for example one that hosts the keymap itself) reads
 [[*The policy bundle][the policy bundle]].

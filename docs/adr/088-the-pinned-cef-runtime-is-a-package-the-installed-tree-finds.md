@@ -14,7 +14,7 @@ v1.1.12 the only way to have one was `maak cef-fetch`, which fills a developer
 cache at `~/.cache/anansi/cef`; `guix.scm` and `default.nix` deliberately left
 the `cef-runtime` feature off and a checkout without the cache built a browser
 with no Chromium at all.  That was honest for a source checkout (ADR-041's
-option 3) and wrong for the package: README.org Section 1.1 says Chromium ships
+option 3) and wrong for the package: README.md Section 1.1 says Chromium ships
 with us, and a package that installs a browser which only answers WebKit has not
 shipped it.
 

@@ -61,7 +61,7 @@
 //! A machine with no `Xvfb` or ImageMagick cannot run either half; a machine without
 //! XTest still runs the resize proof and is told that only the input half is skipped.
 //! `ANANSI_XVFB` names an Xvfb that is not on `PATH`, as the film task already does.
-//! Each skip says so by name and exits successfully, as README.org Section 9 asks.  A display
+//! Each skip says so by name and exits successfully, as README.md Section 9 asks.  A display
 //! that starts but a window that does not is a failure: that is the code, not the
 //! machine.  The parent also keeps the child's stderr and fails on the window's own
 //! `anansi: ...` error line: a page read that *errors* instead of skipping keeps the

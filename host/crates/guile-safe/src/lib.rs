@@ -3,12 +3,12 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! anansi's one audited boundary to libguile (README.org, Section 16).
+//! anansi's one audited boundary to libguile (README.md, Section 16).
 //!
 //! # Why this crate exists
 //!
 //! anansi's browser logic is Guile Scheme, and it runs in its own process,
-//! not in the host (README.org, Section 3.2).  So this crate is *not* the path a
+//! not in the host (README.md, Section 3.2).  So this crate is *not* the path a
 //! command takes: commands go over the socket that `protocol/` describes.  What
 //! lives here is the other direction -- configuration tooling that has to read a
 //! real module, tests that have to drive a real interpreter, and the embedding
@@ -20,7 +20,7 @@
 //! where the bugs are: a value stored in a struct without a root, an exception
 //! escaping through a foreign frame, a list walked with no end, a string freed
 //! with the wrong allocator, `#f` compared against a C zero, a public reference
-//! called without checking it is a procedure.  README.org, Section 16 wrote those
+//! called without checking it is a procedure.  README.md, Section 16 wrote those
 //! bugs down as twelve rules.  This crate is the one implementation of them, and
 //! every rule is answered by a named item here rather than by a habit.
 //!

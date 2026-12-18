@@ -16,7 +16,7 @@ loop is not thread-safe, and `browser_host_*` calls made from another thread are
 undefined behaviour. `anansi-host` is `#[tokio::main]` today, which builds a
 *multi-threaded* runtime: a request handler may run on any worker thread, and with
 the current-thread scheduler removed there is no thread the adapter can rely on.
-README.org Section 5.2 says engine control runs on per-engine async tasks and that
+README.md Section 5.2 says engine control runs on per-engine async tasks and that
 "the view backend never awaits them" — that rule is about *not blocking the frame
 path*, not about which OS thread the calls land on, but the two have to be
 reconciled before the adapter can be wired.

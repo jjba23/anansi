@@ -4,7 +4,7 @@
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 //! The experimental engine: Servo through `libservo`, behind the same contract
-//! Chromium and WebKit implement (README.org, Section 1.1; issue #21, M12).
+//! Chromium and WebKit implement (README.md, Section 1.1; issue #21, M12).
 //!
 //! This crate is the engine half of a view for Servo: it implements
 //! [`anansi_view::Engine`] by driving one `libservo` `WebView` per view on a
@@ -16,7 +16,7 @@
 //! # Experimental, opt-in and never a gate
 //!
 //! Servo occupies the experimental open-engine slot of the engine portfolio
-//! (README.org, Section 1.1; ADR-082).  `libservo`'s embedding API is unstable,
+//! (README.md, Section 1.1; ADR-082).  `libservo`'s embedding API is unstable,
 //! so the version is pinned exactly and the feature that compiles it --
 //! `servo-runtime` -- is off by default.  Without it this crate still compiles
 //! and answers [`UNAVAILABLE_REASON`] and its capability audit; `maak ci` links

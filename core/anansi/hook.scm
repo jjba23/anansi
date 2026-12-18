@@ -4,7 +4,7 @@
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 ;; A hook is how a mode learns that something happened without the core knowing
-;; the mode exists (README.org, Section 4.2; task M3-02).
+;; the mode exists (README.md, Section 4.2; task M3-02).
 ;;
 ;; The design's sentence is "named, ordered, error-isolated handlers with a policy
 ;; for aborting".  This module is that sentence as values:

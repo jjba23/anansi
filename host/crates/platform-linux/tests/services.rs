@@ -6,7 +6,7 @@
 //! The service half of M0-04: every service refuses, with a reason that names
 //! what it still needs.
 //!
-//! README.org, Section 9 makes this a rule rather than a nicety: "every capability
+//! README.md, Section 9 makes this a rule rather than a nicety: "every capability
 //! has a *missing capability* test asserting a clear error", and invariant 6 in
 //! Section 2 says the UI degrades explicitly and "tests assert the degradation".
 //! The assertions here are therefore about the *sentence*, not about the fact that

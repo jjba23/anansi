@@ -4,7 +4,7 @@
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 //! The backend bake-off, as a program: measure both display backends and write
-//! `reports/bakeoff/bakeoff.json` (README.org, Section 11, M0-11).
+//! `reports/bakeoff/bakeoff.json` (README.md, Section 11, M0-11).
 //!
 //! The measurement itself lives in [`anansi_host::bakeoff`] so that it is
 //! unit-tested like the rest of the host; this example is the part a task runner

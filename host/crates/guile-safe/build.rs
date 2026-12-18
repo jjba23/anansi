@@ -7,7 +7,7 @@
 //
 // A checkout on Guix, Nix, Debian, Fedora or a local source build puts
 // `guile-3.0.pc` in a different place every time, so the one thing this script
-// must not do is name a path (README.org, Section 16: no hard-coded Linux
+// must not do is name a path (README.md, Section 16: no hard-coded Linux
 // paths).  pkg-config answers with the include directory and the link line,
 // and `pkg_config::probe` turns that answer into `cargo:rustc-link-lib` and
 // `cargo:rustc-link-search` itself.

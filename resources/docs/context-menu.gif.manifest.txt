@@ -1,17 +1,17 @@
 anansi demo gif
 ================
 output: resources/docs/context-menu.gif
-sha256: 7298d6391c5cae4d6365642b51140a50941c14b5d6bda2e09ef6ac1025ad9bc4
-bytes: 175710
+sha256: a8ef8d15aaf6f992d5f109164648af6ffcf47f6f418c97cda6a2f11b0866c53a
+bytes: 175293
 format: gif
 cut: feature context-menu
 scenes: 2
-captured: 29 of 29 (selected: context-menu, context-menu-emacs)
-duration-seconds: 3.8
+captured: 40 of 40 (selected: context-menu, context-menu-emacs)
+duration-seconds: 3.2
 speed: 30 fps motion frames
 film:
-  scene 01  right click on a real page: links at the pointer (1.9s)
-  scene 02  right click, emacs style: the Vertico prompt (1.9s)
+  scene 01  right click on a live page: the pointer menu (1.6s)
+  scene 02  right click, emacs style: the Vertico prompt (1.6s)
   (frames are kept under reports/doc-gifs)
 engine: chromium
 frame-rate: 12
@@ -19,12 +19,12 @@ gif-width: 720
 gif-palette: per-film, from the film's own colours
 window: 1280x1080+0,0
 display: :160
-network: none (no web scene plays in this cut)
+network: live pages: https://news.ycombinator.com/ https://en.wikipedia.org/wiki/Guile_(programming_language) https://srfi.schemers.org/ https://guix.gnu.org/ https://example.org/
 script: scripts/demo-gif.scm
-script-sha256: cb533c3771d5bfeaa801313c000c22636f25bd694195219eef69bb3e96715fda
+script-sha256: cb936401d8a06e77e746ccb11ac6dd4d867f94f547e36cccc6f2e7f8dd2cd9de
 config: reports/doc-gifs/config.scm
 config-sha256: 4ae7423f4adda0bac96a040af4fe2c6f130d20f91dd8e2fc7c0f84db9c545ecb
-git-commit: c392e98b1865603d4e2808d6266cd7f738780834
+git-commit: bf343303eea8a3a9996bb0fb05def027ef3134e1
 
 git-status: dirty
 tools:

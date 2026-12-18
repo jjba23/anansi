@@ -11,7 +11,7 @@
 ADR-043 put the frame on screen: `maak window` opens a GTK 4 window in a process of
 its own and draws the panes the core stated, the focused pane, and the chrome bar
 under them. The page area was empty, and honestly so — `anansi_view::Frame` is a
-size and a serial and no pixels (README.org's invariant 1), because it is the display
+size and a serial and no pixels (README.md's invariant 1), because it is the display
 contract every engine implements and the scripted double has no pixels to fill it
 with.
 
@@ -128,7 +128,7 @@ find:
 
 ## Where the texture backend now lives, and where it does not
 
-ADR-034 and README.org Section 3.3 name `anansi-view-texture` as the `texture`
+ADR-034 and README.md Section 3.3 name `anansi-view-texture` as the `texture`
 backend, and that crate is still a recording seam whose TODO says the real body is
 unwritten. This decision does not implement `TextureBackend`, and it does not make the
 window use it: ADR-043 put the display in another process, and a `ViewBackend` is an

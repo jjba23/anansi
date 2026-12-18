@@ -13,7 +13,7 @@
 //! # Why the kind table is here
 //!
 //! A request carries a *kind* -- `crawl`, `check-bookmarks`, `import-history` -- and
-//! never a command line (README.org, Section 5.3).  Otherwise a compromised core, or
+//! never a command line (README.md, Section 5.3).  Otherwise a compromised core, or
 //! a mode that talked to the socket, could run any program the host's uid can: the
 //! table is the whole of the answer to "what may a job be?".  A kind the table does
 //! not have is refused with `capability-missing` naming it, which is the protocol's

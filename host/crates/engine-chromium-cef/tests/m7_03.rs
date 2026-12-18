@@ -17,7 +17,7 @@
 //! [`bootstrap`] and libtest runs its cases on threads it spawns.
 //!
 //! Run directly without `ANANSI_CEF`, this binary prints the named skip and
-//! exits successfully, as README.org, Section 9 asks.  `maak conformance-chromium`
+//! exits successfully, as README.md, Section 9 asks.  `maak conformance-chromium`
 //! runs it only when a distribution is named.
 
 use std::thread;
