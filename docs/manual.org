@@ -257,6 +257,8 @@ the runtime's resources are installed beside the binaries, so an installed
 | =maak bench-webkit= | the WebKit budget artifact and its gate (M9-09) | WebKitGTK (skips) | yes (or =xvfb-run=) |
 | =maak bench-webkit-native= | the windowed WebKit session's latency artifact and its gate (#48) | WebKitGTK (skips) | yes (or =xvfb-run=, plus =Xvfb= for the private display) |
 | =maak bakeoff= | both display backends measured; writes ADR-034's artifact | no | no |
+| =maak gif= | films the window and the config as the short demo GIF (ADR-089); =ANANSI_FILM_FEATURE== narrows it to one feature | the chosen engine (CEF by default) | yes (or =xvfb-run=) |
+| =maak video= | the same session as the long, high-quality video (H.264, 30 fps) | the chosen engine (CEF by default) | yes (or =xvfb-run=) |
 
 ** =maak demo= — the pipeline, no browser
 
@@ -1047,6 +1049,41 @@ events the host forwards; a name outside that set is refused, not promised.  The
 declaration does not narrow what the host sends yet -- forwarding only what
 somebody listens to is the bundle's remaining work -- and today a mode
 subscribes by adding its handler.
+
+* The demo film: =maak gif= and =maak video=
+
+#+begin_src shell
+maak gif                          # the short film, as a GIF
+maak video                        # the long film, as a video
+ANANSI_FILM_FEATURE=devtools maak gif    # one feature's scenes alone
+guile scripts/demo-gif.scm --list        # every scene, feature and cut
+#+end_src
+
+One scripted session, filmed once, in two cuts.  The *short cut* is what a
+README embeds: fourteen scenes, 960 pixels wide, 12 frames a second, a palette
+built from the film's own colours.  The *long cut* is the whole session,
+twenty-four scenes, each held a little longer, written as H.264 at the window's
+own width and 30 frames a second ([[file:adr/089-the-film-is-a-short-gif-a-long-video-and-one-feature-at-a-time.md][ADR-089]]).
+`--format both` writes both from the same captures; each output gets its own
+manifest and SHA-256 beside it, naming the format, the cut, the scenes and
+holds that played, the codec or palette parameters, the window rectangle, the
+engine, the git commit and the tools that made it.
+
+Every scene has an id and belongs to one or more *features* — =which-key=,
+=palette=, =buffers=, =tabs=, =context-menu=, =config=, =zoom=, =history=,
+=find=, =devtools=.  =--scenes ID,ID= and =--feature NAME= pick the scenes a
+run keeps; the session still plays every step, because a scene's state is the
+one the scenes before it built, and only the selected ones are captured.  A
+`maak` task takes no arguments of its own, so the same choices come from
+=ANANSI_FILM_FEATURE=, =ANANSI_FILM_SCENES= and =ANANSI_FILM_FORMAT= —
+=ANANSI_FILM_FEATURE=devtools maak gif= is a two-second GIF of the DevTools
+scenes.
+
+The script needs =maak=, =cargo=, =ffmpeg= (with =x11grab=, the GIF filters and
+=libx264=), =xdotool=, a Guile that can load =(json)= and the engine it films
+(=ANANSI_ENGINE=, =chromium= by default); a private =Xvfb= is preferred, and a
+machine without one is told so by name.  Neither task is part of =maak ci=: a
+film needs a browser and a display, and the gate needs neither.
 
 * Completion
 

@@ -17,7 +17,8 @@
 ;;   maak nix-package   build default.nix through the flake and smoke it (M8-01)
 ;;   maak demo      the pipeline, run once end to end with the scripted double
 ;;   maak window    the browser window: a page in Chromium, its mode line, its frame
-;;   maak gif       film the window and the config as one reproducible demo GIF
+;;   maak gif       film the window and the config as the short demo GIF (ADR-089)
+;;   maak video     the same film as the long, high-quality video
 ;;   maak bakeoff   measure both display backends and write M0-11's artifact
 ;;   maak cef       the real browser: adapter checks (including stop) and the pipeline
 ;;   maak cef-fetch fetch the pinned CEF distribution into the cache root, no browser
@@ -69,8 +70,8 @@
            fmt fmt-check gif guix-package lint nix-package packaged-conformance
            release release-check
            release-dry-run release-publish servo servo-probe soak tiers
-           toolchain tor-exit siblings siblings-fetch siblings-test unit webkit
-           webkit-probe window)
+           toolchain tor-exit siblings siblings-fetch siblings-test unit video
+           webkit webkit-probe window)
   #:use-module (ice-9 popen)
   #:use-module (ice-9 rdelim)
   #:use-module (ice-9 textual-ports)
@@ -1675,33 +1676,60 @@ the host starts it as a sibling and refuses the session when it is missing."
             #:verbose? #t)])))
 
 (define (gif)
-  "Film the window, its chrome and the config as one reproducible demo GIF.
+  "Film the window, its chrome and the config as the short demo GIF.
 
-This is `scripts/demo-gif.scm` as a task.  The script starts a private Xvfb at a
-fixed size and DPI, runs the real `maak window' on the core's own start page
-with `resources/demo/config.scm', drives the window with the chords a person
-would press -- the which-key panel under a held `C-x', `M-x' and its narrowing,
-the config page, a traditional right-click menu at the pointer, the settings it
-resolves to in a child tab, a split, a zoom, the visit tree, find in page, the
-config edited and reloaded under the running browser so the chrome flips from
-dark to light, the strip moves left and the right-click menu becomes the Emacs +
-Vertico bottom prompt, and M-x devtools opening Chrome DevTools -- captures each
-settled state, and assembles the shots into `reports/demo-gif/anansi-demo.gif'.
+This is `scripts/demo-gif.scm --format gif' as a task.  The script starts a
+private Xvfb at a fixed size and DPI, runs the real `maak window' on the core's
+own start page with `resources/demo/config.scm', drives the window with the
+chords a person would press -- the which-key panel under a held `C-x', `M-x' and
+its narrowing, the config page, a traditional right-click menu at the pointer,
+the settings it resolves to in a child tab, a split, a zoom, the visit tree,
+find in page, the config edited and reloaded under the running browser so the
+chrome flips from dark to light, the strip moves left and the right-click menu
+becomes the Emacs + Vertico bottom prompt, and M-x devtools opening Chrome
+DevTools -- captures each settled state, and assembles the *short cut* into
+`reports/demo-gif/anansi-demo.gif': the scenes a README embeds, at 960 pixels
+wide and 12 frames a second.
+
+`maak video' writes the long cut of the same session as a video.  One *feature*
+at a time is the script's own selection: @env{ANANSI_FILM_FEATURE} (a feature's
+name, or @env{ANANSI_FILM_SCENES} for a comma-separated list of scene ids)
+narrows what the task keeps, because a task takes no arguments of its own --
+`ANANSI_FILM_FEATURE=devtools maak gif' writes a GIF of the DevTools scenes, and
+`guile scripts/demo-gif.scm --list' names every scene and every feature.
 
 @env{ANANSI_ENGINE} picks the engine the film drives, the same variable `maak
 window' reads: `chromium' (the default) needs the pinned CEF distribution,
 `webkit' needs WebKitGTK 6.0 and no CEF.  The manifest beside the GIF records
 which engine made it.
 
-The default is not part of `ci': a film needs a display, an engine, `ffmpeg' with
-`x11grab' and `xdotool', and a gate that needed a browser would not run on a
-machine without one (ADR-041).  The script itself is the authority on what is
-missing (ADR-070): it names `ffmpeg', `xdotool', `Xvfb', a Guile that can load
+Not part of `ci': a film needs a display, an engine, `ffmpeg' with `x11grab'
+and `xdotool', and a gate that needed a browser would not run on a machine
+without one (ADR-041).  The script itself is the authority on what is missing
+(ADR-070, ADR-089): it names `ffmpeg', `xdotool', `Xvfb', a Guile that can load
 `(json)' and the engine's own requirement, and it refuses with one sentence
-instead of a half-started session.  `--out' and `--work' are the script's own
-options, so a maintainer who wants to publish a GIF runs it directly rather than
-through this task."
-  (run (list (core-interpreter) "scripts/demo-gif.scm") #:verbose? #t))
+instead of a half-started session.  `--out', `--video', `--work' and `--list'
+are the script's own options, so a maintainer who wants to publish one runs it
+directly rather than through this task."
+  (run (list (core-interpreter) "scripts/demo-gif.scm" "--format" "gif")
+       #:verbose? #t))
+
+(define (video)
+  "Film the window, its chrome and the config as the long demo video.
+
+This is `scripts/demo-gif.scm --format video' as a task: the same session `maak
+gif' films, assembled into the *long cut* -- every scene, each held a little
+longer -- as H.264 at the window's own width and 30 frames a second, with the
+moov atom first so a browser can start playing before it has the whole file.
+It lands in `reports/demo-gif/anansi-demo.mp4', with its manifest and SHA-256
+beside it.  The README shows this film; `maak gif' is its short version, and
+`docs/adr/089-the-film-is-a-short-gif-a-long-video-and-one-feature-at-a-time.md'
+says why there are two.
+
+@env{ANANSI_FILM_FEATURE} and @env{ANANSI_FILM_SCENES} film one feature or a
+list of scenes alone, as they do for `maak gif'."
+  (run (list (core-interpreter) "scripts/demo-gif.scm" "--format" "video")
+       #:verbose? #t))
 
 (define (bench)
   "Measure the walking skeleton and write the artifact M0-10 asks for.

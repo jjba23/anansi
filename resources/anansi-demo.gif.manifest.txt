@@ -1,10 +1,13 @@
 anansi demo gif
 ================
 output: resources/anansi-demo.gif
-sha256: eb7a90533bdb59068a7263b3465b4cf9a0b26fe4602c09c62a9c0b81dec3e958
-bytes: 1531139
-scenes: 24
-duration-seconds: 42.3
+sha256: 8d97be03e8cc8413273e7cdf5bcaabdfa2ee6d5c708114a13b0d1d48560ca9f5
+bytes: 950095
+format: gif
+cut: short
+scenes: 14
+captured: 24 of 24
+duration-seconds: 25.0
 film:
   scene 01  the start page (2.0s)
   scene 02  which-key: what C-x leads to (1.6s)
@@ -13,34 +16,25 @@ film:
   scene 05  M-x, narrowed to the independent-buffer commands (1.6s)
   scene 06  the config file (1.9s)
   scene 07  right click: a traditional menu at the pointer (1.9s)
-  scene 08  the settings, in a child tab (1.9s)
-  scene 09  a split: one buffer in two panes (1.5s)
-  scene 10  independent: navigating forked a new buffer (2.2s)
-  scene 11  C-x o: the other pane has the keyboard (1.4s)
-  scene 12  C-x 4 n: a fresh buffer in this pane (1.8s)
-  scene 13  C-x 4 b: choose any buffer for this pane (1.8s)
-  scene 14  a pane pointed at another tab's buffer (1.9s)
-  scene 15  open-url-new-buffer: a URL in a new buffer (1.9s)
-  scene 16  zoom, 160% (1.4s)
-  scene 17  the visit tree (1.5s)
-  scene 18  find in page (1.5s)
-  scene 19  the config reloaded: light theme, strip left (2.0s)
-  scene 20  the parent tab, reloaded in the new layout (1.7s)
-  scene 21  right click, emacs style: the Vertico prompt (1.9s)
-  scene 22  the second tab's independent buffers, kept (2.0s)
-  scene 23  M-x devtools (1.4s)
-  scene 24  M-x devtools: Chrome DevTools for the page (2.5s)
+  scene 08  a split: one buffer in two panes (1.5s)
+  scene 09  independent: navigating forked a new buffer (2.2s)
+  scene 10  zoom, 160% (1.4s)
+  scene 11  find in page (1.5s)
+  scene 12  the config reloaded: light theme, strip left (2.0s)
+  scene 13  right click, emacs style: the Vertico prompt (1.9s)
+  scene 14  M-x devtools: Chrome DevTools for the page (2.5s)
   (frames are kept under reports/demo-gif)
 engine: chromium
 frame-rate: 12
 gif-width: 960
+gif-palette: per-film, from the film's own colours
 window: 1280x1080+0,0
 display: :160
 script: scripts/demo-gif.scm
-script-sha256: 72b0f56fd81e9a303007e0a11c851baacbd52a4cd414237358783f43241a396d
+script-sha256: a59f24ee8b84bcbfb6109cd5974dc79bfb76e254dc66875f4f017cdd8de7208f
 config: reports/demo-gif/config.scm
 config-sha256: 4ae7423f4adda0bac96a040af4fe2c6f130d20f91dd8e2fc7c0f84db9c545ecb
-git-commit: 321861f90a0b1d920158a913a4170258a650efc6
+git-commit: 030272fa3da55e5628c2d41bc262f47e14f6f882
 
 git-status: dirty
 tools:
@@ -48,4 +42,4 @@ tools:
   maak: maak 1.6.8
   ffmpeg: ffmpeg version 6.1.6 Copyright (c) 2000-2026 the FFmpeg developers
   xdotool: xdotool version 4.20260303.1
-  xvfb: /gnu/store/799wfg857mllprz5zjnrjjm81dicy0cp-profile/bin/Xvfb
+  xvfb: /nix/store/l6m31fblckwsq4nbqpcwq23zhw8alga2-xvfb-21.1.25/bin/Xvfb

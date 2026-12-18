@@ -540,7 +540,21 @@
     ;; The test and budget tools.
     ("--only-failed" . "veritas")
     ("--webkit" . "scripts/budget-gate.scm")
-    ("--webkit-native" . "scripts/budget-gate.scm")))
+    ("--webkit-native" . "scripts/budget-gate.scm")
+    ;; The demo film (ADR-089): its own options, quoted by the manual, the record
+    ;; and the repository layout where they say how to film one feature, a cut or
+    ;; one format.
+    ("--allow-shared-display" . "scripts/demo-gif.scm")
+    ("--config" . "scripts/demo-gif.scm")
+    ("--cut" . "scripts/demo-gif.scm")
+    ("--display" . "scripts/demo-gif.scm")
+    ("--feature" . "scripts/demo-gif.scm")
+    ("--format" . "scripts/demo-gif.scm")
+    ("--list" . "scripts/demo-gif.scm")
+    ("--out" . "scripts/demo-gif.scm")
+    ("--scenes" . "scripts/demo-gif.scm")
+    ("--video" . "scripts/demo-gif.scm")
+    ("--work" . "scripts/demo-gif.scm")))
 
 ;; The Rust sources whose quoted `--flag' strings are the CLI flags anansi
 ;; accepts: the host's option table and usage text, and the window process's

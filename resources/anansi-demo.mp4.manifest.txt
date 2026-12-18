@@ -1,0 +1,56 @@
+anansi demo video
+================
+output: resources/anansi-demo.mp4
+sha256: da206ff8d6812b65a792ae74cb801bf50de00b89fac2f1c79cb3cbc2830aa6eb
+bytes: 5919574
+format: video
+cut: long
+scenes: 24
+captured: 24 of 24
+duration-seconds: 61.5
+film:
+  scene 01  the start page (2.8s)
+  scene 02  which-key: what C-x leads to (2.4s)
+  scene 03  which-key: the C-x 4 independent-buffer prefix (2.6s)
+  scene 04  M-x, every command (2.0s)
+  scene 05  M-x, narrowed to the independent-buffer commands (2.4s)
+  scene 06  the config file (2.7s)
+  scene 07  right click: a traditional menu at the pointer (2.7s)
+  scene 08  the settings, in a child tab (2.7s)
+  scene 09  a split: one buffer in two panes (2.3s)
+  scene 10  independent: navigating forked a new buffer (3.0s)
+  scene 11  C-x o: the other pane has the keyboard (2.2s)
+  scene 12  C-x 4 n: a fresh buffer in this pane (2.6s)
+  scene 13  C-x 4 b: choose any buffer for this pane (2.6s)
+  scene 14  a pane pointed at another tab's buffer (2.7s)
+  scene 15  open-url-new-buffer: a URL in a new buffer (2.7s)
+  scene 16  zoom, 160% (2.2s)
+  scene 17  the visit tree (2.3s)
+  scene 18  find in page (2.3s)
+  scene 19  the config reloaded: light theme, strip left (2.8s)
+  scene 20  the parent tab, reloaded in the new layout (2.5s)
+  scene 21  right click, emacs style: the Vertico prompt (2.7s)
+  scene 22  the second tab's independent buffers, kept (2.8s)
+  scene 23  M-x devtools (2.2s)
+  scene 24  M-x devtools: Chrome DevTools for the page (3.3s)
+  (frames are kept under reports/demo-gif)
+engine: chromium
+codec: h264 (libx264, mp4)
+frame-rate: 30
+video-width: 1280
+video-crf: 17
+window: 1280x1080+0,0
+display: :160
+script: scripts/demo-gif.scm
+script-sha256: a59f24ee8b84bcbfb6109cd5974dc79bfb76e254dc66875f4f017cdd8de7208f
+config: reports/demo-gif/config.scm
+config-sha256: 4ae7423f4adda0bac96a040af4fe2c6f130d20f91dd8e2fc7c0f84db9c545ecb
+git-commit: 030272fa3da55e5628c2d41bc262f47e14f6f882
+
+git-status: dirty
+tools:
+  guile (core): guile (GNU Guile) 3.0.11
+  maak: maak 1.6.8
+  ffmpeg: ffmpeg version 6.1.6 Copyright (c) 2000-2026 the FFmpeg developers
+  xdotool: xdotool version 4.20260303.1
+  xvfb: /nix/store/l6m31fblckwsq4nbqpcwq23zhw8alga2-xvfb-21.1.25/bin/Xvfb

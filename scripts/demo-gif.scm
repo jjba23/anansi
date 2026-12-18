@@ -1,27 +1,50 @@
-;; anansi -- the reproducible demo GIF
+;; anansi -- the reproducible demo film: a short GIF and a long video
 ;;
 ;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-;; Film `maak window' and write one GIF.  The film is about tabs, buffers and the
-;; layout they make together: the start page, the which-key panel under a held
-;; prefix (C-x and the independent-buffer prefix C-x 4), the M-x palette and its
-;; narrowing to the three new buffer commands, the config file, the settings it
-;; resolves to in a child tab, a split of one buffer, a navigation that forks a
-;; new buffer so the other pane keeps its page (and the gold accent the window
-;; draws for a split whose panes show different pages), moving focus, `new-buffer',
-;; `switch-buffer-here' pointing a pane at another tab's buffer,
-;; `open-url-new-buffer', a zoom, the visit tree, find in page, the config edited
-;; and reloaded under the running browser -- the chrome's theme flips from dark
-;; to light, the strip moves left and the right-click menu changes from a
-;; traditional pointer-anchored menu to the Emacs+Vertico bottom prompt -- and
-;; the second tab's independent panes kept across the switch, followed by Chrome
-;; DevTools opened with M-x devtools.
+;; Film `maak window' and write one film -- in as many cuts and formats as the
+;; run asks for.  The session is about tabs, buffers and the layout they make
+;; together: the start page, the which-key panel under a held prefix (C-x and the
+;; independent-buffer prefix C-x 4), the M-x palette and its narrowing, the
+;; config file, the settings it resolves to in a child tab, a split of one
+;; buffer, a navigation that forks a new buffer so the other pane keeps its page
+;; (and the gold accent the window draws for a split whose panes show different
+;; pages), moving focus, `new-buffer', `switch-buffer-here' pointing a pane at
+;; another tab's buffer, `open-url-new-buffer', a zoom, the visit tree, find in
+;; page, the config edited and reloaded under the running browser -- the chrome's
+;; theme flips from dark to light, the strip moves left and the right-click menu
+;; changes from a traditional pointer-anchored menu to the Emacs+Vertico bottom
+;; prompt -- and the second tab's independent panes kept across the switch,
+;; followed by Chrome DevTools opened with M-x devtools.
 ;;
-;;   guile scripts/demo-gif.scm [--out FILE] [--work DIR] [--config FILE]
+;; # Two cuts, two formats
+;;
+;; The *short cut* is what a README embeds: a curated set of scenes, written as
+;; a GIF at 960 pixels wide and 12 frames a second, with a palette made from the
+;; film's own colours.  The *long cut* is the whole session, written as an H.264
+;; video at the window's own resolution and 30 frames a second, with each scene
+;; held a little longer.  One run captures the scenes once and writes either or
+;; both: `--format gif', `--format video' or `--format both' (`maak gif' and
+;; `maak video' are the two halves).
+;;
+;; # One feature at a time
+;;
+;; Every scene has an id and belongs to one or more *features* (which-key,
+;; palette, buffers, tabs, context-menu, config, zoom, history, find, devtools).
+;; `--scenes ID,ID' films exactly those scenes and `--feature NAME' films the
+;; feature's, as a GIF or a video or both; `--list' prints the table.  The
+;; session still drives every step -- a scene's state is built by the ones before
+;; it -- and only the selected scenes are kept, so a two-second GIF of the
+;; which-key panel or of Chrome DevTools is one command.
+;;
+;;   guile scripts/demo-gif.scm [--format gif|video|both] [--out FILE]
+;;                              [--video FILE] [--cut short|long]
+;;                              [--scenes ID,ID,...] [--feature NAME] [--list]
+;;                              [--work DIR] [--config FILE]
 ;;                              [--display DISPLAY] [--allow-shared-display]
 ;;
-;; What makes it reproducible, in the sense this tree uses the word:
+;; # What makes it reproducible, in the sense this tree uses the word
 ;;
 ;; - *No network.*  The start page is the core's own SXML page (a data URL), and
 ;;   the two configuration shots are local files the script generates from
@@ -33,22 +56,24 @@
 ;;   has with --allow-shared-display, and the script says which it used.
 ;; - *A fixed film.*  Each scene is a live screenshot taken after the state it
 ;;   names has settled, and the assembler holds it for a fixed duration at a
-;;   fixed frame rate and palette.  The GIF carries no clock.
-;; - *A record.*  Beside the GIF the script writes its SHA-256 and a manifest
-;;   with the git commit, the config's hash, the window rectangle and the tool
-;;   versions that made it.  A second run in the same pinned environment builds
-;;   the same film from the same inputs; a font that shapes a glyph differently
-;;   or a toolkit that fades a scrollbar at another moment can move a pixel,
-;;   which is why the manifest records the hash instead of promising one.
+;;   fixed frame rate (and, for the GIF, a fixed palette).  Neither output
+;;   carries a clock.
+;; - *A record.*  Beside each output the script writes its SHA-256 and a manifest
+;;   with the format, the cut, the scenes and their holds, the git commit, the
+;;   config's hash, the window rectangle and the tool versions that made it.  A
+;;   second run in the same pinned environment builds the same film from the same
+;;   inputs; a font that shapes a glyph differently or a toolkit that fades a
+;;   scrollbar at another moment can move a pixel, which is why the manifest
+;;   records the hash instead of promising one.
 ;;
-;; It needs `maak', `cargo', `ffmpeg' (with x11grab and the GIF filters),
+;; It needs `maak', `cargo', `ffmpeg' (with x11grab, the GIF filters and libx264),
 ;; `xdotool', a Guile that can load `(json)', and the pinned CEF distribution
 ;; `maak cef-fetch' fills.  Xvfb is preferred: it gives the window a display of
 ;; its own, and a machine that has no Xvfb is told so by name.
 ;;
-;; The output is a generated artifact, so the default lives under `reports/'
-;; (which git ignores).  `--out resources/anansi-demo.gif' is how a maintainer
-;; publishes one.
+;; The outputs are generated artifacts, so the defaults live under `reports/'
+;; (which git ignores).  `--out resources/anansi-demo.gif' and `--video
+;; resources/anansi-demo.mp4' are how a maintainer publishes them.
 
 (use-modules (ice-9 format)
              (ice-9 popen)
@@ -62,6 +87,7 @@
 (define %root (getcwd))
 
 (define %default-out "reports/demo-gif/anansi-demo.gif")
+(define %default-video "reports/demo-gif/anansi-demo.mp4")
 (define %default-work "reports/demo-gif")
 (define %default-config "resources/demo/config.scm")
 
@@ -84,6 +110,20 @@
 ;; is wide enough to read a mode line without making a 20-second file enormous.
 (define %gif-width 960)
 (define %frame-rate 12)
+
+;; The video is the other half of that trade: the window at its own width, a
+;; frame rate that makes a still hold smoothly, and a quality that survives a
+;; second encoding by whoever publishes it.  libx264's `slow' preset at CRF 17
+;; is visually transparent on this material; the file is mostly one keyframe per
+;; scene (1280x1080 of text), so it lands around six megabytes for the whole
+;; sixty-second film, and a lower CRF would barely shrink it.
+(define %video-width 1280)
+(define %video-frame-rate 30)
+(define %video-crf 17)
+
+;; The long cut holds every scene a little longer than the short one, so the
+;; whole session reads at a pace a person can follow rather than at a GIF's.
+(define %long-hold-extra 0.8)
 
 ;; How long a scene waits for its pixels after the state has been observed.
 (define %settle-us 550000)
@@ -805,6 +845,110 @@ failed scene still cleans up."
          (die "~a opened no new window~%~a" what (log-tail %app-log 30))]
         [else (usleep 100000) (loop (- remaining 100000))]))))
 
+;; ====== The scenes, the cuts and the features ======
+
+;; The film is a table: an id, the line the manifest prints for it, how long the
+;; short cut holds it, and the features it belongs to.  `film' below names only
+;; the id, so a scene's title, its hold and the features it can be filmed for
+;; live in one place -- which is what makes `--list', `--scenes' and `--feature'
+;; facts about the film instead of a second list to keep in step.
+;;
+;; The ids are ordered the way the session plays them, because a scene's state is
+;; built by the scenes before it: a later scene is captured after the session has
+;; reached it, whichever scenes the run keeps.
+(define %scene-table
+  '((start "the start page" 2.0 (start))
+    (which-key "which-key: what C-x leads to" 1.6 (which-key))
+    (which-key-cx4 "which-key: the C-x 4 independent-buffer prefix" 1.8 (which-key buffers))
+    (palette "M-x, every command" 1.2 (palette))
+    (palette-narrow "M-x, narrowed to the independent-buffer commands" 1.6 (palette buffers))
+    (config "the config file" 1.9 (config))
+    (context-menu "right click: a traditional menu at the pointer" 1.9 (context-menu))
+    (settings-tab "the settings, in a child tab" 1.9 (config tabs))
+    (split "a split: one buffer in two panes" 1.5 (buffers))
+    (independent "independent: navigating forked a new buffer" 2.2 (buffers))
+    (focus "C-x o: the other pane has the keyboard" 1.4 (buffers))
+    (new-buffer "C-x 4 n: a fresh buffer in this pane" 1.8 (buffers))
+    (switch-buffer "C-x 4 b: choose any buffer for this pane" 1.8 (buffers))
+    (switch-buffer-done "a pane pointed at another tab's buffer" 1.9 (buffers))
+    (open-url-new-buffer "open-url-new-buffer: a URL in a new buffer" 1.9 (buffers))
+    (zoom "zoom, 160%" 1.4 (zoom))
+    (visit-tree "the visit tree" 1.5 (history))
+    (find "find in page" 1.5 (find))
+    (reload-config "the config reloaded: light theme, strip left" 2.0 (config))
+    (reload-page "the parent tab, reloaded in the new layout" 1.7 (config))
+    (context-menu-emacs "right click, emacs style: the Vertico prompt" 1.9 (context-menu))
+    (second-tab "the second tab's independent buffers, kept" 2.0 (buffers tabs))
+    (devtools-prompt "M-x devtools" 1.4 (devtools))
+    (devtools "M-x devtools: Chrome DevTools for the page" 2.5 (devtools))))
+
+;; The short cut: what a README embeds.  One scene per idea -- the which-key
+;; panel, the palette, the config, a traditional menu, a split, an independent
+;; buffer, a zoom, find, the reloaded config and its Emacs-style menu, and Chrome
+;; DevTools -- because a short GIF is read in one glance and a second scene of
+;; the same idea is a second without a new fact.
+(define %short-cut
+  '(start which-key which-key-cx4 palette palette-narrow config context-menu
+          split independent zoom find reload-config context-menu-emacs devtools))
+
+(define (all-scene-ids)
+  "Every scene's id, in the order the session captures them."
+  (map car %scene-table))
+
+(define (scene-entry id)
+  "The table entry for scene ID, or #f."
+  (let ((row (assq id %scene-table)))
+    (and row (cdr row))))
+
+(define (scene-title id)
+  (let ((entry (scene-entry id)))
+    (if entry (car entry) (symbol->string id))))
+
+(define (scene-hold id)
+  (let ((entry (scene-entry id)))
+    (if entry (cadr entry) 1.5)))
+
+(define (scene-features id)
+  (let ((entry (scene-entry id)))
+    (if entry (caddr entry) '())))
+
+(define (features)
+  "Every feature a scene is tagged with, with the scenes it selects."
+  (let* ((pairs
+          (append-map
+           (lambda (row)
+             (map (lambda (feature) (cons feature (car row)))
+                  (caddr (cdr row))))
+           %scene-table))
+         (names (sort (delete-duplicates (map car pairs))
+                      (lambda (a b) (string<? (symbol->string a)
+                                              (symbol->string b))))))
+    (map (lambda (feature)
+           (cons feature
+                 (filter-map (lambda (pair)
+                               (and (eq? (car pair) feature) (cdr pair)))
+                             pairs)))
+         names)))
+
+(define (scene-ids-for-feature feature)
+  "The scene ids tagged FEATURE, or #f when no scene carries it."
+  (let ((scenes (filter (lambda (id) (memq feature (scene-features id)))
+                        (all-scene-ids))))
+    (and (pair? scenes) scenes)))
+
+(define (parse-scene-list text)
+  "Read a comma-separated list of scene ids, refusing an unknown one by name."
+  (let ((parts (filter (lambda (part) (not (string-null? part)))
+                       (map string-trim-both (string-split text #\,)))))
+    (if (null? parts)
+      (die "--scenes needs at least one scene id; --list names them")
+      (map (lambda (part)
+             (let ((id (string->symbol part)))
+               (unless (scene-entry id)
+                 (die "no scene is called ~a; --list names every scene" part))
+               id))
+           parts))))
+
 ;; ====== The film ======
 
 (define %work #f)
@@ -814,30 +958,80 @@ failed scene still cleans up."
 (define %scenes '())
 (define %core-guile #f)
 
+;; What this run writes and keeps.  `%formats' is a list of `gif' and/or `video';
+;; `%selection' is the list of scene ids --scenes or --feature named (every scene
+;; when they named none); `%cut' is what --cut named, or #f when each output
+;; takes its own cut (the GIF the short one, the video the long one);
+;; `%selection-named?' says whether the scenes were chosen, which makes both
+;; outputs play that selection; `%capture' is what the run has to keep for the
+;; outputs it writes.
+(define %formats '(gif video))
+(define %selection '())
+(define %selection-named? #f)
+(define %cut #f)
+(define %capture '())
+(define %scene-count 0)
+
 (define (settle)
   (usleep %settle-us))
 
-(define (capture-scene name duration)
-  (let* ((index (1+ (length %scenes)))
-         (file (format #f "scene-~2,'0d.png" index))
-         (destination (path %work file))
-         (x (car %window-rect))
-         (y (cadr %window-rect))
-         (width (list-ref %window-rect 2))
-         (height (list-ref %window-rect 3))
-         (status
-          (system* "ffmpeg" "-hide_banner" "-loglevel" "error" "-nostdin" "-y"
-                   "-f" "x11grab"
-                   "-draw_mouse" "0"
-                   "-video_size" (format #f "~ax~a" width height)
-                   "-i" (format #f "~a+~a,~a" %display x y)
-                   "-frames:v" "1"
-                   "-vf" "format=rgb24"
-                   destination)))
-    (unless (exit-ok? status)
-      (die "could not capture scene ~a (~a)" index name))
-    (set! %scenes (append %scenes (list (list file name duration))))
-    (log-info "scene ~a: ~a (~as)" index name duration)))
+(define (cut-ids cut)
+  "The scene ids CUT plays, in film order."
+  (cond
+    [(eq? cut 'short) %short-cut]
+    [(eq? cut 'long) (all-scene-ids)]
+    [(eq? cut 'selection) %selection]
+    [else (die "unknown cut ~s" cut)]))
+
+(define (cut-hold cut id)
+  "How long CUT holds scene ID, in seconds."
+  (+ (scene-hold id) (if (eq? cut 'long) %long-hold-extra 0.0)))
+
+(define (cut-for format)
+  "The cut FORMAT's output plays this run.
+
+An explicit --cut wins; a scene selection plays the same scenes in every
+output; otherwise the GIF takes the short cut and the video the long one."
+  (cond
+    [%cut %cut]
+    [%selection-named? 'selection]
+    [(eq? format 'gif) 'short]
+    [else 'long]))
+
+(define (selection-for formats)
+  "The scene ids the run has to capture for FORMATS, in film order."
+  (let ((wanted (append-map (lambda (format) (cut-ids (cut-for format))) formats)))
+    (filter (lambda (id) (memq id wanted)) (all-scene-ids))))
+
+(define (scene id)
+  "Capture scene ID when this run keeps it; return #t when it did.
+
+The session plays every step either way: a scene's state is the one the scenes
+before it built, so `--feature devtools' still types its way to the palette and
+opens the page the panel is about.  What the selection changes is what is kept."
+  (set! %scene-count (1+ %scene-count))
+  (if (memq id %capture)
+    (let* ((file (format #f "scene-~2,'0d-~a.png" %scene-count id))
+           (destination (path %work file))
+           (x (car %window-rect))
+           (y (cadr %window-rect))
+           (width (list-ref %window-rect 2))
+           (height (list-ref %window-rect 3))
+           (status
+            (system* "ffmpeg" "-hide_banner" "-loglevel" "error" "-nostdin" "-y"
+                     "-f" "x11grab"
+                     "-draw_mouse" "0"
+                     "-video_size" (format #f "~ax~a" width height)
+                     "-i" (format #f "~a+~a,~a" %display x y)
+                     "-frames:v" "1"
+                     "-vf" "format=rgb24"
+                     destination)))
+      (unless (exit-ok? status)
+        (die "could not capture scene ~a (~a)" %scene-count (scene-title id)))
+      (set! %scenes (append %scenes (list (list file id))))
+      (log-info "scene ~a: ~a" %scene-count (scene-title id))
+      #t)
+    #f))
 
 ;; Rewrite one value in TEXT, refusing in a sentence when the row is not there.
 (define (rewrite-value text needle replacement)
@@ -877,14 +1071,14 @@ the context-menu change makes the next right click open the bottom Vertico promp
         (keys-page (car (cddddr session))))
     (focus-window window)
     (settle)
-    (capture-scene "the start page" 2.0)
+    (scene 'start)
 
     ;; which-key: the prefix is held past the compiled delay, so the panel of what
     ;; C-x can lead to is on screen for a moment.
     (send-keys "ctrl+x")
     (usleep 950000)
     (settle)
-    (capture-scene "which-key: what C-x leads to" 1.6)
+    (scene 'which-key)
     (send-keys "Escape")
     (settle)
 
@@ -896,7 +1090,7 @@ the context-menu change makes the next right click open the bottom Vertico promp
     (send-keys "4")
     (usleep 950000)
     (settle)
-    (capture-scene "which-key: the C-x 4 independent-buffer prefix" 1.8)
+    (scene 'which-key-cx4)
     (send-keys "Escape")
     (settle)
 
@@ -904,12 +1098,12 @@ the context-menu change makes the next right click open the bottom Vertico promp
     (send-keys "alt+x")
     (require-marker %app-log "prompt \"Execute command\"" "the M-x palette")
     (settle)
-    (capture-scene "M-x, every command" 1.2)
+    (scene 'palette)
     (type-text "C-x 4")
     (require-marker %app-log "prompt \"Execute command\" with 3 rows"
                     "the narrowed palette")
     (settle)
-    (capture-scene "M-x, narrowed to the independent-buffer commands" 1.6)
+    (scene 'palette-narrow)
     (send-keys "Escape")
     (settle)
 
@@ -917,7 +1111,7 @@ the context-menu change makes the next right click open the bottom Vertico promp
     (open-url window (file-url config-page))
     (require-marker %app-log "\"anansi config.scm\"" "the config page's title")
     (settle)
-    (capture-scene "the config file" 1.9)
+    (scene 'config)
 
     ;; A traditional right-click menu: the default context-menu row opens the
     ;; menu at the pointer over the page, and moving the mouse onto Reload
@@ -927,7 +1121,7 @@ the context-menu change makes the next right click open the bottom Vertico promp
     (settle)
     (hover-pointer 510 484)
     (settle)
-    (capture-scene "right click: a traditional menu at the pointer" 1.9)
+    (scene 'context-menu)
     (send-keys "Escape")
     (settle)
 
@@ -944,7 +1138,7 @@ the context-menu change makes the next right click open the bottom Vertico promp
     (require-marker %app-log "\"anansi settings\"" "the settings page's title")
     (require-marker %app-log "tab.strip revision" "the two-row tab strip")
     (settle)
-    (capture-scene "the settings, in a child tab" 1.9)
+    (scene 'settings-tab)
 
     ;; A split on the settings buffer: both panes show the same buffer first
     ;; (`split-buffer same`), so the two views draw one page and the ring is the
@@ -952,7 +1146,7 @@ the context-menu change makes the next right click open the bottom Vertico promp
     (send-keys "ctrl+x" "2")
     (require-marker %app-log "command split-window-below" "the split command")
     (settle)
-    (capture-scene "a split: one buffer in two panes" 1.5)
+    (scene 'split)
 
     ;; Move focus to the new pane and navigate it away.  The buffer is shared, so
     ;; the core forks a new buffer for the focused pane: the top pane keeps the
@@ -964,13 +1158,13 @@ the context-menu change makes the next right click open the bottom Vertico promp
     (open-url window (file-url keys-page))
     (require-marker %app-log "\"anansi: independent buffers\"" "the keys page's title")
     (settle)
-    (capture-scene "independent: navigating forked a new buffer" 2.2)
+    (scene 'independent)
 
     ;; Focus back to the top pane: the accent stays and the ring is stronger there.
     (send-keys "ctrl+x" "o")
     (require-marker %app-log "command other-window" "the focus move back")
     (settle)
-    (capture-scene "C-x o: the other pane has the keyboard" 1.4)
+    (scene 'focus)
 
     ;; new-buffer (C-x 4 n): a fresh start buffer in the focused pane, the other
     ;; pane keeping its own page.
@@ -978,7 +1172,7 @@ the context-menu change makes the next right click open the bottom Vertico promp
     (require-marker %app-log "command new-buffer" "the new-buffer command")
     (require-marker %app-log "view.load-changed" "the fresh buffer's start page")
     (settle)
-    (capture-scene "C-x 4 n: a fresh buffer in this pane" 1.8)
+    (scene 'new-buffer)
 
     ;; switch-buffer-here (C-x 4 b): the prompt lists every buffer any tab holds;
     ;; choosing the parent tab's config buffer points this pane at it, so one
@@ -987,14 +1181,14 @@ the context-menu change makes the next right click open the bottom Vertico promp
     (require-marker %app-log "command switch-buffer-here" "the switch-buffer-here command")
     (require-marker %app-log "prompt \"Switch buffer here\"" "the buffer prompt")
     (settle)
-    (capture-scene "C-x 4 b: choose any buffer for this pane" 1.8)
+    (scene 'switch-buffer)
     (type-text "config")
     (settle)
     (send-keys "Return")
     (require-marker %app-log "navigate " "the chosen buffer's navigation")
     (require-marker %app-log "\"anansi config.scm\"" "the config page in the pane")
     (settle)
-    (capture-scene "a pane pointed at another tab's buffer" 1.9)
+    (scene 'switch-buffer-done)
 
     ;; open-url-new-buffer from M-x, with the URL on the same line: a new buffer
     ;; for the settings page in the focused pane, while the parent tab's config
@@ -1005,7 +1199,7 @@ the context-menu change makes the next right click open the bottom Vertico promp
     (send-keys "Return")
     (require-marker %app-log "\"anansi settings\"" "the new buffer's settings page")
     (settle)
-    (capture-scene "open-url-new-buffer: a URL in a new buffer" 1.9)
+    (scene 'open-url-new-buffer)
 
     ;; Zoom, which is the page drawn at 160% and not a different page.
     (send-keys "alt+x")
@@ -1014,7 +1208,7 @@ the context-menu change makes the next right click open the bottom Vertico promp
     (send-keys "Return")
     (require-marker %app-log "zoom 1.6" "the zoom request")
     (settle)
-    (capture-scene "zoom, 160%" 1.4)
+    (scene 'zoom)
     ;; Back to the page's own size, so the scenes after this one read at 100%.
     (send-keys "alt+x")
     (require-marker %app-log "prompt \"Execute command\"" "the palette for the reset")
@@ -1030,7 +1224,7 @@ the context-menu change makes the next right click open the bottom Vertico promp
     (require-marker %app-log "command visit-tree" "the visit-tree command")
     (require-marker %app-log "chrome.rows with" "the echo rows")
     (settle)
-    (capture-scene "the visit tree" 1.5)
+    (scene 'visit-tree)
 
     ;; Find in page, with the settings page's own theme row as the query.
     (send-keys "ctrl+s")
@@ -1038,7 +1232,7 @@ the context-menu change makes the next right click open the bottom Vertico promp
     (type-text "theme")
     (require-marker %app-log "view.find-changed" "the find report")
     (settle)
-    (capture-scene "find in page" 1.5)
+    (scene 'find)
     (send-keys "Escape")
     (settle)
 
@@ -1063,19 +1257,19 @@ the context-menu change makes the next right click open the bottom Vertico promp
     ;; chosen from M-x.
     (require-marker %app-log "chrome reloaded" "the config reload")
     (settle)
-    (capture-scene "the config reloaded: light theme, strip left" 2.0)
+    (scene 'reload-config)
     (send-keys "g")
     (require-marker %app-log "view.command" "the reload request")
     (require-marker %app-log "\"anansi config.scm\"" "the reloaded config page")
     (settle)
-    (capture-scene "the parent tab, reloaded in the new layout" 1.7)
+    (scene 'reload-page)
 
     ;; The reloaded config sets context-menu to emacs: the same right click now
     ;; opens the Vertico-style bottom prompt instead of a pointer-anchored menu.
     (right-click 700 520)
     (require-marker %app-log "prompt \"Context menu\"" "the emacs-style context prompt")
     (settle)
-    (capture-scene "right click, emacs style: the Vertico prompt" 1.9)
+    (scene 'context-menu-emacs)
     (send-keys "Escape")
     (settle)
 
@@ -1085,7 +1279,7 @@ the context-menu change makes the next right click open the bottom Vertico promp
     (require-marker %app-log "command tab-next" "the return to the second tab")
     (require-marker %app-log "tab.strip revision" "the switched strip")
     (settle)
-    (capture-scene "the second tab's independent buffers, kept" 2.0)
+    (scene 'second-tab)
 
     ;; Chrome DevTools: M-x devtools opens CEF's native DevTools window for the
     ;; focused page.  Film the palette with devtools typed, then bring the new
@@ -1094,7 +1288,7 @@ the context-menu change makes the next right click open the bottom Vertico promp
     (require-marker %app-log "prompt \"Execute command\"" "the palette for devtools")
     (type-text "devtools")
     (settle)
-    (capture-scene "M-x devtools" 1.4)
+    (scene 'devtools-prompt)
     (let ((before (visible-windows)))
       (send-keys "Return")
       (require-marker %app-log "view.command" "the devtools request")
@@ -1108,7 +1302,7 @@ the context-menu change makes the next right click open the bottom Vertico promp
         (xdotool "windowfocus" devtools)
         (usleep 2500000)
         (settle)
-        (capture-scene "M-x devtools: Chrome DevTools for the page" 2.5)))))
+        (scene 'devtools)))))
 
 (define (run-ffmpeg . arguments)
   (let ((status (apply system* "ffmpeg"
@@ -1131,23 +1325,43 @@ the context-menu change makes the next right click open the bottom Vertico promp
         path)))
    "'"))
 
-(define (assemble-gif out)
-  (let* ((concat (path %work "frames.txt"))
-         (palette (path %work "palette.png"))
-         (scale (format #f "scale=~a:-2:flags=lanczos" %gif-width))
-         (rate (format #f "fps=~a" %frame-rate))
-         (last-file (car (last %scenes))))
+(define (played-scenes cut)
+  "The captured scenes CUT plays, as (file id hold) in film order."
+  (let ((ids (cut-ids cut)))
+    (filter-map (lambda (captured)
+                  (let ((id (cadr captured)))
+                    (and (memq id ids)
+                      (list (car captured) id (cut-hold cut id)))))
+                %scenes)))
+
+(define (write-concat name played)
+  "Write a concat list of PLAYED into NAME and return its path.
+
+The last file is repeated without a duration: ffmpeg's concat demuxer holds the
+file before it for the stated duration, so without the repeat the closing scene
+would be dropped by some players."
+  (let ((file (path %work name))
+        (last-file (car (last played))))
     (write-file
-     concat
+     file
      (string-append
       (string-join
        (map (lambda (scene)
               (format #f "file ~a~%duration ~a~%"
                       (concat-quote (path %work (car scene)))
                       (caddr scene)))
-            %scenes)
+            played)
        "")
       (format #f "file ~a~%" (concat-quote (path %work last-file)))))
+    file))
+
+(define (assemble-gif out cut)
+  "Write the GIF of CUT's captured scenes to OUT: 960 wide, 12 fps, one palette."
+  (let* ((played (played-scenes cut))
+         (concat (write-concat "frames-gif.txt" played))
+         (palette (path %work "palette.png"))
+         (scale (format #f "scale=~a:-2:flags=lanczos" %gif-width))
+         (rate (format #f "fps=~a" %frame-rate)))
     (run-ffmpeg "-f" "concat" "-safe" "0" "-i" concat
                 "-vf" (string-append rate "," scale ",palettegen=stats_mode=diff")
                 palette)
@@ -1158,6 +1372,28 @@ the context-menu change makes the next right click open the bottom Vertico promp
                                "[x];[x][1:v]paletteuse=dither=bayer:"
                                "bayer_scale=5:diff_mode=rectangle")
                 "-loop" "0"
+                out)))
+
+(define (assemble-video out cut)
+  "Write the H.264 video of CUT's captured scenes to OUT.
+
+The window at its own width and 30 frames a second, cropped to even dimensions
+for yuv420p, encoded with libx264's slow preset at CRF 17 and with the moov atom
+first so a browser can start playing before the file is downloaded.  A held
+still costs almost nothing after its keyframe, so the quality can be pushed
+without making the file heavy."
+  (let* ((played (played-scenes cut))
+         (concat (write-concat "frames-video.txt" played))
+         (filters (format #f "fps=~a,scale=~a:-2:flags=lanczos,format=yuv420p"
+                          %video-frame-rate %video-width)))
+    (run-ffmpeg "-f" "concat" "-safe" "0" "-i" concat
+                "-vf" filters
+                "-c:v" "libx264"
+                "-preset" "slow"
+                "-crf" (number->string %video-crf)
+                "-g" (number->string %video-frame-rate)
+                "-pix_fmt" "yuv420p"
+                "-movflags" "+faststart"
                 out)))
 
 ;; ====== The record beside the film ======
@@ -1189,40 +1425,68 @@ the context-menu change makes the next right click open the bottom Vertico promp
       (substring path (string-length prefix))
       path)))
 
-;; The film's scenes as the manifest prints them: one numbered line per captured
-;; scene with its name and duration, in the order they play.
-(define (film-table)
-  (let loop ((rest %scenes) (index 1) (out '()))
+;; The scenes an output plays as the manifest prints them: one numbered line per
+;; scene with its title and the hold this cut gives it.
+(define (film-table cut)
+  (let loop ((rest (played-scenes cut)) (index 1) (out '()))
     (if (null? rest)
       (apply string-append (reverse out))
       (loop (cdr rest)
             (+ index 1)
             (cons (format #f "  scene ~2,'0d  ~a (~,1fs)~%"
                           index
-                          (cadr (car rest))
+                          (scene-title (cadr (car rest)))
                           (caddr (car rest)))
                   out)))))
 
-(define (write-manifest out)
-  (let* ((hash (sha256-file out))
+(define (selection-line)
+  "The scenes the run kept, of every scene the session played."
+  (if %selection-named?
+    (format #f "~a of ~a (selected: ~{~a~^, ~})"
+            (length %scenes)
+            %scene-count
+            (map symbol->string %selection))
+    (format #f "~a of ~a" (length %scenes) %scene-count)))
+
+(define (write-manifest out output-format cut)
+  "Write OUT's manifest and SHA-256: what was filmed, how, and with what.
+
+OUTPUT-FORMAT is the symbol `gif' or `video' and is not called `format' because
+the manifest prints with `format'."
+  (let* ((played (played-scenes cut))
+         (hash (sha256-file out))
          (size (stat:size (stat out)))
-         (total (reduce + 0 (map caddr %scenes)))
+         (total (reduce + 0 (map caddr played)))
          (dirty (git-value (list "status" "--porcelain")))
+         (kind (if (eq? output-format 'gif) "gif" "video"))
+         (parameters
+          (if (eq? output-format 'gif)
+            (string-append
+             "frame-rate: " (number->string %frame-rate) "\n"
+             "gif-width: " (number->string %gif-width) "\n"
+             "gif-palette: per-film, from the film's own colours\n")
+            (string-append
+             "codec: h264 (libx264, mp4)\n"
+             "frame-rate: " (number->string %video-frame-rate) "\n"
+             "video-width: " (number->string %video-width) "\n"
+             "video-crf: " (number->string %video-crf) "\n")))
          (manifest
           (string-append
-           "anansi demo gif\n"
+           "anansi demo " kind "\n"
            "================\n"
            "output: " (display-path out) "\n"
            "sha256: " (or hash "unavailable") "\n"
            "bytes: " (number->string size) "\n"
-           "scenes: " (number->string (length %scenes)) "\n"
+           "format: " kind "\n"
+           "cut: " (symbol->string cut) "\n"
+           "scenes: " (number->string (length played)) "\n"
+           "captured: " (selection-line) "\n"
            "duration-seconds: " (format #f "~,1f" total) "\n"
            "film:\n"
-           (film-table)
+           (film-table cut)
            (format #f "  (frames are kept under ~a)~%" (display-path %work))
            "engine: " %engine "\n"
-           "frame-rate: " (number->string %frame-rate) "\n"
-           "gif-width: " (number->string %gif-width) "\n"
+           parameters
            "window: " (format #f "~ax~a+~a,~a"
                               (list-ref %window-rect 2)
                               (list-ref %window-rect 3)
@@ -1257,124 +1521,252 @@ the context-menu change makes the next right click open the bottom Vertico promp
    (string-append
     "usage: guile scripts/demo-gif.scm [options]\n"
     "\n"
-    "  --out FILE             write the GIF to FILE\n"
-    "                         (default " %default-out ")\n"
-    "  --work DIR             keep scenes and logs under DIR\n"
-    "                         (default " %default-work ")\n"
-    "  --config FILE          the Scheme config the film shows\n"
-    "                         (default " %default-config ")\n"
-    "  --display DISPLAY      film on DISPLAY instead of starting Xvfb\n"
+    "  --format gif|video|both  what to write (default both)\n"
+    "  --out FILE            write the GIF to FILE\n"
+    "                        (default " %default-out ")\n"
+    "  --video FILE          write the video to FILE\n"
+    "                        (default " %default-video ")\n"
+    "  --cut short|long      the cut every output plays (default: the GIF takes\n"
+    "                        the short cut, the video the long one)\n"
+    "  --scenes ID,ID,...    film only these scenes; --list names them\n"
+    "  --feature NAME        film only the scenes of one feature; --list names them\n"
+    "  --list                print the scenes, the features and the cuts, then exit\n"
+    "  --work DIR            keep scenes and logs under DIR\n"
+    "                        (default " %default-work ")\n"
+    "  --config FILE         the Scheme config the film shows\n"
+    "                        (default " %default-config ")\n"
+    "  --display DISPLAY     film on DISPLAY instead of starting Xvfb\n"
     "  --allow-shared-display reuse $DISPLAY when no Xvfb is installed\n"
-    "  --help                 show this text\n"
+    "  --help                show this text\n"
     "\n"
     "ANANSI_ENGINE picks the engine: chromium (the default) needs the pinned\n"
     "CEF distribution, webkit needs WebKitGTK 6.0 and no CEF.\n"
+    "ANANSI_FILM_FORMAT, ANANSI_FILM_SCENES and ANANSI_FILM_FEATURE are the same\n"
+    "choices as --format, --scenes and --feature, for a maak task that takes no\n"
+    "arguments of its own (ANANSI_FILM_FEATURE=devtools maak gif).\n"
     "\n"
-    "The script needs maak, cargo, ffmpeg, xdotool and a Guile with guile-json.\n"
-    "Xvfb is preferred and is required for an isolated, repeatable run.\n")))
+    "The script needs maak, cargo, ffmpeg (with x11grab, the GIF filters and\n"
+    "libx264), xdotool and a Guile with guile-json.  Xvfb is preferred and is\n"
+    "required for an isolated, repeatable run.\n")))
+
+(define (print-list)
+  "Print the scene table, the features and the cuts, then return."
+  (display "scenes:\n")
+  (for-each (lambda (row)
+              (format #t "  ~20a ~,1fs  ~{~a~^ ~}~%"
+                      (car row)
+                      (cadr (cdr row))
+                      (map symbol->string (caddr (cdr row)))))
+            %scene-table)
+  (display "\nfeatures:\n")
+  (for-each (lambda (feature)
+              (format #t "  ~20a ~{~a~^, ~}~%"
+                      (car feature)
+                      (map symbol->string (cdr feature))))
+            (features))
+  (display "\ncuts:\n")
+  (format #t "  ~20a ~a scenes, ~,1fs: ~{~a~^, ~}~%"
+          "short"
+          (length %short-cut)
+          (reduce + 0.0 (map (lambda (id) (cut-hold 'short id)) %short-cut))
+          (map symbol->string %short-cut))
+  (format #t "  ~20a ~a scenes, ~,1fs: every scene, each held ~as longer~%"
+          "long"
+          (length (all-scene-ids))
+          (reduce + 0.0 (map (lambda (id) (cut-hold 'long id)) (all-scene-ids)))
+          %long-hold-extra)
+  (display "\nformats: gif (the short cut by default), video (the long cut by default)\n"))
+
+(define %value-options
+  '("--format" "--out" "--video" "--cut" "--scenes" "--feature"
+    "--work" "--config" "--display"))
+
+(define (default-options)
+  (list (cons 'format (or (non-empty-env "ANANSI_FILM_FORMAT") "both"))
+        (cons 'scenes (non-empty-env "ANANSI_FILM_SCENES"))
+        (cons 'feature (non-empty-env "ANANSI_FILM_FEATURE"))
+        (cons 'cut #f)
+        (cons 'out %default-out)
+        (cons 'video %default-video)
+        (cons 'work %default-work)
+        (cons 'config %default-config)
+        (cons 'display #f)
+        (cons 'shared? #f)
+        (cons 'list? #f)))
+
+(define (opt options key) (cdr (assq key options)))
+
+(define (with-option options key value)
+  (acons key value (alist-delete key options eq?)))
 
 (define (parse-arguments arguments)
   (let loop ((rest arguments)
-             (out %default-out)
-             (work %default-work)
-             (config %default-config)
-             (display #f)
-             (shared? #f))
+             (options (default-options)))
     (cond
-      [(null? rest) (list out work config display shared?)]
+      [(null? rest) options]
       [(string=? (car rest) "--help") (usage) (exit 0)]
-      [(string=? (car rest) "--out")
-       (unless (pair? (cdr rest)) (die "--out needs a file"))
-       (loop (cddr rest) (cadr rest) work config display shared?)]
-      [(string=? (car rest) "--work")
-       (unless (pair? (cdr rest)) (die "--work needs a directory"))
-       (loop (cddr rest) out (cadr rest) config display shared?)]
-      [(string=? (car rest) "--config")
-       (unless (pair? (cdr rest)) (die "--config needs a file"))
-       (loop (cddr rest) out work (cadr rest) display shared?)]
-      [(string=? (car rest) "--display")
-       (unless (pair? (cdr rest)) (die "--display needs a display name"))
-       (loop (cddr rest) out work config (cadr rest) shared?)]
+      [(string=? (car rest) "--list") (loop (cdr rest) (with-option options 'list? #t))]
       [(string=? (car rest) "--allow-shared-display")
-       (loop (cdr rest) out work config display #t)]
+       (loop (cdr rest) (with-option options 'shared? #t))]
+      [(member (car rest) %value-options)
+       (unless (pair? (cdr rest)) (die "~a needs a value" (car rest)))
+       (let ((key (string->symbol (string-drop (car rest) 2))))
+         (loop (cddr rest) (with-option options key (cadr rest))))]
       [else (die "unknown argument ~s; --help lists the options" (car rest))])))
+
+(define (parse-formats text)
+  "Read --format: gif, video or both."
+  (cond
+    [(string=? text "gif") '(gif)]
+    [(string=? text "video") '(video)]
+    [(string=? text "both") '(gif video)]
+    [else (die "--format is ~a; it is gif, video or both" text)]))
+
+(define (parse-cut text)
+  "Read --cut: short or long, when the run names one."
+  (cond
+    [(not text) #f]
+    [(string=? text "short") 'short]
+    [(string=? text "long") 'long]
+    [else (die "--cut is ~a; it is short or long" text)]))
+
+(define (resolve-selection options)
+  "Return two values: the scene ids to keep and whether they were chosen.
+
+--scenes and --feature name them two ways and are refused together; with neither
+the run keeps every scene, because the long cut plays them all."
+  (let ((scenes (opt options 'scenes))
+        (feature (opt options 'feature)))
+    (cond
+      [(and scenes feature)
+       (die (string-append "--scenes and --feature name the scenes two ways;"
+                           " choose one (--list names them)"))]
+      [scenes (values (parse-scene-list scenes) #t)]
+      [feature
+        (let* ((name (string->symbol feature))
+               (ids (scene-ids-for-feature name)))
+          (unless ids
+            (die "no feature is called ~a; --list names every feature" feature))
+          (values ids #t))]
+      [else (values (all-scene-ids) #f)])))
 
 ;; ====== Main ======
 
 (define (main arguments)
-  (let* ((options (parse-arguments arguments))
-         (out (absolute-path (list-ref options 0)))
-         (work (absolute-path (list-ref options 1)))
-         (config-source (absolute-path (list-ref options 2)))
-         (requested-display (list-ref options 3))
-         (shared? (list-ref options 4)))
-    (unless (file-exists? config-source)
-      (die "the config file ~a does not exist" config-source))
-    (require-program "maak")
-    (require-program "cargo")
-    (require-program "ffmpeg")
-    (require-program "xdotool")
-    (let* ((guile (core-interpreter))
-           (engine (demo-engine))
-           (root (and (string=? engine "chromium") (cef-root)))
-           (config (path work "config.scm"))
-           (config-page (path work "config.html"))
-           (settings-page (path work "settings.html"))
-           (keys-page (path work "keys.html")))
-      (set! %core-guile guile)
-      (set! %engine engine)
-      (set! %work work)
-      (delete-tree work)
-      (make-directories work)
-      (make-directories (dirname out))
-      ;; `maak window' names these two directories itself, so a demo run clears
-      ;; them rather than inherit a profile or a socket from an earlier session.
-      (delete-tree (path %root "reports/window/cache"))
-      (delete-tree (path %root "reports/window/runtime"))
-      (write-file config (slurp config-source))
-      (prebuild engine root)
-      (render-config-page config config-page)
-      (render-settings-page config settings-page guile)
-      (render-keys-page keys-page)
-      (log-info "config: ~a" config)
-      (let ((display (start-display requested-display shared?)))
-        (set! %display display)
-        (set! %window-rect #f)
-        (set! %scenes '())
-        (start-app config root guile engine)
-        (dynamic-wind
-          (lambda () #t)
-          (lambda ()
-            (let ((window (await-window)))
-              (require-marker %app-log "showing the start page"
-                              "the start page")
-              (usleep 1500000)
-              (xdotool "windowsize" window
-                       (number->string %window-width)
-                       (number->string %window-height))
-              (usleep 1000000)
-              (let ((rectangle (window-rectangle window)))
-                (set! %window-rect rectangle)
-                (log-info "window ~a at ~ax~a+~a,~a"
-                          window
-                          (list-ref rectangle 2)
-                          (list-ref rectangle 3)
-                          (car rectangle)
-                          (cadr rectangle)))
-              (film (list window config-page config settings-page keys-page))
-              (quit-app!)
-              (assemble-gif out)
-              (write-manifest out)
-              (log-info "wrote ~a (~a scenes, ~a)"
-                        out
-                        (length %scenes)
-                        (if (which "sha256sum")
-                          (string-append "sha256 "
-                                         (sha256-file out))
-                          "no sha256sum"))))
-          (lambda ()
-            (stop-app!)
-            (stop-display!))))
+  (let* ((options (parse-arguments arguments)))
+    (when (opt options 'list?)
+      (print-list)
+      (exit 0))
+    (let* ((formats (parse-formats (opt options 'format)))
+           (cut (parse-cut (opt options 'cut)))
+           (out (absolute-path (opt options 'out)))
+           (video-out (absolute-path (opt options 'video)))
+           (work (absolute-path (opt options 'work)))
+           (config-source (absolute-path (opt options 'config)))
+           (requested-display (opt options 'display))
+           (shared? (opt options 'shared?))
+           (selection (call-with-values
+                        (lambda () (resolve-selection options))
+                        list)))
+      (set! %formats formats)
+      (set! %cut cut)
+      (set! %selection-named? (cadr selection))
+      (set! %selection (car selection))
+      (set! %capture (selection-for formats))
+      (log-info "format: ~{~a~^ + ~}; cut: ~a; scenes: ~a"
+                formats
+                (if cut
+                  (symbol->string cut)
+                  (if (cadr selection) "selection" "short GIF, long video"))
+                (if (cadr selection)
+                  (format #f "~a of ~a selected"
+                          (length %capture)
+                          (length %selection))
+                  (format #f "~a captured" (length %capture))))
+      (unless (pair? %capture)
+        (die "this run would capture no scene; --list names them"))
+      (unless (file-exists? config-source)
+        (die "the config file ~a does not exist" config-source))
+      (require-program "maak")
+      (require-program "cargo")
+      (require-program "ffmpeg")
+      (require-program "xdotool")
+      (let* ((guile (core-interpreter))
+             (engine (demo-engine))
+             (root (and (string=? engine "chromium") (cef-root)))
+             (config (path work "config.scm"))
+             (config-page (path work "config.html"))
+             (settings-page (path work "settings.html"))
+             (keys-page (path work "keys.html")))
+        (set! %core-guile guile)
+        (set! %engine engine)
+        (set! %work work)
+        (delete-tree work)
+        (make-directories work)
+        (when (memq 'gif formats) (make-directories (dirname out)))
+        (when (memq 'video formats) (make-directories (dirname video-out)))
+        ;; `maak window' names these two directories itself, so a demo run
+        ;; clears them rather than inherit a profile or a socket from an
+        ;; earlier session.
+        (delete-tree (path %root "reports/window/cache"))
+        (delete-tree (path %root "reports/window/runtime"))
+        (write-file config (slurp config-source))
+        (prebuild engine root)
+        (render-config-page config config-page)
+        (render-settings-page config settings-page guile)
+        (render-keys-page keys-page)
+        (log-info "config: ~a" config)
+        (let ((display (start-display requested-display shared?)))
+          (set! %display display)
+          (set! %window-rect #f)
+          (set! %scenes '())
+          (set! %scene-count 0)
+          (start-app config root guile engine)
+          (dynamic-wind
+            (lambda () #t)
+            (lambda ()
+              (let ((window (await-window)))
+                (require-marker %app-log "showing the start page"
+                                "the start page")
+                (usleep 1500000)
+                (xdotool "windowsize" window
+                         (number->string %window-width)
+                         (number->string %window-height))
+                (usleep 1000000)
+                (let ((rectangle (window-rectangle window)))
+                  (set! %window-rect rectangle)
+                  (log-info "window ~a at ~ax~a+~a,~a"
+                            window
+                            (list-ref rectangle 2)
+                            (list-ref rectangle 3)
+                            (car rectangle)
+                            (cadr rectangle)))
+                (film (list window config-page config settings-page keys-page))
+                (quit-app!)
+                (for-each
+                 (lambda (format)
+                   (let ((file (if (eq? format 'gif) out video-out))
+                         (output-cut (cut-for format)))
+                     (if (eq? format 'gif)
+                       (assemble-gif file output-cut)
+                       (assemble-video file output-cut))
+                     (write-manifest file format output-cut)
+                     (log-info "wrote ~a (~a scenes, ~a)"
+                               file
+                               (length (played-scenes output-cut))
+                               (if (which "sha256sum")
+                                 (string-append "sha256 "
+                                                (sha256-file file))
+                                 "no sha256sum"))))
+                 formats)
+                (when %selection-named?
+                  (log-info (string-append "captured ~a of ~a scenes; the"
+                                           " rest were played to reach them")
+                            (length %scenes)
+                            %scene-count))))
+            (lambda ()
+              (stop-app!)
+              (stop-display!)))))
       0)))
 
 (exit (main (cdr (command-line))))
