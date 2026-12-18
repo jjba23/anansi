@@ -7,7 +7,7 @@
 //! did (M12, ADR-082).
 //!
 //! Servo is experimental and never a release gate: the probe is this adapter's
-//! evidence for every `yes` in its Section 3.6 audit and every gap it claims.
+//! evidence for every `yes` in its the engine capability matrix audit and every gap it claims.
 //! `maak servo-probe` builds it with `servo-runtime`; a build without the feature
 //! cannot build the binary at all (`required-features`), and `maak servo-probe`
 //! says so with a named skip.
@@ -394,12 +394,7 @@ fn main() {
             engine
                 .pointer(
                     view,
-                    &PointerEvent {
-                        action: anansi_view::PointerAction::Pressed,
-                        position,
-                        button: Some(PointerButton::Primary),
-                        modifiers: anansi_view::Modifiers::NONE,
-                    },
+                    &PointerEvent::pressed(position, PointerButton::Primary),
                 )
                 .map_err(|error| error.to_string())
         })(),

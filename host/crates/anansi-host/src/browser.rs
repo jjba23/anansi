@@ -4,7 +4,7 @@
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 //! The host's half of the three view methods, against the one engine this build can
-//! really drive (README.md, Sections 3.3, 5.3 and 6.2; tasks M0-05 and M1-06).
+//! really drive (README.md, the display backends, the IPC and Chromium; tasks M0-05 and M1-06).
 //!
 //! `view.create`, `view.command` and `view.destroy` are the core's whole vocabulary
 //! for a page, and until this module existed the host answered all three with
@@ -24,7 +24,7 @@
 //! # Why the double is opt-in
 //!
 //! A browser that opened a page nothing renders because no engine was installed would
-//! be the silent approximation README.md, Section 3.6 refuses.  So the default
+//! be the silent approximation README.md, the engine capability matrix refuses.  So the default
 //! engine stays `chromium`, an absent one still answers `capability-missing` with the
 //! reason that names M0-06, and the double is reached only by asking for it by name.
 //!
@@ -35,7 +35,7 @@
 //! own find, or the double's title -- and reports its count as `view.find-changed` on the
 //! frame clock, because a real engine counts as it searches and can revise the number.
 //! The two searches no engine's native find takes are the host's: a regular expression
-//! (README.md, Section 3.6 says nobody's native find takes one) and any search at all on
+//! (README.md, the engine capability matrix says nobody's native find takes one) and any search at all on
 //! an engine that can only evaluate a script.  Those are counted by the content script in
 //! [`crate::find`], which is engine-neutral host code that runs inside the page, counts
 //! text and highlights it without mutating the document.  An engine with neither
@@ -45,7 +45,7 @@
 //! # The events the core sends (M1-01, M1-09)
 //!
 //! The other direction of the same conversation is the core's to start: frames,
-//! windows and splits are core state (Section 4.2, invariant 4), so the core lays a
+//! windows and splits are core state (the object model, invariant 4), so the core lays a
 //! frame out and *tells* this host where each view sits (`view.show`), which view is
 //! visible (`view.hide`), which view the keyboard belongs to (`view.focus`), what
 //! the horizontal tab strip is (`tab.strip`), and what prompt is open (`prompt`,
@@ -67,7 +67,7 @@
 //!
 //! A view's engine is *moved into* the display backend and never handed back
 //! ([`anansi_view::ViewBackend::attach`]), while navigating and evaluating travel
-//! on the control plane (Section 3.1).  The double is a handle -- a clone reaches the
+//! on the control plane (the three planes).  The double is a handle -- a clone reaches the
 //! same engine -- so this module keeps one clone for the control plane and gives
 //! another to the backend.  A real adapter will bring its own control handle, and
 //! this struct is where that lands (M0-06); nothing else in the host assumes the
@@ -917,7 +917,7 @@ struct OpenView {
     /// failed; without this the chrome would say `finished` over a failed address.
     display_state: Option<LoadState>,
     /// The title the page last reported.  Empty is a title of length zero, not an
-    /// absent one: the window draws what the page said (README.md, Section 5.3).
+    /// absent one: the window draws what the page said (README.md, the IPC).
     title: String,
     /// The load state the engine last reported, `None` before any navigation.
     load: Option<LoadState>,
@@ -932,6 +932,8 @@ struct OpenView {
     pending: VecDeque<Outgoing>,
     /// The eased page scroll waiting for the frame clock (ADR-087).
     scroll: SmoothScroll,
+    /// The pointer shape the page last asked for, as the engine reported it.
+    cursor: Option<anansi_view::Cursor>,
 }
 
 /// Take a URL the engine reported, when the chrome should show it as the address.
@@ -1190,6 +1192,7 @@ impl Browser {
             .map(|open| {
                 Pane::new(open.id, open.rect, open.focused)
                     .with_buffer(open.buffer.clone())
+                    .with_cursor(open.cursor)
                     .showing(open.frame)
             })
             .collect();
@@ -1336,7 +1339,7 @@ impl Browser {
     ///
     /// Invariant 3's fast path is the default: an unbound key names its view, that
     /// view's engine takes it, and the core never sees it.  A key the compiled keymap
-    /// binds is the other case (README.md, Section 5.4): the router names the command,
+    /// binds is the other case (README.md, the key routing): the router names the command,
     /// this method sends it to the core, and neither the key nor the text it would have
     /// typed reaches the page.  A prefix is consumed the same way and kept by the router
     /// until the next chord completes or abandons it.
@@ -1725,7 +1728,7 @@ impl Browser {
     /// The host chooses the rendering backend and the engine adapter, but it does
     /// not silently substitute one for another: the core records the engine in the
     /// buffer, and a buffer that says `chromium` while a mock renders it is the
-    /// silent approximation Section 3.6 refuses.  A request naming another engine
+    /// silent approximation the engine capability matrix refuses.  A request naming another engine
     /// is a capability this host does not have, so it is answered with
     /// `capability-missing` naming both engines and the requested one in the
     /// reason, and the core can leave the buffer and its views exactly as they were.
@@ -1822,6 +1825,7 @@ impl Browser {
             frame: None,
             pending: VecDeque::new(),
             scroll: SmoothScroll::default(),
+            cursor: None,
         });
         announce(&format!("view.create {handle} attached"));
         self.refresh_window();
@@ -1832,7 +1836,7 @@ impl Browser {
     /// presents it, one for the control plane that commands it.
     ///
     /// Two, because a view's engine is moved into its backend and never handed back
-    /// (README.md, Section 3.3) while `view.command` still has to navigate,
+    /// (README.md, the display backends) while `view.command` still has to navigate,
     /// reload, stop and evaluate.  Both are handles to the same engine: the double
     /// shares its state, and the CEF adapter shares its process.
     fn handles(&self) -> (Box<dyn anansi_view::Engine>, Box<dyn anansi_view::Engine>) {
@@ -1905,8 +1909,7 @@ impl Browser {
                 true
             }
             // The leader is how a page in insert or passthrough mode becomes
-            // escapable (M3-03): it is not in the snapshot's bindings, but Section
-            // 5.4 sends it to the core in every engine mode.  `escape' is the
+            // escapable (M3-03): it is not in the snapshot's bindings, but the key routing sends it to the core in every engine mode.  `escape' is the
             // command that leaves the mode; the core decides whether it changes
             // anything, because a leader pressed in normal mode is a no-op.
             Route::Leader => {
@@ -2107,7 +2110,7 @@ impl Browser {
     /// when there is no engine at all, or when the engine can neither find nor evaluate
     /// (whose reason is `find`).  A refusal an engine gives is reported as
     /// `malformed` when the request named something the page cannot do and preserved in
-    /// the reason: the schema's error kinds are a closed list (Section 5.3), and a new
+    /// the reason: the schema's error kinds are a closed list (the IPC), and a new
     /// one is a protocol change, not a convenience.
     pub fn command(
         &mut self,
@@ -2286,7 +2289,7 @@ impl Browser {
                     // The engine's own find is the search.  It knows the page it is
                     // rendering, so its count is the engine's answer and arrives as
                     // `view.find-changed` on the frame clock, like a page's other
-                    // reports (README.md, Section 3.6).  The call is accepted, never
+                    // reports (README.md, the engine capability matrix).  The call is accepted, never
                     // awaited: a real engine counts as it searches and can revise the
                     // number, which is why the count is an event and not this answer.
                     self.views[index]
@@ -2616,8 +2619,8 @@ impl Browser {
     /// the tab strip, and the open prompt.
     ///
     /// These are the two messages the core *states* rather than asks for (README.md,
-    /// Section 5.3; task M1-01).  A frame's layout and its focused window are core state
-    /// (Section 4.2, invariant 4), so the core decides them and this host applies them to
+    /// the IPC; task M1-01).  A frame's layout and its focused window are core state
+    /// (the object model, invariant 4), so the core decides them and this host applies them to
     /// the display backend it chose -- it never answers with a rectangle of its own.
     ///
     /// Each is applied twice and in one order: the display backend first, which is what
@@ -2635,7 +2638,7 @@ impl Browser {
     /// or no `focused`, a view this host does not have, a `rect` that is not
     /// `[x, y, width, height]` of integers with a non-negative origin and a positive
     /// size, and a refusal the backend or the engine gave.  A refusal is reported as
-    /// `malformed` because the schema's error kinds are a closed list (Section 5.3): a
+    /// `malformed` because the schema's error kinds are a closed list (the IPC): a
     /// new kind is a protocol change, not a convenience.
     pub fn apply_event(&mut self, name: EventName, payload: &Value) -> Result<(), ErrorBody> {
         match name {
@@ -2710,7 +2713,7 @@ impl Browser {
     /// Replace the routing grammar with the snapshot the core compiled.
     ///
     /// The whole router is replaced rather than patched: a prefix half-typed against
-    /// the old grammar has no meaning in the new one (Section 5.4).  A snapshot the
+    /// the old grammar has no meaning in the new one (the key routing).  A snapshot the
     /// input crate refuses is a malformed event, because the two sides disagree about
     /// the shape of a value the core owns.
     fn set_keymap(&mut self, payload: &Value) -> Result<(), ErrorBody> {
@@ -3719,6 +3722,7 @@ impl Browser {
             // before the frame that shows the typing does (ADR-045).
             changed |= self.pump_events(index);
             changed |= self.take_frames(index);
+            changed |= self.refresh_cursor(index);
         }
         // A download is the engine's, not a pane's, so it is drained once per tick and
         // not once per view: the page that started it may already be gone (M4-09).
@@ -3744,6 +3748,24 @@ impl Browser {
         if changed {
             self.refresh_window();
         }
+    }
+
+    /// Read the pointer shape the view's page asked for and note a change.
+    ///
+    /// It is read on the frame clock beside the frame, because the window draws the
+    /// pointer over the page it shows and a hover can change the shape without a new
+    /// pixel or event.  A view with no engine surface has no pointer to show.
+    fn refresh_cursor(&mut self, index: usize) -> bool {
+        if self.views[index].suspended {
+            return false;
+        }
+        let open = &mut self.views[index];
+        let cursor = open.engine.cursor(open.id);
+        if cursor == open.cursor {
+            return false;
+        }
+        open.cursor = cursor;
+        true
     }
 
     /// Move one view by the next eased step of its pending scroll (ADR-087).
@@ -3840,7 +3862,7 @@ impl std::fmt::Debug for Browser {
     }
 }
 
-/// The protocol's message for one engine event (README.md, Section 5.3).
+/// The protocol's message for one engine event (README.md, the IPC).
 ///
 /// The mapping lives here and not in `anansi-view` because the view crate is the
 /// engine contract and must not know the wire format; it is one `match` with no
@@ -3969,7 +3991,7 @@ fn optional_load_state(
 /// The a text field of `object`, or the refusal naming which method wanted it.
 ///
 /// The schema validates a shipping peer's *envelope* and leaves each method's
-/// parameters to the handler (Section 5.3), so this is where a missing field becomes a
+/// parameters to the handler (the IPC), so this is where a missing field becomes a
 /// sentence instead of a panic.
 fn text(object: &Value, field: &str, method: &str) -> Result<String, ErrorBody> {
     object
@@ -5478,7 +5500,7 @@ mod tests {
 
     #[test]
     fn the_three_operations_this_engine_lacks_refuse_by_name() {
-        // Section 3.6: a command this build cannot serve is a named error, not a
+        // The engine capability matrix: a command this build cannot serve is a named error, not a
         // silent no-op and not a crash.  The engine's default methods answer
         // Unsupported with the capability's name, and the host turns that into
         // capability-missing with the same reason.

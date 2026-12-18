@@ -45,7 +45,7 @@ Click it for the long film: all forty scenes, 77 s, H.264 at 1280x1080.*
 🧪 **Experimental.** anansi is already a browser to live in: two real engines
 behind one contract, a Guile core that owns the browser state and reloads from
 source while the window stays up, and a Rust host that owns the platform. The
-last tag is `v1.1.17`; the [release notes](docs/release-notes.md) say what each
+last tag is `v1.1.18`; the [release notes](docs/release-notes.md) say what each
 tag added and the [roadmap](docs/roadmap.md) says what is next. No tag promises
 a stable API yet.
 

@@ -25,11 +25,15 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use anansi_view::{
-    Bitmap, DownloadStatus, DownloadUpdate, Engine, EngineCapabilities, EngineError, FindRequest,
-    Frame, FrameSerial, ImeEvent, KeyEvent as ViewKeyEvent, KeyState, LoadState, PointerAction,
-    PointerButton, PointerEvent, ProxyConfig, Rect, RequestAction, RequestRule, Scale, ScrollEvent,
-    Size, StorageReport, TabDisposition, ViewEvent, ViewId, WheelEvent, device_size,
-    download_directory, safe_file_name, unique_download_path,
+    Bitmap, Cursor, DownloadStatus, DownloadUpdate, Engine, EngineCapabilities, EngineError,
+    FindRequest, Frame, FrameSerial, ImeEvent, KeyEvent as ViewKeyEvent, KeyState, LoadState,
+    Modifiers, Point, PointerAction, PointerButton, PointerEvent, ProxyConfig, Rect, RequestAction,
+    RequestRule, Scale, ScrollEvent, Size, StorageReport, TabDisposition, ViewEvent, ViewId,
+    WheelEvent, device_size, download_directory, safe_file_name, unique_download_path,
+};
+
+use crate::input::{
+    PointerOp, button_mask, css_point, cursor_from_keyword, pointer_script, scroll_script,
 };
 
 use gtk4 as gtk;
@@ -405,6 +409,14 @@ struct OpenView {
     serial: FrameSerial,
     bitmap: Option<(FrameSerial, Bitmap)>,
     find: Option<FindState>,
+    /// Where the pointer last was, in the view's logical points.  A wheel or gesture
+    /// carries no position of its own and scrolls the scroller under the pointer.
+    pointer: Point,
+    /// The button that is down, when one is: a move while it is held is a drag, and a
+    /// DOM event's `buttons` mask says which button that is.
+    pressed: Option<PointerButton>,
+    /// The pointer shape the page's CSS last asked for.
+    cursor: Cursor,
     pending_permissions: Vec<PendingPermission>,
 }
 
@@ -812,6 +824,41 @@ impl WebKitEngine {
         );
     }
 
+    /// Run a script in the page and record the pointer shape it answers.
+    ///
+    /// The pointer and scroll scripts end with the computed `cursor` under the
+    /// point, so one evaluation per input event updates both the page and the
+    /// shape the window draws, with no second round trip.
+    fn eval_with_cursor(state: &Rc<RefCell<State>>, view: ViewId, script: String) {
+        let Some(web_view) = state
+            .borrow()
+            .views
+            .get(&view)
+            .map(|known| known.web_view.clone())
+        else {
+            return;
+        };
+        let weak = Rc::downgrade(state);
+        web_view.evaluate_javascript(
+            &script,
+            None,
+            None,
+            None::<&gio::Cancellable>,
+            move |result| {
+                let Ok(value) = result else {
+                    return;
+                };
+                let text = value.to_str();
+                let cursor = cursor_from_keyword(&text);
+                if let Some(state) = weak.upgrade()
+                    && let Some(known) = state.borrow_mut().views.get_mut(&view)
+                {
+                    known.cursor = cursor;
+                }
+            },
+        );
+    }
+
     /// Run a script in the page without waiting for its answer.
     fn eval_forget(state: &Rc<RefCell<State>>, view: ViewId, script: String) {
         let Some(web_view) = state
@@ -952,11 +999,13 @@ impl Engine for WebKitEngine {
         let (window, fixed) = match &panes {
             Some(host) => {
                 // The pane's input stays on ADR-045's wire (window -> host -> engine, the
-                // adapter's own pointer/key/text calls), so the widget is neither a
-                // pointer target nor a focus widget: it renders the page and nothing
-                // else, and a click on the pane reaches the controllers that report it.
+                // adapter's own pointer/key/text calls), so the widget and its wrapper
+                // are neither pointer targets nor focus widgets: they render the page
+                // and nothing else, and a click on the pane reaches the page area's
+                // controllers that report it (ADR-092).
                 web_view.set_can_target(false);
                 web_view.set_can_focus(false);
+                fixed.set_can_target(false);
                 // A pane-hosted view has no window of its own, so its wrapper carries the
                 // per-view accessible name instead: a screen reader announces it, and
                 // `accessibility_tree` matches on it to find this view's page on the
@@ -1524,6 +1573,9 @@ impl Engine for WebKitEngine {
                 serial: FrameSerial::new(0),
                 bitmap: None,
                 find: None,
+                pointer: Point::ORIGIN,
+                pressed: None,
+                cursor: Cursor::Default,
                 pending_permissions: Vec::new(),
             },
         );
@@ -1643,6 +1695,9 @@ impl Engine for WebKitEngine {
             known.suppress_finished = false;
             known.pending_title = None;
             known.find = None;
+            known.pointer = Point::ORIGIN;
+            known.pressed = None;
+            known.cursor = Cursor::Default;
             known.frame_dirty = true;
             known.web_view.clone()
         };
@@ -1661,6 +1716,9 @@ impl Engine for WebKitEngine {
             known.stopping = false;
             known.suppress_finished = false;
             known.pending_title = None;
+            known.pointer = Point::ORIGIN;
+            known.pressed = None;
+            known.cursor = Cursor::Default;
             known.frame_dirty = true;
             known.web_view.clone()
         };
@@ -2305,54 +2363,46 @@ impl Engine for WebKitEngine {
     }
 
     fn pointer(&mut self, view: ViewId, event: &PointerEvent) -> Result<(), EngineError> {
-        if !self.state.borrow().views.contains_key(&view) {
-            return Err(EngineError::NoView { view });
-        }
-        let modifiers = event.modifiers;
-        let button = match event.button {
-            Some(PointerButton::Primary) | None => 0,
-            Some(PointerButton::Middle) => 1,
-            Some(PointerButton::Secondary) => 2,
-            Some(PointerButton::Back) => 3,
-            Some(PointerButton::Forward) => 4,
+        let (zoom, pointer, pressed) = {
+            let mut state = self.state.borrow_mut();
+            let known = state
+                .views
+                .get_mut(&view)
+                .ok_or(EngineError::NoView { view })?;
+            if event.action != PointerAction::Left {
+                known.pointer = event.position;
+            }
+            match event.action {
+                PointerAction::Pressed => known.pressed = event.button,
+                PointerAction::Released => {
+                    if known.pressed == event.button {
+                        known.pressed = None;
+                    }
+                }
+                PointerAction::Left => known.pressed = None,
+                PointerAction::Entered | PointerAction::Moved => {}
+            }
+            (known.zoom, known.pointer, known.pressed)
         };
-        let buttons = if event.action == PointerAction::Pressed {
-            1 << button
-        } else {
-            0
+        let op = match event.action {
+            PointerAction::Entered => PointerOp::Enter,
+            PointerAction::Moved => PointerOp::Move,
+            PointerAction::Left => PointerOp::Leave,
+            PointerAction::Pressed => PointerOp::Press,
+            PointerAction::Released => PointerOp::Release,
         };
-        let common = format!(
-            "clientX:{x},clientY:{y},button:{button},buttons:{buttons},shiftKey:{shift},ctrlKey:{control},altKey:{alt},metaKey:{logo},bubbles:true,cancelable:true,view:window",
-            x = event.position.x,
-            y = event.position.y,
-            shift = modifiers.shift,
-            control = modifiers.control,
-            alt = modifiers.alt,
-            logo = modifiers.logo,
+        let (x, y) = css_point(pointer, zoom);
+        let buttons = button_mask(pressed);
+        let script = pointer_script(
+            op,
+            x,
+            y,
+            event.button,
+            buttons,
+            event.click_count.max(1),
+            event.modifiers,
         );
-        let script = match event.action {
-            PointerAction::Entered | PointerAction::Moved => format!(
-                "(function(){{var e=document.elementFromPoint({x},{y})||document.documentElement;e.dispatchEvent(new PointerEvent('pointermove',{{{common}}}));e.dispatchEvent(new MouseEvent('mousemove',{{{common}}}));}})();",
-                x = event.position.x,
-                y = event.position.y,
-            ),
-            PointerAction::Left => format!(
-                "(function(){{var e=document.elementFromPoint({x},{y})||document.documentElement;e.dispatchEvent(new PointerEvent('pointerout',{{{common}}}));e.dispatchEvent(new MouseEvent('mouseout',{{{common}}}));}})();",
-                x = event.position.x,
-                y = event.position.y,
-            ),
-            PointerAction::Pressed => format!(
-                "(function(){{var e=document.elementFromPoint({x},{y})||document.documentElement;e.dispatchEvent(new PointerEvent('pointerdown',{{{common}}}));e.dispatchEvent(new MouseEvent('mousedown',{{{common}}}));e.dispatchEvent(new MouseEvent('mouseup',{{{common}}}));e.dispatchEvent(new PointerEvent('pointerup',{{{common}}}));if(typeof e.click==='function'){{e.click();}}}})();",
-                x = event.position.x,
-                y = event.position.y,
-            ),
-            PointerAction::Released => format!(
-                "(function(){{var e=document.elementFromPoint({x},{y})||document.documentElement;e.dispatchEvent(new PointerEvent('pointerup',{{{common}}}));e.dispatchEvent(new MouseEvent('mouseup',{{{common}}}));}})();",
-                x = event.position.x,
-                y = event.position.y,
-            ),
-        };
-        Self::eval_forget(&self.state, view, script);
+        Self::eval_with_cursor(&self.state, view, script);
         if let Some(known) = self.state.borrow_mut().views.get_mut(&view) {
             known.frame_dirty = true;
         }
@@ -2360,17 +2410,41 @@ impl Engine for WebKitEngine {
     }
 
     fn wheel(&mut self, view: ViewId, event: &WheelEvent) -> Result<(), EngineError> {
-        let script = format!(
-            "window.scrollBy({}, {});",
-            event.delta_x * 40,
-            event.delta_y * 40
-        );
-        Self::eval_forget(&self.state, view, script);
-        if let Some(known) = self.state.borrow_mut().views.get_mut(&view) {
+        if event.modifiers.control {
+            // Ctrl+wheel is page zoom, as Chromium's own wheel path makes it.  The
+            // engine's own zoom level is the only one this adapter holds; the core's
+            // zoom command still wins when it runs next.
+            let mut state = self.state.borrow_mut();
+            let known = state
+                .views
+                .get_mut(&view)
+                .ok_or(EngineError::NoView { view })?;
+            let steps = f64::from(event.delta_y.abs()).max(1.0);
+            let step: f64 = if event.delta_y < 0 { 1.1 } else { 1.0 / 1.1 };
+            known.zoom = (known.zoom * step.powf(steps)).clamp(0.25, 5.0);
+            known
+                .web_view
+                .set_zoom_level(known.zoom * known.device_scale);
             known.frame_dirty = true;
             return Ok(());
         }
-        Err(EngineError::NoView { view })
+        let (zoom, pointer) = {
+            let state = self.state.borrow();
+            let known = state.views.get(&view).ok_or(EngineError::NoView { view })?;
+            (known.zoom, known.pointer)
+        };
+        let mut delta_x = f64::from(event.delta_x) * crate::input::NOTCH_POINTS;
+        let mut delta_y = f64::from(event.delta_y) * crate::input::NOTCH_POINTS;
+        if event.modifiers.shift && delta_x == 0.0 {
+            std::mem::swap(&mut delta_x, &mut delta_y);
+        }
+        let (x, y) = css_point(pointer, zoom);
+        let script = scroll_script(x, y, delta_x, delta_y, event.modifiers);
+        Self::eval_with_cursor(&self.state, view, script);
+        if let Some(known) = self.state.borrow_mut().views.get_mut(&view) {
+            known.frame_dirty = true;
+        }
+        Ok(())
     }
 
     fn key(&mut self, view: ViewId, event: &ViewKeyEvent) -> Result<(), EngineError> {
@@ -2456,15 +2530,26 @@ impl Engine for WebKitEngine {
     }
 
     fn scroll(&mut self, view: ViewId, event: &ScrollEvent) -> Result<(), EngineError> {
-        if !self.state.borrow().views.contains_key(&view) {
-            return Err(EngineError::NoView { view });
-        }
-        let script = format!("window.scrollBy({}, {});", event.delta_x, event.delta_y);
-        Self::eval_forget(&self.state, view, script);
+        let (zoom, pointer) = {
+            let state = self.state.borrow();
+            let known = state.views.get(&view).ok_or(EngineError::NoView { view })?;
+            (known.zoom, known.pointer)
+        };
+        let (x, y) = css_point(pointer, zoom);
+        let script = scroll_script(x, y, event.delta_x, event.delta_y, Modifiers::NONE);
+        Self::eval_with_cursor(&self.state, view, script);
         if let Some(known) = self.state.borrow_mut().views.get_mut(&view) {
             known.frame_dirty = true;
         }
         Ok(())
+    }
+
+    fn cursor(&mut self, view: ViewId) -> Option<Cursor> {
+        self.state
+            .borrow()
+            .views
+            .get(&view)
+            .map(|known| known.cursor)
     }
 
     fn drain_events(&mut self, out: &mut Vec<ViewEvent>) -> usize {

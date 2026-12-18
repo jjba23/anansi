@@ -37,7 +37,7 @@
 //! host's frame tick never has to ask.
 
 use std::cell::Cell;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -45,14 +45,14 @@ use gtk4 as gtk;
 
 #[cfg(feature = "webkit-runtime")]
 use anansi_engine_webkit::WebKitEngine;
-use anansi_view::ViewId;
+use anansi_view::{Cursor, ViewId};
 #[cfg(feature = "webkit-runtime")]
 use anansi_view::{Engine, EngineError};
 
 #[cfg(feature = "webkit-runtime")]
 use crate::engine_wire::{
-    DOWNLOAD_PREFIX, EVENT_PREFIX, WireDownload, WireEvent, WireValue, find_request,
-    scale_from_wire,
+    CURSOR_PREFIX, DOWNLOAD_PREFIX, EVENT_PREFIX, WireCursor, WireDownload, WireEvent, WireValue,
+    find_request, scale_from_wire,
 };
 use crate::engine_wire::{
     ENGINE_PREFIX, EngineAnswer, EngineCall, EngineOutcome, WireError, parse_request_line,
@@ -81,6 +81,10 @@ pub(crate) struct EngineHost {
     /// Whether one of the adapter's calls is on the stack: a nested pump must not start a
     /// second call (module documentation).
     busy: Cell<bool>,
+    /// The views the host has attached, so the poll can ask each one's pointer shape.
+    views: Vec<ViewId>,
+    /// The last pointer shape pushed for each view, so an unchanged one costs no line.
+    cursors: HashMap<ViewId, Cursor>,
 }
 
 impl EngineHost {
@@ -99,6 +103,8 @@ impl EngineHost {
                 engine,
                 outbox,
                 busy: Cell::new(false),
+                views: Vec::new(),
+                cursors: HashMap::new(),
             })
         }
         #[cfg(not(feature = "webkit-runtime"))]
@@ -162,6 +168,23 @@ impl EngineHost {
                     let _ = self.outbox.line(&format!("{DOWNLOAD_PREFIX}{json}"));
                 }
             }
+            let views = self.views.clone();
+            for view in views {
+                let Some(cursor) = self.engine.cursor(view) else {
+                    continue;
+                };
+                if self.cursors.get(&view) == Some(&cursor) {
+                    continue;
+                }
+                let wire = WireCursor {
+                    view: view.get(),
+                    cursor: cursor.name().to_owned(),
+                };
+                if let Ok(json) = serde_json::to_string(&wire) {
+                    let _ = self.outbox.line(&format!("{CURSOR_PREFIX}{json}"));
+                    self.cursors.insert(view, cursor);
+                }
+            }
         }
         #[cfg(not(feature = "webkit-runtime"))]
         let _ = self;
@@ -184,6 +207,25 @@ impl EngineHost {
         let _ = (x, y);
     }
 
+    /// Remember the views the host attached or destroyed, so the poll knows whose
+    /// pointer shape to ask for.
+    fn track(&mut self, call: &EngineCall) {
+        match call {
+            EngineCall::Attach { view, .. } => {
+                let view = ViewId::new(*view);
+                if !self.views.contains(&view) {
+                    self.views.push(view);
+                }
+            }
+            EngineCall::Destroy { view } => {
+                let view = ViewId::new(*view);
+                self.views.retain(|known| *known != view);
+                self.cursors.remove(&view);
+            }
+            _ => {}
+        }
+    }
+
     /// Answer one request line.
     fn answer(&mut self, line: &str) {
         let request = match parse_request_line(line) {
@@ -198,6 +240,7 @@ impl EngineHost {
             None => return,
         };
         let outcome = self.perform(&request.call);
+        self.track(&request.call);
         let answer = EngineAnswer {
             id: request.id,
             outcome,

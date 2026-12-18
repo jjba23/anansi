@@ -61,6 +61,7 @@
 | [ADR-090](090-the-film-visits-live-sites-moves-and-ships-a-clip-per-feature.md) | the film visits live sites, moves, and ships a clip per feature for the docs | accepted | 2026-12-18 | documentation (the demo film; amends ADR-089) |
 | [ADR-091](091-the-documentation-is-markdown.md) | the documentation is Markdown, and a link says the document's title | accepted | 2026-12-18 | documentation (the docs tree; follows ADR-090) |
 | [ADR-092](092-the-chapters-are-cited-by-name-not-by-number.md) | the chapters are cited by name, not by number | accepted | 2026-12-18 | documentation (the docs tree; follows ADR-091) |
+| [ADR-093](093-the-pointer-and-cursor-follow-the-page.md) | the pointer lands on the pixel it points at, and pages show their cursor | accepted | 2026-12-18 | page input (input and cursor across the three adapters) |
 
 # The numbers that have no file
 

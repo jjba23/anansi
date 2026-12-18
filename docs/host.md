@@ -323,6 +323,12 @@ is typing into escapable; it is `ESC` unless a scheme says otherwise.
 | pointer/wheel over page | any | engine directly |
 | mouse back/forward button | any | core (`back` / `forward` command) |
 
+A right click is the core's context menu; a mouse's back and forward buttons are
+the visit tree's `back` and `forward`; everything else about the pointer reaches
+the page directly.  The page's computed CSS cursor is read beside the frame and
+travels to the window as the pane's optional `cursor` name (ADR-093), which the
+window applies under the pointer without a core request.
+
 A key that completes a bound chord -- a plain `g`, or `C-x` followed by `C-c` --
 is sent back to the core as a reliable command event:
 

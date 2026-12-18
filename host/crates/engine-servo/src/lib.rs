@@ -4,7 +4,7 @@
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 //! The experimental engine: Servo through `libservo`, behind the same contract
-//! Chromium and WebKit implement (README.md, Section 1.1; issue #21, M12).
+//! Chromium and WebKit implement (README.md, the engine portfolio; issue #21, M12).
 //!
 //! This crate is the engine half of a view for Servo: it implements
 //! [`anansi_view::Engine`] by driving one `libservo` `WebView` per view on a
@@ -16,7 +16,7 @@
 //! # Experimental, opt-in and never a gate
 //!
 //! Servo occupies the experimental open-engine slot of the engine portfolio
-//! (README.md, Section 1.1; ADR-082).  `libservo`'s embedding API is unstable,
+//! (README.md, the engine portfolio; ADR-082).  `libservo`'s embedding API is unstable,
 //! so the version is pinned exactly and the feature that compiles it --
 //! `servo-runtime` -- is off by default.  Without it this crate still compiles
 //! and answers [`UNAVAILABLE_REASON`] and its capability audit; `maak ci` links
@@ -38,7 +38,7 @@
 //! *What it honestly does not do.*  `libservo` 0.9 has no native find, no
 //! stop-loading call and no print-to-PDF path, and this adapter builds without
 //! its devtools, media, permission, proxy or storage delegates.  Every gap is a
-//! named refusal in [`capabilities`] and in the Section 3.6 audit, never a
+//! named refusal in [`capabilities`] and in the engine capability matrix audit, never a
 //! silent no-op.
 
 #![deny(missing_docs)]
@@ -69,6 +69,11 @@ pub const EXAMPLE_SCRIPT: &str = "document.getElementById('heading').textContent
 pub const EXAMPLE_ANSWER: &str = "anansi";
 
 pub mod capabilities;
+
+// Without `servo-runtime` the adapter is not compiled, so the pointer arithmetic is
+// exercised by its own tests and nothing else in this build calls it.
+#[cfg_attr(not(feature = "servo-runtime"), allow(dead_code))]
+mod input;
 
 #[cfg(feature = "servo-runtime")]
 mod servo_engine;

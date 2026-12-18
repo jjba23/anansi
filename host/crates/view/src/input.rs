@@ -91,6 +91,173 @@ impl Modifiers {
     }
 }
 
+/// The pointer's shape over a view, in the vocabulary a page's CSS `cursor`
+/// uses.
+///
+/// The engine owns the page and therefore knows which shape the page asked for:
+/// a link is a pointing hand, a text field an I-beam, a resize handle a double
+/// arrow.  The window owns the toolkit's cursor and is the only process that can
+/// show one.  This value is the whole contract between them, and [`Cursor::name`]
+/// is both the CSS keyword and the cursor-theme name the window looks up, so no
+/// engine invents a toolkit cursor and no backend maps one twice.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Cursor {
+    /// The platform's default arrow.
+    #[default]
+    Default,
+    /// A link or other clickable control.
+    Pointer,
+    /// A context menu is available.
+    ContextMenu,
+    /// Context-sensitive help is available.
+    Help,
+    /// The page is busy but still interactive.
+    Progress,
+    /// The page or application is busy.
+    Wait,
+    /// A cell may be selected.
+    Cell,
+    /// A precise-selection crosshair.
+    Crosshair,
+    /// Text may be selected.
+    Text,
+    /// Vertical text may be selected.
+    VerticalText,
+    /// A shortcut or alias will be created.
+    Alias,
+    /// Something will be copied.
+    Copy,
+    /// Something can be moved.
+    Move,
+    /// Dropping here is not allowed.
+    NoDrop,
+    /// The action is not allowed.
+    NotAllowed,
+    /// Something can be grabbed.
+    Grab,
+    /// Something is being grabbed.
+    Grabbing,
+    /// The east edge can be resized.
+    EastResize,
+    /// The north edge can be resized.
+    NorthResize,
+    /// The north-east corner can be resized.
+    NorthEastResize,
+    /// The north-west corner can be resized.
+    NorthWestResize,
+    /// The south edge can be resized.
+    SouthResize,
+    /// The south-east corner can be resized.
+    SouthEastResize,
+    /// The south-west corner can be resized.
+    SouthWestResize,
+    /// The west edge can be resized.
+    WestResize,
+    /// An east-west splitter can be resized.
+    EastWestResize,
+    /// A north-south splitter can be resized.
+    NorthSouthResize,
+    /// A north-east/south-west splitter can be resized.
+    NorthEastSouthWestResize,
+    /// A north-west/south-east splitter can be resized.
+    NorthWestSouthEastResize,
+    /// A table column can be resized.
+    ColumnResize,
+    /// A table row can be resized.
+    RowResize,
+    /// The content can be scrolled in any direction.
+    AllScroll,
+    /// The content can be zoomed in.
+    ZoomIn,
+    /// The content can be zoomed out.
+    ZoomOut,
+}
+
+impl Cursor {
+    /// The cursor's name: the CSS keyword and the toolkit's cursor-theme name.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Pointer => "pointer",
+            Self::ContextMenu => "context-menu",
+            Self::Help => "help",
+            Self::Progress => "progress",
+            Self::Wait => "wait",
+            Self::Cell => "cell",
+            Self::Crosshair => "crosshair",
+            Self::Text => "text",
+            Self::VerticalText => "vertical-text",
+            Self::Alias => "alias",
+            Self::Copy => "copy",
+            Self::Move => "move",
+            Self::NoDrop => "no-drop",
+            Self::NotAllowed => "not-allowed",
+            Self::Grab => "grab",
+            Self::Grabbing => "grabbing",
+            Self::EastResize => "e-resize",
+            Self::NorthResize => "n-resize",
+            Self::NorthEastResize => "ne-resize",
+            Self::NorthWestResize => "nw-resize",
+            Self::SouthResize => "s-resize",
+            Self::SouthEastResize => "se-resize",
+            Self::SouthWestResize => "sw-resize",
+            Self::WestResize => "w-resize",
+            Self::EastWestResize => "ew-resize",
+            Self::NorthSouthResize => "ns-resize",
+            Self::NorthEastSouthWestResize => "nesw-resize",
+            Self::NorthWestSouthEastResize => "nwse-resize",
+            Self::ColumnResize => "col-resize",
+            Self::RowResize => "row-resize",
+            Self::AllScroll => "all-scroll",
+            Self::ZoomIn => "zoom-in",
+            Self::ZoomOut => "zoom-out",
+        }
+    }
+
+    /// The cursor a CSS keyword or cursor-theme name names, or [`Cursor::Default`]
+    /// for a name outside the vocabulary (`auto`, a custom URL, an unknown cursor).
+    #[must_use]
+    pub fn from_name(name: &str) -> Self {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "pointer" | "hand" => Self::Pointer,
+            "context-menu" => Self::ContextMenu,
+            "help" => Self::Help,
+            "progress" => Self::Progress,
+            "wait" => Self::Wait,
+            "cell" => Self::Cell,
+            "crosshair" => Self::Crosshair,
+            "text" | "ibeam" => Self::Text,
+            "vertical-text" => Self::VerticalText,
+            "alias" => Self::Alias,
+            "copy" => Self::Copy,
+            "move" | "fleur" => Self::Move,
+            "no-drop" => Self::NoDrop,
+            "not-allowed" => Self::NotAllowed,
+            "grab" => Self::Grab,
+            "grabbing" => Self::Grabbing,
+            "e-resize" => Self::EastResize,
+            "n-resize" => Self::NorthResize,
+            "ne-resize" => Self::NorthEastResize,
+            "nw-resize" => Self::NorthWestResize,
+            "s-resize" => Self::SouthResize,
+            "se-resize" => Self::SouthEastResize,
+            "sw-resize" => Self::SouthWestResize,
+            "w-resize" => Self::WestResize,
+            "ew-resize" | "east-west-resize" => Self::EastWestResize,
+            "ns-resize" | "north-south-resize" => Self::NorthSouthResize,
+            "nesw-resize" => Self::NorthEastSouthWestResize,
+            "nwse-resize" => Self::NorthWestSouthEastResize,
+            "col-resize" | "column-resize" => Self::ColumnResize,
+            "row-resize" => Self::RowResize,
+            "all-scroll" => Self::AllScroll,
+            "zoom-in" => Self::ZoomIn,
+            "zoom-out" => Self::ZoomOut,
+            _ => Self::Default,
+        }
+    }
+}
+
 /// What a pointer did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PointerAction {
@@ -135,6 +302,13 @@ pub struct PointerEvent {
     /// The button the action is about, for [`PointerAction::Pressed`] and
     /// [`PointerAction::Released`].
     pub button: Option<PointerButton>,
+    /// How many consecutive clicks of this button the event completes: `1` for a
+    /// single click, `2` for a double click and `3` for a triple click.
+    ///
+    /// It is `1` on an event that is not a click as well, so a reader never has
+    /// to treat zero as a special value; an engine uses it only where a click
+    /// count means something (selection and click activation).
+    pub click_count: u8,
     /// The modifiers that were held.
     pub modifiers: Modifiers,
 }
@@ -147,6 +321,7 @@ impl PointerEvent {
             action: PointerAction::Moved,
             position,
             button: None,
+            click_count: 1,
             modifiers: Modifiers::NONE,
         }
     }
@@ -158,6 +333,7 @@ impl PointerEvent {
             action: PointerAction::Entered,
             position,
             button: None,
+            click_count: 1,
             modifiers: Modifiers::NONE,
         }
     }
@@ -169,6 +345,7 @@ impl PointerEvent {
             action: PointerAction::Left,
             position,
             button: None,
+            click_count: 1,
             modifiers: Modifiers::NONE,
         }
     }
@@ -180,6 +357,7 @@ impl PointerEvent {
             action: PointerAction::Pressed,
             position,
             button: Some(button),
+            click_count: 1,
             modifiers: Modifiers::NONE,
         }
     }
@@ -191,6 +369,7 @@ impl PointerEvent {
             action: PointerAction::Released,
             position,
             button: Some(button),
+            click_count: 1,
             modifiers: Modifiers::NONE,
         }
     }
@@ -199,6 +378,15 @@ impl PointerEvent {
     #[must_use]
     pub const fn with_modifiers(self, modifiers: Modifiers) -> Self {
         Self { modifiers, ..self }
+    }
+
+    /// The same event completing `click_count` consecutive clicks.
+    #[must_use]
+    pub const fn with_click_count(self, click_count: u8) -> Self {
+        Self {
+            click_count: if click_count == 0 { 1 } else { click_count },
+            ..self
+        }
     }
 }
 
@@ -420,5 +608,37 @@ impl ScrollEvent {
     #[must_use]
     pub const fn changed(delta_x: f64, delta_y: f64) -> Self {
         Self::new(ScrollPhase::Changed, delta_x, delta_y)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Cursor, Point, PointerButton, PointerEvent};
+
+    #[test]
+    fn a_cursor_name_round_trips_and_unknown_names_are_the_default() {
+        for cursor in [
+            Cursor::Default,
+            Cursor::Pointer,
+            Cursor::Text,
+            Cursor::EastWestResize,
+            Cursor::ZoomIn,
+        ] {
+            assert_eq!(Cursor::from_name(cursor.name()), cursor);
+        }
+        assert_eq!(Cursor::from_name("auto"), Cursor::Default);
+        assert_eq!(Cursor::from_name("url(custom.cur) 4 4"), Cursor::Default);
+    }
+
+    #[test]
+    fn a_click_count_defaults_to_one_and_zero_is_normalised() {
+        let pressed = PointerEvent::pressed(Point::new(1, 2), PointerButton::Primary);
+        assert_eq!(pressed.click_count, 1);
+        assert_eq!(pressed.with_click_count(2).click_count, 2);
+        assert_eq!(
+            pressed.with_click_count(0).click_count,
+            1,
+            "zero is not a click count a page can receive"
+        );
     }
 }

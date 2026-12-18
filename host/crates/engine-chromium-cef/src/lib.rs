@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! The required engine (README.md, Section 1.1; task M0-06).
+//! The required engine (README.md, the engine portfolio; task M0-06).
 //!
 //! This crate is the engine half of a view for Chromium: it implements
 //! [`anansi_view::Engine`] by driving CEF and nothing else.  No browser policy,
@@ -64,6 +64,10 @@ pub const EXAMPLE_FIND_QUERY: &str = "anansi";
 pub const EXAMPLE_FIND_MATCHES: u32 = 1;
 
 mod bitmap;
+// Without `cef-runtime` the adapter is not compiled, so the pointer arithmetic is
+// exercised by its own tests and nothing else in this build calls it.
+#[cfg_attr(not(feature = "cef-runtime"), allow(dead_code))]
+mod pointer;
 
 pub use bitmap::{Bitmap, BitmapError};
 

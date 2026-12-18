@@ -21,6 +21,16 @@ members = ["host/crates/*"]
 # The version of this checkout, and the only one: the git tag says it too, and a
 # test compares the two rather than keeping a second copy.  The tree is still
 # experimenting, so every number here but 1.0.0 is an experimental snapshot --
+# 1.1.18 makes the pointer land on the pixel it points at in every adapter
+# (ADR-093): CEF reports its view rectangle in DIPs with the display's device
+# scale factor, so its mouse events no longer arrive at half the position on a
+# HiDPI display; Servo converts logical points to device pixels and wheels and
+# scrolls at the tracked pointer; and WebKit's DOM pointer path splits press
+# from release, tracks buttons, focuses and places the caret, selects by drag
+# and by double/triple click, activates links and form controls, scrolls the
+# scroller under the pointer and reports the CSS cursor.  The window carries
+# the cursor shape on the engine-control wire and applies it under the pointer.
+#
 # 1.1.17 shows the film in the README again (an animated GIF linking the MP4;
 # GitHub strips a raw <video>) and drops the section numbering: the 46 numbered
 # headings are unnumbered and every "Section N.M" citation names the heading
@@ -329,7 +339,7 @@ members = ["host/crates/*"]
 # view has its own request context and proxy, and block, upgrade and redirect
 # rules are applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-version = "1.1.17"
+version = "1.1.18"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

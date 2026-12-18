@@ -1,3 +1,92 @@
+# v1.1.18 -- the pointer lands on the pixel it points at, and pages show their cursor
+
+This is `v1.1.18`.  ADR-093 makes mouse, cursor, trackpad and wheel input
+faithful in all three engine adapters and carries the page's cursor shape to
+the window.  The Chromium adapter had been telling CEF its view was
+`device_size` pixels wide while feeding it pointer coordinates in DIPs and
+never reporting a device scale factor: on a 2x or fractional display the page
+rendered at the wrong scale and every click landed at the wrong point.  Servo
+received logical points where it takes device pixels and wheeled at `(0, 0)`.
+WebKit's DOM path sent `mousedown`, `mouseup` and `click` all on the press,
+carried no held-button state, never focused a field or selected text, ignored
+the scroller under the pointer and never reported a cursor.  Now CEF's view
+rectangle is DIPs with `GetScreenInfo` answering the display's scale factor
+(and `NotifyScreenInfoChanged` on a rescale), Servo converts to device pixels
+and wheels and scrolls at the tracked pointer, and WebKit splits press from
+release, tracks buttons, focuses and places the caret, drags and double- and
+triple-click selections, activates links, checkboxes, labels and forms,
+scrolls the scroller under the point, divides coordinates by the page zoom
+and reports the computed cursor.  The window reads click counts from GTK,
+carries a pane's cursor on the window state and applies it under the pointer,
+and a hosted WebKit view's wrappers no longer swallow the pointer.
+
+## Chromium
+
+- `CefRenderHandler::GetViewRect` answers the contract's logical rectangle
+  (CEF's screen DIPs); `GetScreenInfo` answers `device_scale_factor` from the
+  view's scale, so Chromium paints a device-pixel frame the host can show at
+  the same size the pointer is measured in.  `set_view_rect` calls
+  `NotifyScreenInfoChanged` when the scale changes.
+- Click events carry the pointer's click count (a double or triple click is
+  what the window's GTK gesture reported), and CEF's display handler records
+  `OnCursorChange` for the host's cursor query.
+- The wheel arithmetic (`100` DIPs per notch, the screen's sign) moved to a
+  unit-tested `pointer` module shared with the adapter.
+
+## Servo
+
+- Pointer events convert the contract's logical point to Servo's device
+  pixels at the view's scale; a click on a 2x view no longer lands at half its
+  position.
+- `wheel` and `scroll` send a real `InputEvent::Wheel` at the last pointer
+  position with the contract's sign and device-scaled deltas, instead of
+  `window.scrollBy` at `(0, 0)` with a 40-pixel notch.
+- The view reports `libservo`'s own cursor through `Engine::cursor`.
+
+## WebKit
+
+- A press dispatches `pointerdown`/`mousedown` and stores the press; the
+  release dispatches `pointerup`/`mouseup` at its own point and only then
+  `click` (with `dblclick` for a double click), activating links,
+  checkboxes/radios, labels and submit/reset buttons.
+- Moves carry the DOM `buttons` mask of the held button, dispatch hover
+  transitions as the element under the pointer changes, and drag the
+  selection between the press caret and the current one.
+- A press focuses the element under the point and places an input's caret at
+  the click's proportion of the field; `click_count` 2 selects the word and 3
+  the line.
+- Wheel and gesture events scroll the scrollable ancestor under the pointer
+  (falling back to the document) with positive deltas moving content down or
+  right; `Ctrl`+wheel zooms the page, `Shift`+wheel turns vertical motion
+  horizontal, and a wheel notch is 100 points.
+- DOM coordinates are CSS pixels, so they are divided by the page's user
+  zoom; the computed `cursor` under the point is reported through
+  `Engine::cursor`.
+- In a pane host the `gtk::Fixed` wrapper and the pane layer have
+  `can_target(false)`, so a click over the native widget reaches the page
+  area's controllers; the widget still draws the page.
+
+## The window and the host
+
+- `PointerEvent` gains `click_count` (1 by default, omitted on the wire when
+  it is 1) and `anansi-view` gains `Cursor` (the CSS/cursor-theme name of the
+  shape) with `Engine::cursor(view)`.
+- The window state's pane gains an additive optional `cursor` name, so a
+  window applies the shape over the page area and re-applies it when a state
+  changes without the pointer moving.  The hosted-engine wire gains
+  `engine-cursor {"view":id,"cursor":"name"}`, pushed only when a view's shape
+  changes; the host reads each view's shape on the frame tick and shows it.
+- GTK's `GestureClick` press and release counts become the pointer's click
+  count, and the pointer controllers share one small `Pointer` value instead
+  of two parallel handles.
+
+## What is still not here
+
+Touchscreens are still pointer-emulated (GTK's tap and drag reach a page as
+mouse events, not `TouchEvent`s), click-to-focus of a pane in the core is
+unchanged, and a WebKit page's CSS cursor is transiently the previous shape
+until the evaluation that reports it answers.
+
 # v1.1.17 -- the README shows the film again, and the chapters lose their numbers
 
 This is `v1.1.17`.  Two fixes to how the project reads.  The README's figure is

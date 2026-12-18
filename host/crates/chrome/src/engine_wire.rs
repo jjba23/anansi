@@ -65,6 +65,13 @@ pub const EVENT_PREFIX: &str = "engine-event ";
 /// every frame tick (ADR-080).
 pub const DOWNLOAD_PREFIX: &str = "engine-download ";
 
+/// The prefix that makes a line a view's pointer shape the window's engine reported.
+///
+/// The pointer shape is a property of the page, not of the core's policy, so it does not
+/// travel as a view event (ADR-092): the window pushes it when the adapter's cursor
+/// changes, and the host reads the newest value when it shows a state.
+pub const CURSOR_PREFIX: &str = "engine-cursor ";
+
 /// The version of the engine-control wire this tree speaks.
 ///
 /// A request carries it so a window and a host built from different commits refuse by
@@ -907,7 +914,17 @@ impl WireEvent {
     }
 }
 
-/// One line the window wrote back: an answer to a call, an event, or a download report.
+/// The pointer shape a view's page asked for, as the wire spells it.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct WireCursor {
+    /// The view whose pointer shape changed.
+    pub view: u64,
+    /// The cursor's name, a CSS keyword and cursor-theme name.
+    pub cursor: String,
+}
+
+/// One line the window wrote back: an answer to a call, an event, a cursor or a
+/// download report.
 #[derive(Clone, Debug, PartialEq)]
 pub enum EngineLine {
     /// The window answered a call.
@@ -916,6 +933,8 @@ pub enum EngineLine {
     Event(ViewEvent),
     /// The window's engine queued a download report.
     Download(WireDownload),
+    /// The window's engine reported a view's pointer shape.
+    Cursor(WireCursor),
 }
 
 /// Read one line of the window's output that is engine traffic.
@@ -941,9 +960,16 @@ pub fn parse_engine_line(line: &str) -> Option<Result<EngineLine, String>> {
                 .map(EngineLine::Event),
         );
     }
-    line.strip_prefix(DOWNLOAD_PREFIX).map(|json| {
-        serde_json::from_str::<WireDownload>(json)
-            .map(EngineLine::Download)
+    if let Some(json) = line.strip_prefix(DOWNLOAD_PREFIX) {
+        return Some(
+            serde_json::from_str::<WireDownload>(json)
+                .map(EngineLine::Download)
+                .map_err(|error| format!("{error}: {json}")),
+        );
+    }
+    line.strip_prefix(CURSOR_PREFIX).map(|json| {
+        serde_json::from_str::<WireCursor>(json)
+            .map(EngineLine::Cursor)
             .map_err(|error| format!("{error}: {json}"))
     })
 }
@@ -1438,6 +1464,20 @@ mod tests {
             vec![update],
             "a download list survives the wire"
         );
+    }
+
+    #[test]
+    fn a_cursor_line_names_its_view_and_shape() {
+        let parsed = parse_engine_line("engine-cursor {\"view\":3,\"cursor\":\"pointer\"}")
+            .expect("a cursor line")
+            .expect("a well-formed cursor line");
+        match parsed {
+            EngineLine::Cursor(cursor) => {
+                assert_eq!(cursor.view, 3);
+                assert_eq!(cursor.cursor, "pointer");
+            }
+            other => panic!("a cursor line was read as {other:?}"),
+        }
     }
 
     #[test]

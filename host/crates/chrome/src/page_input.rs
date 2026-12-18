@@ -41,6 +41,16 @@ use anansi_view::{
     ScrollEvent, ScrollPhase, ViewId, WheelEvent,
 };
 
+/// The click count [`WireInput::Pointer`] defaults to when the line omits it.
+const fn one_click() -> u8 {
+    1
+}
+
+/// Whether a pointer event's click count is the ordinary single click.
+const fn is_one_click(count: &u8) -> bool {
+    *count == 1
+}
+
 /// One input event in the page area, addressed to one view.
 ///
 /// The view is part of the value and not a field on the pipe line, because every
@@ -279,6 +289,10 @@ enum WireInput {
         y: i32,
         #[serde(skip_serializing_if = "Option::is_none", default)]
         button: Option<WireButton>,
+        /// How many consecutive clicks this event completes; omitted for the
+        /// ordinary single click so a move line stays short.
+        #[serde(default = "one_click", skip_serializing_if = "is_one_click")]
+        click_count: u8,
         #[serde(flatten)]
         modifiers: WireModifiers,
     },
@@ -334,6 +348,7 @@ impl From<&PageInput> for WireInput {
                 x: event.position.x,
                 y: event.position.y,
                 button: event.button.map(Into::into),
+                click_count: event.click_count,
                 modifiers: event.modifiers.into(),
             },
             PageEvent::Wheel(event) => Self::Wheel {
@@ -387,6 +402,7 @@ impl From<WireInput> for PageInput {
                 x,
                 y,
                 button,
+                click_count,
                 modifiers,
             } => Self::new(
                 ViewId::new(view),
@@ -394,6 +410,7 @@ impl From<WireInput> for PageInput {
                     action: action.into(),
                     position: Point::new(x, y),
                     button: button.map(Into::into),
+                    click_count: if click_count == 0 { 1 } else { click_count },
                     modifiers: modifiers.into(),
                 }),
             ),
@@ -536,6 +553,29 @@ mod tests {
         assert_eq!(
             line, r#"{"kind":"ime","view":3,"phase":"cancelled"}"#,
             "a cancelled composition carries no text and says so in one short line"
+        );
+    }
+
+    #[test]
+    fn a_double_click_carries_its_count_and_a_single_click_does_not_write_one() {
+        let double = PageInput::new(
+            view(),
+            PageEvent::Pointer(
+                PointerEvent::pressed(Point::new(1, 2), PointerButton::Primary).with_click_count(2),
+            ),
+        );
+        let line = serde_json::to_string(&double).expect("a page input is serializable");
+        assert!(line.contains("\"click_count\":2"), "the line is {line}");
+        assert_eq!(round_trip(&double), double);
+
+        let single = PageInput::new(
+            view(),
+            PageEvent::Pointer(PointerEvent::moved(Point::new(3, 4))),
+        );
+        let line = serde_json::to_string(&single).expect("a page input is serializable");
+        assert!(
+            !line.contains("click_count"),
+            "an ordinary single click keeps the line short: {line}"
         );
     }
 

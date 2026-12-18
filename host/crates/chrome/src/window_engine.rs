@@ -47,9 +47,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use anansi_view::KeyEvent as ViewKeyEvent;
 use anansi_view::{
-    DownloadUpdate, Engine, EngineCapabilities, EngineCapabilities as Capabilities, EngineError,
-    FindRequest, Frame, ImeEvent, KeyEvent, PointerEvent, ProxyConfig, Rect, RequestRule, Scale,
-    ScrollEvent, StorageReport, ViewEvent, ViewId, WheelEvent,
+    Cursor, DownloadUpdate, Engine, EngineCapabilities, EngineCapabilities as Capabilities,
+    EngineError, FindRequest, Frame, ImeEvent, KeyEvent, PointerEvent, ProxyConfig, Rect,
+    RequestRule, Scale, ScrollEvent, StorageReport, ViewEvent, ViewId, WheelEvent,
 };
 
 use crate::engine_wire::{
@@ -154,6 +154,8 @@ pub(crate) struct EngineWire {
     events: Arc<Mutex<VecDeque<ViewEvent>>>,
     /// The download reports the engine queued, oldest first.
     downloads: Arc<Mutex<VecDeque<DownloadUpdate>>>,
+    /// Each view's newest pointer shape, as the window pushed it.
+    cursors: Arc<Mutex<HashMap<u64, Cursor>>>,
 }
 
 impl EngineWire {
@@ -210,6 +212,23 @@ impl EngineWire {
         out.extend(downloads.drain(..));
     }
 
+    /// Store a view's newest pointer shape.
+    fn set_cursor(&self, view: u64, cursor: Cursor) {
+        self.cursors
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(view, cursor);
+    }
+
+    /// The newest pointer shape reported for `view`, if the window has sent one.
+    fn cursor(&self, view: u64) -> Option<Cursor> {
+        self.cursors
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&view)
+            .copied()
+    }
+
     /// Every event queued since the last take.
     fn take_events(&self, out: &mut Vec<ViewEvent>) -> usize {
         let mut events = self.events.lock().unwrap_or_else(PoisonError::into_inner);
@@ -248,6 +267,9 @@ impl EngineWire {
                     );
                 }
             },
+            Ok(crate::engine_wire::EngineLine::Cursor(cursor)) => {
+                self.set_cursor(cursor.view, Cursor::from_name(&cursor.cursor));
+            }
             Err(problem) => {
                 eprintln!("anansi-host: dropped an engine line it could not read: {problem}");
             }
@@ -580,6 +602,10 @@ impl Engine for WindowEngine {
 
     fn scroll(&mut self, view: ViewId, event: &ScrollEvent) -> Result<(), EngineError> {
         self.accepted(input_call(view, PageEvent::Scroll(*event)))
+    }
+
+    fn cursor(&mut self, view: ViewId) -> Option<Cursor> {
+        self.wire.cursor(view.get())
     }
 
     fn drain_events(&mut self, out: &mut Vec<ViewEvent>) -> usize {

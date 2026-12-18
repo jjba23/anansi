@@ -16,8 +16,8 @@ use std::time::{Duration, Instant};
 use dpi::PhysicalSize;
 use euclid::Scale as EuclidScale;
 use servo::{
-    Code, CompositionEvent, CompositionState, DeviceIntPoint, DeviceIntRect, DevicePoint,
-    EventLoopWaker, InputEvent, JSValue, Key, KeyState as ServoKeyState,
+    Code, CompositionEvent, CompositionState, Cursor as ServoCursor, DeviceIntPoint, DeviceIntRect,
+    DevicePoint, EventLoopWaker, InputEvent, JSValue, Key, KeyState as ServoKeyState,
     KeyboardEvent as ServoKeyboardEvent, LoadStatus, Location, Modifiers as ServoModifiers,
     MouseButton as ServoMouseButton, MouseButtonAction, MouseButtonEvent, MouseLeftViewportEvent,
     MouseMoveEvent, RenderingContext, Servo, ServoBuilder, SoftwareRenderingContext, WebView,
@@ -26,12 +26,13 @@ use servo::{
 use url::Url;
 
 use anansi_view::{
-    Bitmap, Engine, EngineCapabilities, EngineError, FindRequest, Frame, FrameSerial, ImeEvent,
-    KeyEvent as ViewKeyEvent, KeyState, LoadState, Modifiers, PointerAction, PointerButton,
-    PointerEvent, ProxyConfig, Rect, Scale, ScrollEvent, Size, StorageReport, ViewEvent, ViewId,
-    WheelEvent as ViewWheelEvent, device_size,
+    Bitmap, Cursor, Engine, EngineCapabilities, EngineError, FindRequest, Frame, FrameSerial,
+    ImeEvent, KeyEvent as ViewKeyEvent, KeyState, LoadState, Modifiers, PointerAction,
+    PointerButton, PointerEvent, ProxyConfig, Rect, Scale, ScrollEvent, Size, StorageReport,
+    ViewEvent, ViewId, WheelEvent as ViewWheelEvent, device_size,
 };
 
+use crate::input::{device_point, scroll_delta, wheel_delta};
 use crate::{NAME, capabilities};
 
 /// How long a call that waits for the page waits before it gives up.
@@ -83,6 +84,9 @@ struct View {
     /// asks for them.
     bitmap: Option<(FrameSerial, Bitmap)>,
     serial: FrameSerial,
+    /// Where the pointer last was, in Servo's device pixels.  A wheel event
+    /// carries no position of its own and scrolls the scroller under the pointer.
+    pointer: DevicePoint,
 }
 
 /// What the handlers and the engine share.
@@ -436,6 +440,7 @@ impl Engine for ServoEngine {
                 phase,
                 bitmap: None,
                 serial: FrameSerial::new(0),
+                pointer: DevicePoint::new(0.0, 0.0),
             },
         );
         Ok(())
@@ -649,9 +654,23 @@ impl Engine for ServoEngine {
     }
 
     fn pointer(&mut self, view: ViewId, event: &PointerEvent) -> Result<(), EngineError> {
-        let (webview, frame_dirty) = self.view_handles(view)?;
-        let point: WebViewPoint =
-            DevicePoint::new(event.position.x as f32, event.position.y as f32).into();
+        let (webview, frame_dirty, pointer) = {
+            let mut state = self.state.borrow_mut();
+            let known = state
+                .views
+                .get_mut(&view)
+                .ok_or(EngineError::NoView { view })?;
+            if event.action != PointerAction::Left {
+                let (x, y) = device_point(event.position, known.scale);
+                known.pointer = DevicePoint::new(x, y);
+            }
+            (
+                known.webview.clone(),
+                Rc::clone(&known.frame_dirty),
+                known.pointer,
+            )
+        };
+        let point: WebViewPoint = pointer.into();
         let input = match event.action {
             PointerAction::Entered | PointerAction::Moved => {
                 InputEvent::MouseMove(MouseMoveEvent::new(point))
@@ -674,16 +693,26 @@ impl Engine for ServoEngine {
     }
 
     fn wheel(&mut self, view: ViewId, event: &ViewWheelEvent) -> Result<(), EngineError> {
-        let (webview, frame_dirty) = self.view_handles(view)?;
+        let (webview, frame_dirty, scale, pointer) = {
+            let state = self.state.borrow();
+            let known = state.views.get(&view).ok_or(EngineError::NoView { view })?;
+            (
+                known.webview.clone(),
+                Rc::clone(&known.frame_dirty),
+                known.scale,
+                known.pointer,
+            )
+        };
+        let (x, y) = wheel_delta(event.delta_x, event.delta_y, scale);
         let delta = WheelDelta {
-            x: f64::from(-event.delta_x) * 40.0,
-            y: f64::from(-event.delta_y) * 40.0,
+            x,
+            y,
             z: 0.0,
             mode: WheelMode::DeltaPixel,
         };
         webview.notify_input_event(InputEvent::Wheel(WheelEvent::new(
             delta,
-            DevicePoint::new(0.0, 0.0).into(),
+            pointer.into(),
             servo_modifiers(event.modifiers),
         )));
         frame_dirty.set(true);
@@ -749,12 +778,35 @@ impl Engine for ServoEngine {
     }
 
     fn scroll(&mut self, view: ViewId, event: &ScrollEvent) -> Result<(), EngineError> {
-        let script = format!("window.scrollBy({}, {});", event.delta_x, event.delta_y);
-        let _ = self.evaluate(view, &script)?;
-        if let Some(known) = self.state.borrow_mut().views.get_mut(&view) {
-            known.frame_dirty.set(true);
-        }
+        let (webview, frame_dirty, scale, pointer) = {
+            let state = self.state.borrow();
+            let known = state.views.get(&view).ok_or(EngineError::NoView { view })?;
+            (
+                known.webview.clone(),
+                Rc::clone(&known.frame_dirty),
+                known.scale,
+                known.pointer,
+            )
+        };
+        let (x, y) = scroll_delta(event.delta_x, event.delta_y, scale);
+        let delta = WheelDelta {
+            x,
+            y,
+            z: 0.0,
+            mode: WheelMode::DeltaPixel,
+        };
+        webview.notify_input_event(InputEvent::Wheel(WheelEvent::new(
+            delta,
+            pointer.into(),
+            ServoModifiers::empty(),
+        )));
+        frame_dirty.set(true);
         Ok(())
+    }
+
+    fn cursor(&mut self, view: ViewId) -> Option<Cursor> {
+        let webview = self.state.borrow().views.get(&view)?.webview.clone();
+        Some(cursor_from_servo(webview.cursor()))
     }
 
     fn drain_events(&mut self, out: &mut Vec<ViewEvent>) -> usize {
@@ -776,6 +828,46 @@ fn mouse_button(button: Option<PointerButton>) -> ServoMouseButton {
         Some(PointerButton::Back) => ServoMouseButton::Back,
         Some(PointerButton::Forward) => ServoMouseButton::Forward,
         None => ServoMouseButton::None,
+    }
+}
+
+/// Our pointer shape for the shape `libservo` reports.
+fn cursor_from_servo(cursor: ServoCursor) -> Cursor {
+    match cursor {
+        ServoCursor::None | ServoCursor::Default => Cursor::Default,
+        ServoCursor::Pointer => Cursor::Pointer,
+        ServoCursor::ContextMenu => Cursor::ContextMenu,
+        ServoCursor::Help => Cursor::Help,
+        ServoCursor::Progress => Cursor::Progress,
+        ServoCursor::Wait => Cursor::Wait,
+        ServoCursor::Cell => Cursor::Cell,
+        ServoCursor::Crosshair => Cursor::Crosshair,
+        ServoCursor::Text => Cursor::Text,
+        ServoCursor::VerticalText => Cursor::VerticalText,
+        ServoCursor::Alias => Cursor::Alias,
+        ServoCursor::Copy => Cursor::Copy,
+        ServoCursor::Move => Cursor::Move,
+        ServoCursor::NoDrop => Cursor::NoDrop,
+        ServoCursor::NotAllowed => Cursor::NotAllowed,
+        ServoCursor::Grab => Cursor::Grab,
+        ServoCursor::Grabbing => Cursor::Grabbing,
+        ServoCursor::EResize => Cursor::EastResize,
+        ServoCursor::NResize => Cursor::NorthResize,
+        ServoCursor::NeResize => Cursor::NorthEastResize,
+        ServoCursor::NwResize => Cursor::NorthWestResize,
+        ServoCursor::SResize => Cursor::SouthResize,
+        ServoCursor::SeResize => Cursor::SouthEastResize,
+        ServoCursor::SwResize => Cursor::SouthWestResize,
+        ServoCursor::WResize => Cursor::WestResize,
+        ServoCursor::EwResize => Cursor::EastWestResize,
+        ServoCursor::NsResize => Cursor::NorthSouthResize,
+        ServoCursor::NeswResize => Cursor::NorthEastSouthWestResize,
+        ServoCursor::NwseResize => Cursor::NorthWestSouthEastResize,
+        ServoCursor::ColResize => Cursor::ColumnResize,
+        ServoCursor::RowResize => Cursor::RowResize,
+        ServoCursor::AllScroll => Cursor::AllScroll,
+        ServoCursor::ZoomIn => Cursor::ZoomIn,
+        ServoCursor::ZoomOut => Cursor::ZoomOut,
     }
 }
 

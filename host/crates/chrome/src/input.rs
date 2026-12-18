@@ -39,8 +39,8 @@ use gtk4 as gtk;
 
 use anansi_input::{Chord, Key as ChordKey};
 use anansi_view::{
-    ImeEvent, KeyEvent, KeyState, Modifiers, Point, PointerButton, PointerEvent, ScrollEvent,
-    ViewId, WheelEvent,
+    Cursor, ImeEvent, KeyEvent, KeyState, Modifiers, Point, PointerButton, PointerEvent,
+    ScrollEvent, ViewId, WheelEvent,
 };
 
 use crate::claims::KeyClaims;
@@ -435,15 +435,27 @@ fn chord_of_key(key: gtk::gdk::Key, modifiers: gtk::gdk::ModifierType) -> Option
 /// between events -- the keys the page has been told are down, the pane the pointer is
 /// over, the view a button went down in -- lives in this call, so a window has exactly
 /// one of each.
+pub(crate) struct Surface<'a> {
+    /// The window the key controller belongs to.
+    pub(crate) window: &'a gtk::Window,
+    /// The page area the pointer controllers belong to.
+    pub(crate) area: &'a gtk::DrawingArea,
+    /// The loop the empty window's quit ends.
+    pub(crate) main_loop: &'a gtk::glib::MainLoop,
+}
+
+/// Connect the page area's controllers: keys, pointer, clicks and the wheel.
 pub(crate) fn connect_controllers(
-    window: &gtk::Window,
-    area: &gtk::DrawingArea,
+    surface: &Surface<'_>,
     panes: &Rc<RefCell<Vec<Pane>>>,
     outbox: &Rc<Outbox>,
     claims: &Rc<RefCell<KeyClaims>>,
     closed: &Rc<Cell<bool>>,
-    main_loop: &gtk::glib::MainLoop,
+    pointer: &Pointer,
 ) {
+    let window = surface.window;
+    let area = surface.area;
+    let main_loop = surface.main_loop;
     let ime = Rc::new(RefCell::new(ImeProducer::new(area)));
     let keys = gtk::EventControllerKey::new();
     {
@@ -530,19 +542,26 @@ pub(crate) fn connect_controllers(
     // their own, so the page the wheel turns is the page under the pointer.  The frame's
     // point is kept as well as the view, because a state can replace the panes while the
     // pointer stands still; a wheel re-runs the hit test against the panes that exist now.
-    let hovered: Rc<RefCell<Option<Hover>>> = Rc::new(RefCell::new(None));
     {
         let motion = gtk::EventControllerMotion::new();
         let motion_panes = Rc::clone(panes);
         let motion_outbox = Rc::clone(outbox);
-        let over = Rc::clone(&hovered);
+        let over = Rc::clone(&pointer.hovered);
         let motion_area = area.clone();
+        let motion_cursor = Rc::clone(&pointer.cursor);
         motion.connect_motion(move |controller, x, y| {
             let (x, y) = frame_point(&motion_area, x, y);
             let modifiers = page_modifiers(controller.current_event_state());
             let mut over = over.borrow_mut();
-            match pane_at(&motion_panes.borrow(), x, y) {
+            let live = motion_panes.borrow();
+            match pane_at(&live, x, y) {
                 Some((view, point)) => {
+                    let cursor = live
+                        .iter()
+                        .find(|pane| pane.view() == view)
+                        .and_then(Pane::cursor)
+                        .unwrap_or_default();
+                    apply_cursor(&motion_area, &motion_cursor, Some(cursor));
                     let seen = over
                         .as_ref()
                         .and_then(|hover| hover.view)
@@ -576,6 +595,7 @@ pub(crate) fn connect_controllers(
                     });
                 }
                 None => {
+                    apply_cursor(&motion_area, &motion_cursor, None);
                     if let Some((old_view, old_point)) =
                         over.as_mut().and_then(|hover| hover.view.take())
                     {
@@ -606,8 +626,11 @@ pub(crate) fn connect_controllers(
             }
         });
         let outbox = Rc::clone(outbox);
-        let over = Rc::clone(&hovered);
+        let over = Rc::clone(&pointer.hovered);
+        let leave_area = area.clone();
+        let leave_cursor = Rc::clone(&pointer.cursor);
         motion.connect_leave(move |_controller| {
+            apply_cursor(&leave_area, &leave_cursor, None);
             if let Some((view, point)) = over.borrow_mut().take().and_then(|hover| hover.view) {
                 outbox.input(&PageInput::new(
                     view,
@@ -632,11 +655,13 @@ pub(crate) fn connect_controllers(
         let click_ime = Rc::clone(&ime);
         let held = Rc::clone(&pressed);
         let press_area = area.clone();
-        clicks.connect_pressed(move |gesture, _presses, x, y| {
+        let press_cursor = Rc::clone(&pointer.cursor);
+        clicks.connect_pressed(move |gesture, presses, x, y| {
             let (x, y) = frame_point(&press_area, x, y);
             let Some(button) = pointer_button(gesture.current_button()) else {
                 return;
             };
+            let click_count = u8::try_from(presses).unwrap_or(1).max(1);
             let live = click_panes.borrow();
             let Some((view, point)) = pane_at(&live, x, y) else {
                 // The page area can have background around the frame or between
@@ -645,6 +670,12 @@ pub(crate) fn connect_controllers(
                 click_outbox.prompt_outside();
                 return;
             };
+            let cursor = live
+                .iter()
+                .find(|pane| pane.view() == view)
+                .and_then(Pane::cursor)
+                .unwrap_or_default();
+            apply_cursor(&press_area, &press_cursor, Some(cursor));
             // A click takes the keyboard from a composition: the page must drop its
             // pre-edit rather than keep composing into a field nobody is pointing at.
             for event in click_ime.borrow_mut().cancel() {
@@ -657,13 +688,17 @@ pub(crate) fn connect_controllers(
             let modifiers = page_modifiers(gesture.current_event_state());
             click_outbox.input(&PageInput::new(
                 view,
-                PageEvent::Pointer(PointerEvent::pressed(point, button).with_modifiers(modifiers)),
+                PageEvent::Pointer(
+                    PointerEvent::pressed(point, button)
+                        .with_click_count(click_count)
+                        .with_modifiers(modifiers),
+                ),
             ));
         });
         let panes = Rc::clone(&panes);
         let outbox = Rc::clone(&outbox);
         let release_area = area.clone();
-        clicks.connect_released(move |gesture, _presses, x, y| {
+        clicks.connect_released(move |gesture, presses, x, y| {
             let (x, y) = frame_point(&release_area, x, y);
             let Some(button) = pointer_button(gesture.current_button()) else {
                 return;
@@ -671,11 +706,16 @@ pub(crate) fn connect_controllers(
             let Some(view) = pressed.borrow_mut().take() else {
                 return;
             };
+            let click_count = u8::try_from(presses).unwrap_or(1).max(1);
             let point = pane_point(&panes.borrow(), view, x, y);
             let modifiers = page_modifiers(gesture.current_event_state());
             outbox.input(&PageInput::new(
                 view,
-                PageEvent::Pointer(PointerEvent::released(point, button).with_modifiers(modifiers)),
+                PageEvent::Pointer(
+                    PointerEvent::released(point, button)
+                        .with_click_count(click_count)
+                        .with_modifiers(modifiers),
+                ),
             ));
         });
         area.add_controller(clicks);
@@ -684,7 +724,7 @@ pub(crate) fn connect_controllers(
     {
         let panes = Rc::clone(panes);
         let outbox = Rc::clone(outbox);
-        let over = Rc::clone(&hovered);
+        let over = Rc::clone(&pointer.hovered);
         let scroll_ime = Rc::clone(&ime);
         let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::BOTH_AXES);
         scroll.connect_scroll(move |controller, dx, dy| {
@@ -739,6 +779,19 @@ fn focused_view(panes: &[Pane]) -> Option<ViewId> {
     panes.iter().find(|pane| pane.focused()).map(Pane::view)
 }
 
+/// The pointer state the window keeps between events: where the pointer is, and the
+/// cursor shape the toolkit is currently showing.
+///
+/// One value so the controllers and the window's poll loop share it without passing
+/// two parallel handles around (ADR-092).
+#[derive(Clone)]
+pub(crate) struct Pointer {
+    /// The view and point the pointer last entered.
+    pub(crate) hovered: Rc<RefCell<Option<Hover>>>,
+    /// The cursor shape currently applied to the page area.
+    pub(crate) cursor: Rc<Cell<Option<Cursor>>>,
+}
+
 /// What the pointer last entered: the view and point the page was told, plus the point in
 /// the page area it was at.
 ///
@@ -746,7 +799,7 @@ fn focused_view(panes: &[Pane]) -> Option<ViewId> {
 /// can survive a layout change while the rectangle under the pointer belongs to another
 /// pane.
 #[derive(Clone, Copy, Debug)]
-struct Hover {
+pub(crate) struct Hover {
     /// The view the pointer is in, with the point in that view's coordinates, or `None`
     /// while it is on the page area but not over a pane (a gap between panes).
     view: Option<(ViewId, Point)>,
@@ -803,6 +856,39 @@ fn scroll_event(
 /// a click on the pixel the person saw under the pointer whatever size the window is.
 fn frame_point(area: &gtk::DrawingArea, x: f64, y: f64) -> (f64, f64) {
     Placement::new(area.width(), area.height()).point_in_frame(x, y)
+}
+
+/// Set `area`'s pointer shape, remembering the last one so a moved pointer with
+/// the same shape costs no toolkit call.
+fn apply_cursor(area: &gtk::DrawingArea, state: &Rc<Cell<Option<Cursor>>>, cursor: Option<Cursor>) {
+    if state.get() == cursor {
+        return;
+    }
+    area.set_cursor_from_name(cursor.map(Cursor::name));
+    state.set(cursor);
+}
+
+/// Apply the pointer shape of the pane under the pointer when the state changed.
+///
+/// A page can change its cursor without the pointer moving -- a click focuses a
+/// field and turns the arrow into an I-beam -- so the window re-reads the shape
+/// under the remembered point whenever new panes arrive.
+pub(crate) fn refresh_cursor(
+    area: &gtk::DrawingArea,
+    panes: &[Pane],
+    hovered: Option<&Hover>,
+    state: &Rc<Cell<Option<Cursor>>>,
+) {
+    let cursor = hovered
+        .and_then(|hover| pane_at(panes, hover.frame_x, hover.frame_y))
+        .map(|(view, _)| {
+            panes
+                .iter()
+                .find(|pane| pane.view() == view)
+                .and_then(Pane::cursor)
+                .unwrap_or_default()
+        });
+    apply_cursor(area, state, cursor);
 }
 
 /// The pane at `(x, y)` in the frame, and that point in the view's own coordinates.

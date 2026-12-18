@@ -4,7 +4,7 @@
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 //! The browser window: the frame the core laid out, the chrome, and nothing else
-//! (README.md, Sections 3.3-3.4; ADR-043).
+//! (README.md, the display backends-3.4; ADR-043).
 //!
 //! Until this module existed the chrome backend could build a window, but no process
 //! ever did: `maak demo` printed a mode line and `maak browse` ended when the page
@@ -47,7 +47,7 @@
 //!
 //! - `ready`, once, after it is on screen.  The host does not accept a session until
 //!   this line arrives, so a machine with no display fails with GTK's sentence before
-//!   anybody is told to connect (Section 3.5).
+//!   anybody is told to connect (the platform model and tiers).
 //! - `closed`, once, when the user closes the window.  That is the clean end from the
 //!   user's side: the host ends the session, the socket closes, and the core stops
 //!   through its own `closed` path.  A host that goes away first ends the loop without
@@ -106,7 +106,7 @@ use gtk::prelude::*;
 use gtk4 as gtk;
 use serde::{Deserialize, Serialize};
 
-use anansi_view::{FrameSerial, Rect, Size, ViewId};
+use anansi_view::{Cursor, FrameSerial, Rect, Size, ViewId};
 
 use crate::backend::ChromeError;
 use crate::claims::KeyClaims;
@@ -115,8 +115,8 @@ use crate::engine_host::{EngineHost, EngineQueue};
 use crate::engine_wire::ENGINE_PREFIX;
 use crate::inbox::{Inbox, Message};
 use crate::input::{
-    DISPLAY_PREFIX, INPUT_PREFIX, Outbox, PROMPT_HOVER_PREFIX, PROMPT_PREFIX, TAB_PREFIX,
-    connect_controllers,
+    DISPLAY_PREFIX, INPUT_PREFIX, Outbox, PROMPT_HOVER_PREFIX, PROMPT_PREFIX, Pointer, Surface,
+    TAB_PREFIX, connect_controllers, refresh_cursor,
 };
 use crate::native::{NativeChrome, PromptChoice, TabChoice, WHICH_KEY_INSET};
 use crate::page::{PageFrame, PageSurface};
@@ -340,6 +340,7 @@ pub struct Pane {
     focused: bool,
     buffer: Option<String>,
     frame: Option<PageFrame>,
+    cursor: Option<Cursor>,
 }
 
 impl Pane {
@@ -352,7 +353,25 @@ impl Pane {
             focused,
             buffer: None,
             frame: None,
+            cursor: None,
         }
+    }
+
+    /// The pane with `cursor` as the pointer shape its page asked for.
+    ///
+    /// `None` is a pane whose engine has not named a shape yet, which the window
+    /// draws as its default arrow.
+    #[must_use]
+    pub const fn with_cursor(mut self, cursor: Option<Cursor>) -> Self {
+        self.cursor = cursor;
+        self
+    }
+
+    /// The pointer shape this pane's page asked for, or `None` before the engine
+    /// named one.
+    #[must_use]
+    pub const fn cursor(&self) -> Option<Cursor> {
+        self.cursor
     }
 
     /// The pane as the window draws it once the engine has produced `frame`.
@@ -503,6 +522,10 @@ struct WirePane {
     /// without one is drawn without the independent-split highlight.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     buffer: Option<String>,
+    /// The pointer shape the pane's page asked for, as its cursor name.  Additive
+    /// within version 1: absent means the default arrow.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cursor: Option<String>,
     frame: Option<WireFrame>,
 }
 
@@ -532,6 +555,7 @@ impl WireState {
                     height: pane.rect.height(),
                     focused: pane.focused,
                     buffer: pane.buffer.clone(),
+                    cursor: pane.cursor().map(|cursor| cursor.name().to_owned()),
                     frame: pane.frame.map(|frame| WireFrame {
                         serial: frame.serial().get(),
                         width: frame.size().width,
@@ -555,6 +579,7 @@ impl WireState {
                         pane.focused,
                     )
                     .with_buffer(pane.buffer)
+                    .with_cursor(pane.cursor.as_deref().map(Cursor::from_name))
                     .showing(pane.frame.map(|frame| {
                         PageFrame::new(
                             FrameSerial::new(frame.serial),
@@ -968,7 +993,7 @@ pub fn run_window_process() -> ExitCode {
     let failure: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
     let engine = hosted_engine(std::env::args().skip(1));
     let engineering = engine.is_some();
-    let (window, mut chrome, panes, area, textures, claims, hosted) = match build(
+    let (window, mut chrome, panes, area, textures, claims, hosted, pointer) = match build(
         &closed,
         &main_loop,
         pages.as_deref(),
@@ -1072,6 +1097,8 @@ pub fn run_window_process() -> ExitCode {
         let failure = Rc::clone(&failure);
         let main_loop = main_loop.clone();
         let area = area.clone();
+        let cursor_panes = Rc::clone(&panes);
+        let cursor_pointer = pointer.clone();
         gtk::glib::timeout_add_local(poll, move || {
             if let Some(hosted) = hosted.as_ref() {
                 let busy = hosted.host.borrow().is_busy();
@@ -1125,6 +1152,12 @@ pub fn run_window_process() -> ExitCode {
                                     eprintln!("{WINDOW_TITLE}: {problem}");
                                 }
                                 *panes.borrow_mut() = state.panes.clone();
+                                refresh_cursor(
+                                    &area,
+                                    &cursor_panes.borrow(),
+                                    cursor_pointer.hovered.borrow().as_ref(),
+                                    &cursor_pointer.cursor,
+                                );
                                 area.queue_draw();
                             }
                             last = Some(state);
@@ -1225,6 +1258,7 @@ type Built = (
     Rc<RefCell<Textures>>,
     Rc<RefCell<KeyClaims>>,
     Option<Hosted>,
+    Pointer,
 );
 
 /// The engine the window hosts, and the queue the reader thread leaves its calls in.
@@ -1326,7 +1360,22 @@ fn build(
     };
 
     let claims: Rc<RefCell<KeyClaims>> = Rc::new(RefCell::new(KeyClaims::none()));
-    connect_controllers(&window, &area, &panes, &outbox, &claims, closed, main_loop);
+    let pointer = Pointer {
+        hovered: Rc::new(RefCell::new(None)),
+        cursor: Rc::new(Cell::new(None)),
+    };
+    connect_controllers(
+        &Surface {
+            window: &window,
+            area: &area,
+            main_loop,
+        },
+        &panes,
+        &outbox,
+        &claims,
+        closed,
+        &pointer,
+    );
 
     {
         let closed = Rc::clone(closed);
@@ -1346,6 +1395,7 @@ fn build(
         textures,
         claims,
         hosted,
+        pointer,
     ))
 }
 
@@ -1366,6 +1416,9 @@ fn host_engine(
     let area = gtk::Fixed::new();
     area.set_hexpand(true);
     area.set_vexpand(true);
+    // The pane layer only holds the engine's widgets; it must not steal a click
+    // that belongs to the page area's controllers below it (ADR-092).
+    area.set_can_target(false);
     // The panel is an overlay child the window added first, so the two layers go in
     // underneath it: taken out and put back on top, because GTK 4's Rust bindings have no
     // reorder and the panel must stay above the page it describes.

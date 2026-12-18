@@ -173,6 +173,7 @@ Each pane is one engine view placed in the frame's logical points:
 | `width`, `height` | number | the pane's size in the frame's points |
 | `focused` | boolean | whether the keyboard belongs to this pane |
 | `buffer` | string or omitted | the id of the core buffer this pane shows; two panes with different ids are an independent split |
+| `cursor` | string or omitted | the pointer shape the pane's page asked for, as a CSS/cursor-theme name (`pointer`, `text`, ...); omitted means the default arrow (ADR-093) |
 | `frame` | object or `null` | `{serial, width, height}` when the engine has painted one, `null` before the first paint |
 
 A pane's `frame` names a **frame serial** and its size in device pixels; it never
@@ -227,7 +228,7 @@ kind's fields beside it (the same vocabulary the engine takes, `anansi-view`):
 
 | Kind | Fields |
 | --- | --- |
-| `pointer` | `action` (`entered`, `left`, `moved`, `pressed`, `released`), `x`, `y`, `button` optionally (`primary`, `secondary`, `middle`, `back`, `forward`), and the four modifier flags |
+| `pointer` | `action` (`entered`, `left`, `moved`, `pressed`, `released`), `x`, `y`, `button` optionally (`primary`, `secondary`, `middle`, `back`, `forward`), `click_count` optionally (omitted for 1, 2 or 3 for a double or triple click), and the four modifier flags |
 | `wheel` | `dx`, `dy` (whole notches), modifier flags |
 | `key` | `key` (the name, e.g. `C-x` is `key: "x"` with `control: true`), `state` (`pressed` or `released`), `repeat`, optional `native-code`, modifier flags |
 | `text` | `text` (a committed string) |
@@ -266,6 +267,8 @@ and a call never share a line:
   `new-tab-request`), pushed rather than asked for.
 - `engine-download <json>`, window to host: one download report, pushed the same
   way.
+- `engine-cursor <json>`, window to host: `{"view": <id>, "cursor": "<name>"}`,
+  the pointer shape a view's page asked for, pushed when it changes (ADR-093).
 
 A line of another version is refused by name (the version is on every request);
 a line the window cannot read is reported on stderr and gets no answer, so the

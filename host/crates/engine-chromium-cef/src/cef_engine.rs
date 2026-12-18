@@ -25,14 +25,17 @@ use cef::*;
 use serde_json::{Map as JsonMap, Value as Json, json};
 
 use anansi_view::{
-    DownloadStatus, DownloadUpdate, Engine, EngineCapabilities, EngineError, FindRequest, Frame,
-    FrameSerial, ImeEvent, KeyEvent as ViewKeyEvent, KeyState, LoadState, Modifiers, PointerAction,
-    PointerButton, PointerEvent, ProxyConfig, Rect, RequestAction, RequestRule, Scale, ScrollEvent,
-    Size, StorageReport, TabDisposition, ViewEvent, ViewId, WheelEvent, device_size,
+    Cursor, DownloadStatus, DownloadUpdate, Engine, EngineCapabilities, EngineError, FindRequest,
+    Frame, FrameSerial, ImeEvent, KeyEvent as ViewKeyEvent, KeyState, LoadState, Modifiers,
+    PointerAction, PointerButton, PointerEvent, ProxyConfig, Rect, RequestAction, RequestRule,
+    Scale, ScrollEvent, Size, StorageReport, TabDisposition, ViewEvent, ViewId, WheelEvent,
     download_directory, safe_file_name, unique_download_path,
 };
 
 use crate::Bitmap;
+use crate::pointer::{
+    click_count, cursor_from_cef, gesture_pixels, screen_scale, view_rect_size, wheel_pixels,
+};
 
 /// The engine's name, as [`Engine::name`], `--doctor` and the protocol spell it.
 pub const NAME: &str = "chromium";
@@ -128,6 +131,8 @@ struct View {
     /// The button that is down, when one is: a drag is a move with a button flag, and
     /// CEF needs the flag on the move to know it is a drag.
     pressed: Option<PointerButton>,
+    /// The pointer shape Chromium last asked for this view.
+    cursor: Cursor,
     /// The page's accessibility tree, built from CEF's AX-tree updates (M7-03).
     accessibility: Accessibility,
     /// The query this view's last find asked for, echoed in every report CEF makes
@@ -551,15 +556,44 @@ wrap_render_handler! {
 
     impl RenderHandler {
         fn view_rect(&self, _browser: Option<&mut Browser>, rect: Option<&mut cef::Rect>) {
-            let (geometry, scale) = (self.rect.get(), self.scale.get());
+            let geometry = self.rect.get();
             let Some(rect) = rect else { return };
-            // CEF asks in device pixels; the contract holds the rectangle in
-            // logical points at a scale, and `device_size` is the one conversion.
-            let device = device_size(geometry, scale);
+            // CEF asks for screen DIPs and scales the paint buffer itself by the
+            // device scale factor reported in `GetScreenInfo`; the contract's
+            // logical rectangle is already DIPs (ADR-092).
+            let (width, height) = view_rect_size(geometry);
             rect.x = 0;
             rect.y = 0;
-            rect.width = i32::try_from(device.width).unwrap_or(0);
-            rect.height = i32::try_from(device.height).unwrap_or(0);
+            rect.width = width;
+            rect.height = height;
+        }
+
+        fn screen_info(
+            &self,
+            _browser: Option<&mut Browser>,
+            screen_info: Option<&mut ScreenInfo>,
+        ) -> i32 {
+            let Some(screen_info) = screen_info else {
+                return 0;
+            };
+            let (width, height) = view_rect_size(self.rect.get());
+            screen_info.device_scale_factor = screen_scale(self.scale.get());
+            screen_info.depth = 32;
+            screen_info.depth_per_component = 8;
+            screen_info.is_monochrome = 0;
+            screen_info.rect = cef::Rect {
+                x: 0,
+                y: 0,
+                width,
+                height,
+            };
+            screen_info.available_rect = cef::Rect {
+                x: 0,
+                y: 0,
+                width,
+                height,
+            };
+            1
         }
 
         fn on_paint(
@@ -1195,6 +1229,25 @@ wrap_display_handler! {
             });
         }
 
+        fn on_cursor_change(
+            &self,
+            _browser: Option<&mut Browser>,
+            _cursor: std::os::raw::c_ulong,
+            type_: CursorType,
+            _custom_cursor_info: Option<&CursorInfo>,
+        ) -> i32 {
+            let view = self.view;
+            let cursor = cursor_from_cef(type_.get_raw());
+            STATE.with(|state| {
+                if let Some(known) = state.borrow_mut().views.get_mut(&view) {
+                    known.cursor = cursor;
+                }
+            });
+            // The window draws the shape from the engine's cursor query; CEF has no
+            // native window here to apply it to.
+            1
+        }
+
         fn on_console_message(
             &self,
             _browser: Option<&mut Browser>,
@@ -1796,7 +1849,7 @@ impl ChromiumEngine {
     /// This is the engine's own interface and not [`Engine`]'s, for the reason
     /// [`ChromiumEngine::take_bitmap`] is: a download is a control-plane report, not a
     /// view event, and the renderer seam must not grow a method that only one adapter
-    /// has (README.md, Section 3.1; M4-09).  The host's download table turns each
+    /// has (README.md, the three planes; M4-09).  The host's download table turns each
     /// report into `download.progress` or `download.finished`.
     pub fn take_downloads(&mut self) -> Vec<DownloadUpdate> {
         let mut state = self.state.borrow_mut();
@@ -1839,7 +1892,7 @@ impl ChromiumEngine {
     ///
     /// This is the engine's own interface and not [`Engine`]'s: a saved file is a
     /// control-plane action, not a view event, and the renderer seam must not grow a
-    /// method that only one adapter has (README.md, Section 3.1; M6-01).  CEF writes
+    /// method that only one adapter has (README.md, the three planes; M6-01).  CEF writes
     /// the file on its own thread, so the wait pumps the message loop and returns only
     /// when the print callback answers.
     ///
@@ -2332,6 +2385,7 @@ impl Engine for ChromiumEngine {
                     bitmap: None,
                     pointer: anansi_view::Point::ORIGIN,
                     pressed: None,
+                    cursor: Cursor::Default,
                     find: None,
                     accessibility: Accessibility::default(),
                 },
@@ -2392,14 +2446,21 @@ impl Engine for ChromiumEngine {
 
     fn set_view_rect(&mut self, view: ViewId, rect: Rect, scale: Scale) -> Result<(), EngineError> {
         let host = self.host(view)?;
-        {
+        let rescaled = {
             let mut state = self.state.borrow_mut();
             let known = state
                 .views
                 .get_mut(&view)
                 .ok_or(EngineError::NoView { view })?;
+            let rescaled = known.scale.get() != scale;
             known.rect.set(rect);
             known.scale.set(scale);
+            rescaled
+        };
+        if rescaled {
+            // The renderer's device scale factor changed: Chromium must be told so
+            // CSS pixels and the paint buffer stay on the same scale as the pointer.
+            host.notify_screen_info_changed();
         }
         // OSR does not paint until CEF is told the view was resized and asked for
         // an invalidation (ADR-041's spike recorded exactly that).
@@ -2856,7 +2917,7 @@ impl Engine for ChromiumEngine {
                     Some(&mouse),
                     button,
                     i32::from(event.action == PointerAction::Released),
-                    1,
+                    click_count(event),
                 );
             }
         }
@@ -2965,6 +3026,14 @@ impl Engine for ChromiumEngine {
             gesture_pixels(event.delta_y),
         );
         Ok(())
+    }
+
+    fn cursor(&mut self, view: ViewId) -> Option<Cursor> {
+        self.state
+            .borrow()
+            .views
+            .get(&view)
+            .map(|known| known.cursor)
     }
 
     fn drain_events(&mut self, out: &mut Vec<ViewEvent>) -> usize {
@@ -3104,29 +3173,6 @@ fn native_key_code(event: &ViewKeyEvent) -> i32 {
         .map_or(0, |code| i32::try_from(code).unwrap_or(0))
 }
 
-/// One wheel notch, in the pixels CEF's wheel counts.
-///
-/// A notch is 100 pixels: the step Chromium gives a wheel of its own on this platform.
-const NOTCH_PIXELS: i32 = 100;
-
-/// CEF's wheel delta for a wheel turned `notches` times.
-///
-/// CEF's wheel takes pixels and its sign is the screen's, not the page's: a notch down is
-/// a negative Y here, while the contract's positive Y is down (ADR-045).  An e2e run
-/// proved that inversion: a notch down arrived at the page as `deltaY: -1` and scrolled
-/// nothing at the top of a page.
-fn wheel_pixels(notches: i32) -> i32 {
-    -notches * NOTCH_PIXELS
-}
-
-/// CEF's wheel delta for a gesture `points` long.
-///
-/// A gesture is already in logical points and CEF's wheel takes pixels, so only the sign
-/// differs, for the same reason as [`wheel_pixels`] (ADR-045).
-fn gesture_pixels(points: f64) -> i32 {
-    -points.round() as i32
-}
-
 /// CEF's mouse-button flags for the button that is down, when one is.
 fn button_flags(button: Option<PointerButton>) -> u32 {
     match button {
@@ -3147,10 +3193,11 @@ mod tests {
     use anansi_view::KeyEvent;
 
     use super::{
-        NOTCH_PIXELS, PopupAction, TabDisposition, WindowOpenDisposition, button_flags,
-        canonical_origin, gesture_pixels, key_code, media_permission_kinds, modifiers,
-        native_key_code, popup_action, prompt_permission_kinds, wheel_pixels, zoom_level_for,
+        PopupAction, TabDisposition, WindowOpenDisposition, button_flags, canonical_origin,
+        key_code, media_permission_kinds, modifiers, native_key_code, popup_action,
+        prompt_permission_kinds, zoom_level_for,
     };
+    use crate::pointer::{NOTCH_PIXELS, gesture_pixels, wheel_pixels};
 
     #[test]
     fn a_permission_mask_becomes_the_cores_kinds_and_refuses_unknown_bits() {

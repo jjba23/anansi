@@ -4,7 +4,7 @@
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 //! The second engine: WebKit through WebKitGTK 6.0, behind the same contract
-//! Chromium implements (README.md, Section 3.6; task M9-01/M9-02).
+//! Chromium implements (README.md, the engine capability matrix; task M9-01/M9-02).
 //!
 //! This crate is the engine half of a view for WebKit: it implements
 //! [`anansi_view::Engine`] by driving WebKitGTK's `WebKitWebView` and nothing else --
@@ -66,6 +66,10 @@ pub const EXAMPLE_FIND_MATCHES: u32 = 1;
 #[cfg(feature = "webkit-runtime")]
 pub mod a11y;
 pub mod capabilities;
+// Without `webkit-runtime` the adapter is not compiled, so the pointer scripts are
+// exercised by their own tests and nothing else in this build calls them.
+#[cfg_attr(not(feature = "webkit-runtime"), allow(dead_code))]
+mod input;
 
 #[cfg(feature = "webkit-runtime")]
 mod ime;
