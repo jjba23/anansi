@@ -2,7 +2,7 @@
 
 *The infinitely extensible web browser, keyboard-driven, hackable*
 
-<img src="resources/anansi-small.jpeg" alt="anansi" width="200">
+<img src="resources/anansi.jpeg" alt="anansi">
 
 > anansi is the infinitely extensible web browser.
 >
