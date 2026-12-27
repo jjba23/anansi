@@ -1,6 +1,6 @@
 # anansi
 
- *The infinitely extensible web browser, keyboard-driven, mouse-friendly, hackable*
+ *The infinitely extensible web browser 🌐 keyboard-driven, mouse-friendly, hackable*
 
 <img src="resources/anansi.jpeg" alt="anansi">
 
