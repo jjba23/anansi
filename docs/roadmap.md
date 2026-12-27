@@ -21,7 +21,7 @@ The [milestone list](https://github.com/jjba23/anansi/milestones) is the
 progress view.  A tracking issue opens with the goal, the task checklist and
 the exit criteria; each task issue holds its scope and its "done when".
 
-# The active plan (2026-12-18, v1.1.17)
+# The active plan (2026-12-27, v1.1.19)
 
 M9 is closed; the Linux 1.0 blockers in M6/M7/M8 are what stands between this
 tree and 1.0.0.
@@ -54,7 +54,7 @@ criteria are verified; the milestone's release is 1.1.0.
 | Issue | Task | What settling it means |
 | --- | --- | --- |
 | [#4](https://github.com/jjba23/anansi/issues/4) | M6-04: headless `view-frame` | Settled in `v0.54.0`: a real WebKit page is driven through `FrameBackend` by `host/crates/anansi-host/tests/view_frame.rs` (attach, load, the downloaded bitmap's size and the page's own background colour, pointer/key/text through the backend, a resize, and one screencast line per present), run by `maak conformance-webkit` with the same named skip; the scripted double's half is `view-frame/tests/backend.rs` in `maak ci` |
-| [#2](https://github.com/jjba23/anansi/issues/2) + [#28](https://github.com/jjba23/anansi/issues/28) | M6-02: required Chromium conformance gate | The byggsteg runner image carries the toolchain and the pinned CEF distribution; a planted adapter regression fails the job |
+| [#2](https://github.com/jjba23/anansi/issues/2) + [#28](https://github.com/jjba23/anansi/issues/28) | M6-02: required Chromium conformance gate | The byggsteg runner image carries the toolchain and the pinned CEF distribution; a planted adapter regression fails the job.  The tree's half is done: `v1.1.19` made `.github/workflows/ci.yml` a valid workflow again (`continue-on-error` on a job that calls a reusable workflow had failed every run in zero seconds with no jobs since `v1.1.8`), so the jobs exist again and what is left is the image |
 | [#10](https://github.com/jjba23/anansi/issues/10) | M7-03: accessibility | Settled in `v1.1.8` (ADR-081): Chromium's page tree comes from CEF's windowless accessibility handler (the `m7_03` real-browser check requires a heading, a link and a button by role and name), the engine capability matrix's accessibility row and `--capabilities` are `yes`, and the chrome's smoke test walks the accessibility bus the way a screen reader does (a named skip without one) |
 | [#11](https://github.com/jjba23/anansi/issues/11) | M7-04: IME, scaling, monitors, bidi | Settled (ADR-084): two-pass composition in a page (the host sends the core's claimed chords with every window state; the window's `GtkIMMulticontext` sees only unclaimed keys and WebKit draws the pre-edit and inserts the commit through a page-owned `WebKitInputMethodContext`), the window reports its surface's scale and monitors (`display <json>`) so pages render at device pixels, the monitor model, and `resources/fixtures/bidi.html` |
 | [#42](https://github.com/jjba23/anansi/issues/42) | M7-06: security follow-ups | Settled in `v0.54.0` (ADR-079): the socket reads `SO_PEERCRED` through `anansi-platform` and refuses a peer from another user before the hello (R-2); a mode's capabilities are the closed five, a prompt on first enable and a session grant `describe-mode` prints (R-3); the configuration language is a positive allow-list and its evaluation has a wall-clock bound (R-1). R-4's client-wire half is tracked in #22 (M13); module-level capability enforcement stays a later decision |
@@ -91,6 +91,22 @@ evidence.  Beside it `anansi-host` names one feature preset per engine --
 `build-webkit`, `build-servo` and `build-all-engines` tasks; the default build
 and the gate still carry no engine.  What is still M12's is the next slice:
 multiprocess, devtools, native find and the other gaps ADR-082 names.
+
+## Settled in v1.1.19: the page comes to the keyboard, and the workflow is a workflow again
+
+ADR-094 makes what a page shows reachable from the keyboard: `(anansi hint)` owns
+the label alphabet (702 labels), the hints and headings records, the page scripts
+and the parsers; `hint` labels every visible link, button and form control and
+follows the label you type, `hint-new-tab` does the same over the links alone and
+opens one in a new tab, and `jump-heading` offers the page's headings and scrolls
+to the chosen one.  The labels are painted by the page, the prompt's close removes
+them, and a page that changed answers `stale` rather than being clicked.
+`describe-bindings` prints the grammar in force, and `tab-reopen` (`C-x t u`)
+pops the twenty-deep reopen stack `tab-close` fills -- M2-08's first slice.
+`.github/workflows/ci.yml` is a valid workflow again: `continue-on-error` is not
+legal on a job that calls a reusable workflow and had failed every run in zero
+seconds with no jobs since v1.1.8, so the Servo job is opt-in through the
+repository variable `ANANSI_SERVO_CI`.
 
 ## Settled in v1.1.17: the README shows the film, and the chapters lose their numbers
 
@@ -248,6 +264,7 @@ control rather than a renderer; its first slice is `v1.1.9`'s).
 
 | Tag | What it is | Installable |
 | --- | --- | --- |
+| `1.1.19` | the page comes to the keyboard (ADR-094): `hint` / `hint-new-tab` / `jump-heading` read the focused page with one `view.command` `evaluate` and offer its links, controls and headings as prompt rows (`C-c h` / `C-c n` / `C-c j` in emacs, `M-l` in cua, `f` / `F` in vi), `describe-bindings` (`C-h b`) prints the composed grammar, `tab-reopen` (`C-x t u`) pops a twenty-deep reopen stack; the CI workflow parses again after failing in zero seconds since v1.1.8, because `continue-on-error` is not legal on a job that calls a reusable workflow and the Servo job is now opt-in via `ANANSI_SERVO_CI` | yes |
 | `1.1.17` | the README shows the film again and the docs lose their numbering: the figure is `[![the short film](resources/anansi-demo.gif)](resources/anansi-demo.mp4)` because GitHub strips a raw `<video>` (ADR-089's update); ADR-092 drops the 46 numbered headings of design, architecture, core, host, quality and repository and rewrites every "Section N.M" citation in the tree -- chapters, ADRs, README, docstrings, comments, `protocol/schema.json`, `maak.scm` -- to the heading's name, with "Section 11/16/18" mapped to the roadmap, the guile-safe rules and the sibling rules; `scripts/docs-consistency.scm` loses its numbered-heading reader and the "Section N.M has no numbered heading" finding, the fixture tests drop the matching case, and a generated layout path (`reports/`, `target/`) matches with or without its trailing slash and `maak unit` makes `reports/` when it is missing, so the gate passes on a fresh clone (with a fixture test that removes `reports/`) | yes |
 | `1.1.16` | every document is Markdown (ADR-091): the chapters under `docs/`, the ADR index (`docs/adr/README.md`), the fixture and golden notes, the sibling pins and the generated API reference (`docs/api.md`) are `.md` and no `.org` file is tracked; link descriptions that were file names (`manual.org`, `design.org`, ...) are the document's title ("the manual", "the design"); `scripts/docs-consistency.scm` reads Markdown links and images, the layout block's fence and pipe tables only, `scripts/docs-gate.scm` generates Markdown, `scripts/release.scm` reads `docs/release-notes.md` with the heading shift and no Org pass, and the docs-consistency fixture tests are written in Markdown (with a broken-image case) | yes |
 | `1.1.15` | the film shows the chrome, faster, and the README is Markdown (ADR-090's update): `scripts/demo-gif.scm` grows from 29 scenes to 40 (the short cut from 13 to 19) with the tab strip walked page by page (motion), a tab through M-x's `tab-new`, `M-x ui-preset` with `emacs-vertical` and `chrome-glass`, the frosted glass at 50% over a live page and the same pointer menu opaque, `C-x 3` and the windmove chords walking three panes (motion); holds are shorter and the long cut's extra is 0.3 s, so forty scenes fit about seventy-five seconds; the film waits for a prompt's snapshot to show the rows a typed line names and types a mis-typed line again (the find scene had filmed "Lpsi"), the features `preset`, `glass` and `vertical` join `maak doc-gifs` (fifteen clips, embedded in the manual), and `README.org` becomes `README.md` with `scripts/docs-consistency.scm` checking Markdown links | yes |

@@ -311,10 +311,13 @@ again.  The idle policy is core-owned: the event loop wakes every second and
 suspends hidden, unpinned, live tabs past `ANANSI_TAB_UNLOAD_IDLE` seconds
 (1800 by default, `off` disables), marking them unloaded in one strip snapshot.
 The first tick only sets each tab's baseline, so a freshly started session
-evicts nothing.  Not yet built from the design below: groups and group commands,
-`tab-switch`, rename, reopen, detach, collapse, `tab-strip-position`, the
-per-workspace cap, favicons and the vertical strip layouts.  Closing a tab with
-children or the last tab is refused by name until M2-08's close/reopen stack
+evicts nothing.  `v1.1.19` adds the reopen stack's first slice (ADR-094): a
+close pushes the tab's address, its parent's id and its pin onto a twenty-deep
+stack, and `tab-reopen` (`C-x t u`) pops it into a new tab under that parent.
+Not yet built from the design below: groups and group commands, `tab-switch`,
+rename, a subtree's close and reopen, detach, collapse, `tab-strip-position`,
+the per-workspace cap, favicons and the vertical strip layouts.  Closing a tab
+with children or the last tab is refused by name until M2-08's subtree close
 exists, and `tab-move` moves among siblings by a whole-number offset rather than
 re-parenting.
 

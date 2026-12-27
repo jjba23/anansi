@@ -797,6 +797,19 @@ so the prompt's order does not move; a new name is appended.  The answer is the
 preset.  This is what a mode file calls to offer a preset of its own, and what
 `make-session' calls to install the presets the core ships.
 
+## `describe-bindings`
+
+List every binding of the focused buffer's grammar in the echo area.
+
+This is the `describe-bindings` command: the cheat sheet for the grammar
+that is actually in force -- the session's key scheme with the focused buffer's
+enabled modes composed over it, in the engine mode the keyboard is in -- one line
+per key sequence, in the keymap's own order, with the command each one runs.  The
+first line names the scheme and the mode and counts the bindings.  It reads the
+same composed keymap `C-h k' reads and the host routes with, so what it prints is
+what a key does; `C-h k` answers for one sequence and this answers for all of
+them.  The rows are left in the echo area and returned.
+
 ## `describe-command`
 
 Return a description of the command `registry` holds as `name`.
@@ -1288,6 +1301,41 @@ top pane and then the bottom one, and a frame split right lists the left pane an
 then the right one.  Nested splits flatten in the same pass, which is what makes
 the order stable however deeply the frame is split.
 
+## `hint`
+
+Label every link, button and field the focused page shows and follow the one you pick.
+
+This is the `hint` command -- the keyboard answer to "which link is that?".
+It evaluates one script in the page that paints a short label (a, b, ..., then aa,
+ab, ...) over each visible link, button, form control, `summary` and ARIA
+link or button, then opens a prompt with one row per label: the title is the
+label itself, the detail is the words the element shows, the annotation names the
+kind and the site, and the preview is the address a link would open.  Typing the
+label narrows the prompt to that row, so the whole gesture is pressing the key,
+reading the label off the page, typing it and pressing Return.  The chosen row
+clicks the element through one more script -- a link follows, a button presses, a
+field takes the caret -- and says which hint it followed.  A page that changed
+since the labels were painted is refused by name as stale rather than acted on.
+The labels are removed when the prompt closes, whichever way it closes: Return,
+`ESC`, or another prompt replacing it.  A page with nothing to hint says so
+and opens no prompt, and a host that cannot evaluate a script refuses by name.
+
+```
+(hint session)
+```
+
+## `hint-new-tab`
+
+Label the focused page's links and open the one you pick in a new tab.
+
+This is the `hint-new-tab` command: the same labels and the same prompt as
+`hint`, over the links alone -- a button or a field has no address to open in
+a tab -- and the chosen row opens its address through `tab-new`, so the new
+tab is a child of this one by the session's `open-new-tab-policy`.  The
+labels are removed before the tab opens, because the page they were painted on is
+no longer the one the person is looking at.  A page with no links says so and
+opens no prompt.
+
 ## `history-node`
 
 Return `history`'s node `id`, or `#f`.
@@ -1439,6 +1487,21 @@ Show the *Jobs* buffer: every job this session has watched, and how it ended.
 This is the `jobs` command.  The page is built from the registry with the same rows
 the echo area gets, so the buffer and the message cannot disagree, and it is a buffer
 of its own so a person can keep it beside the page they are reading.
+
+## `jump-heading`
+
+List the focused page's headings and scroll to the one you pick.
+
+This is the `jump-heading` command, nyxt's `jump-to-heading`: the
+focused page's `h1` through `h6` and ARIA headings that are showing, in
+document order, as one prompt.  Each row's title is the heading's words, its detail
+is the level (`h2`), and its annotation is as many `#` as the level --
+so a long article reads as its outline and a deep section is visible at a glance.
+The prompt is orderless like every other one, so typing two words finds a section
+whose title holds them in any order.  Choosing a row scrolls that heading to the
+top of the page with `scrollIntoView` through one more script; the page keeps
+its own scroll position until a row is chosen, and `ESC` leaves it alone.  A
+page with no heading says so and opens no prompt.
 
 ## `keepassxc-entry-path`
 
@@ -3661,6 +3724,20 @@ Return `#t` when `tab` is pinned to the front of the strip.
 ## `tab-previous`
 
 Make the previous tab in strip order active and return it, wrapping.
+
+## `tab-reopen`
+
+Reopen the tab `tab-close' closed most recently and make it the active tab.
+
+This is the `tab-reopen` command: closing is undoable because `tab-close'
+pushes the closed tab's address, the tab it hung from and whether it was pinned
+onto the session's reopen stack (twenty deep), and this command pops the newest
+entry and opens it again as a tab of its own -- a fresh buffer, a fresh view and
+a fresh load of the page, so a page that changed while the tab was closed shows
+what it is now.  The reopened tab hangs from the tab it hung from, or is a root
+when that tab was one or has been closed since, and a pinned root is pinned again.
+A session whose reopen stack is empty -- nothing was closed, or every closed tab
+was reopened -- refuses by name rather than opening the start page.
 
 ## `tab-title`
 

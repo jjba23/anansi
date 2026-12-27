@@ -45,18 +45,20 @@ Click it for the long film: all forty scenes, 77 s, H.264 at 1280x1080.*
 🧪 **Experimental.** anansi is already a browser to live in: two real engines
 behind one contract, a Guile core that owns the browser state and reloads from
 source while the window stays up, and a Rust host that owns the platform. The
-last tag is `v1.1.18`; the [release notes](docs/release-notes.md) say what each
+last tag is `v1.1.19`; the [release notes](docs/release-notes.md) say what each
 tag added and the [roadmap](docs/roadmap.md) says what is next. No tag promises
 a stable API yet.
 
 ### What works today
 
-- **Browse**: tabs (child tabs, pinning, idle unloading), split panes, the visit
-  tree, history, bookmarks in `lenkesamler`'s formats, sessions, and a page-tree
-  export.
+- **Browse**: tabs (child tabs, pinning, idle unloading, and `tab-reopen` so a
+  close is undoable), split panes, the visit tree, history, bookmarks in
+  `lenkesamler`'s formats, sessions, and a page-tree export.
 - **From the keyboard**: emacs-style keys by default, `M-x` with completion and
-  prompt arguments, a which-key panel under a held prefix, `C-x 8` character and
-  emoji pickers, and `describe-` commands that answer from the live browser.
+  prompt arguments, a which-key panel under a held prefix, nyxt-style element
+  hints (`hint`, `hint-new-tab`) and the page's outline (`jump-heading`), `C-x 8`
+  character and emoji pickers, and `describe-` commands -- `describe-bindings`
+  among them -- that answer from the live browser.
 - **Hack it live**: modes are Guile files -- reader, small-web, user-css,
   blocklist, dark, force-https, zoom -- the core reloads from source without the
   window disappearing, and `M-x reload-config` applies an edit to `config.scm` at

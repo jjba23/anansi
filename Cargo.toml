@@ -21,6 +21,14 @@ members = ["host/crates/*"]
 # The version of this checkout, and the only one: the git tag says it too, and a
 # test compares the two rather than keeping a second copy.  The tree is still
 # experimenting, so every number here but 1.0.0 is an experimental snapshot --
+# 1.1.19 makes the page keyboard-reachable (ADR-094): `hint` labels every link,
+# button and field a page shows and follows the one you pick, `hint-new-tab` opens
+# a labelled link in a new tab, `jump-heading` offers the page's outline and scrolls
+# to the heading you choose, `describe-bindings` prints the grammar in force, and
+# `tab-reopen` brings back the tab a close took away.  The CI workflow is a valid
+# workflow again: `continue-on-error` is not legal on a job that calls a reusable
+# workflow, so the Servo job is opt-in through ANANSI_SERVO_CI.
+#
 # 1.1.18 makes the pointer land on the pixel it points at in every adapter
 # (ADR-093): CEF reports its view rectangle in DIPs with the display's device
 # scale factor, so its mouse events no longer arrive at half the position on a
@@ -339,7 +347,7 @@ members = ["host/crates/*"]
 # view has its own request context and proxy, and block, upgrade and redirect
 # rules are applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-version = "1.1.18"
+version = "1.1.19"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

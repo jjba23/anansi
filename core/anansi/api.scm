@@ -452,6 +452,16 @@
                insert-char
                insert-emoji
                context-menu
+               ;; ADR-094: the page's own elements as rows -- element hints
+               ;; (`hint', `hint-new-tab'), the page's outline (`jump-heading')
+               ;; and the cheat sheet of the grammar in force
+               ;; (`describe-bindings').  The scripts, labels and parsers behind
+               ;; them stay `(anansi hint)'s and internal: what a user runs is
+               ;; the command.
+               hint
+               hint-new-tab
+               jump-heading
+               describe-bindings
                execute-extended-command
                reload
                stop
@@ -466,6 +476,7 @@
                tab-move
                tab-pin
                tab-unload
+               tab-reopen
                tab?
                tab-id
                tab-parent
@@ -705,7 +716,7 @@
 ;;          the command and nothing else.
 
 (define %version
-  "1.1.18")
+  "1.1.19")
 
 (define (anansi-version)
   "Return the version of this checkout as a string.

@@ -137,6 +137,7 @@
   #:use-module (anansi privacy)
   #:use-module (anansi password)
   #:use-module (anansi proxy)
+  #:use-module (anansi hint)
   #:use-module ((anansi engines) #:select (engine-name?))
   #:use-module ((anansi failures)
                 #:select (ipc-error?
@@ -154,7 +155,7 @@
   #:use-module ((anansi hook)
                 #:select (make-hook-registry dispatch-hook!))
   #:use-module ((anansi keys)
-                #:select (key-scheme key-schemes keymap-bindings
+                #:select (key-scheme key-schemes keymap-bindings keymap-name
                                      keymap-snapshot describe-key))
   #:use-module ((config key-specs) #:select (key-spec-ref key-spec-default))
   #:use-module ((anansi config)
@@ -397,6 +398,11 @@
             insert-emoji
             context-menu
             context-menu-for-view
+            hint
+            hint-new-tab
+            jump-heading
+            tab-reopen
+            describe-bindings
             execute-extended-command
             reload
             stop
@@ -647,7 +653,11 @@
                  ;; the page a denial, because the engine is holding its callback
                  ;; and a prompt that vanished without an answer would leave the
                  ;; page waiting forever (M6-01c).
-                 pending-permission)
+                 pending-permission
+                 ;; The hint prompt that painted labels in the page, or `#f`,
+                 ;; and the stack of tabs a close took out of the workspace, as
+                 ;; the values `tab-reopen' brings back (ADR-094).
+                 hint-prompt closed-tabs)
   %session?
   (request %session-request)
   (close %session-close)
@@ -785,7 +795,17 @@
   ;; the record field.
   (split-buffer %session-split-buffer %set-session-split-buffer!)
   ;; The page's permission prompt waiting for an answer, or `#f` (M6-01c).
-  (pending-permission %session-pending-permission %set-session-pending-permission!))
+  (pending-permission %session-pending-permission %set-session-pending-permission!)
+  ;; The prompt `hint` opened, or `#f`.  A hint prompt is recognised by identity,
+  ;; as the find prompt is: the labels it painted in the page belong to it, and
+  ;; closing it -- by Return, by ESC, or by another prompt replacing it -- is what
+  ;; removes them.  A session that never hinted answers `#f`.
+  (hint-prompt %session-hint-prompt %set-session-hint-prompt!)
+  ;; The tabs `tab-close' closed, newest first, as the values `tab-reopen' brings
+  ;; back: the address the tab showed, the id of the tab it hung from and whether
+  ;; it was pinned.  Closing is undoable because this stack exists: without it a
+  ;; closed tab's page was gone the moment its views were destroyed.
+  (closed-tabs %session-closed-tabs %set-session-closed-tabs!))
 
 ;; What each capability of a session is called with, in the words of the refusal
 ;; a caller that handed over something that is not a procedure reads.  A table
@@ -1070,7 +1090,11 @@ is reachable through `session-workspace' and the policy through
                                  ui-presets
                                  split-buffer
                                  ;; No page permission prompt is waiting yet.
-                                 #f)))
+                                 #f
+                                 ;; No hint prompt is open and no tab has been
+                                 ;; closed: the label alphabet and the reopen
+                                 ;; stack both start empty.
+                                 #f '())))
     (set-buffer-page! buffer 'start (start-page-url))
     (register-built-in-commands! session)
     ;; A program installs the modes it ships here (M3-08): the installer is
@@ -2246,6 +2270,239 @@ are refused by name.
        (lambda (query) (map (lambda (credential)
                               (password-row credential (lambda (row) #t)))
                             credentials))))))
+
+;; ====== Element hints and headings (ADR-094) ======
+;;
+;; Nyxt's answer to "which link is that?": press one key, every link, button and
+;; field the page is showing gets a short label drawn over it, and typing the
+;; label follows it.  The page is asked for its elements with one `evaluate'
+;; script (`(anansi hint)` owns the scripts, the label alphabet and the parsers),
+;; the answers become ordinary prompt rows, and a chosen row runs one script that
+;; clicks the element -- or, for `hint-new-tab', opens a link's address in a tab
+;; of its own.  The labels are cleared when the prompt closes, whichever way it
+;; closes, because a label that outlived its prompt would name an element no
+;; command is waiting for.
+
+;; One page query that answers JSON: the script is evaluated in VIEW and the text
+;; it answers is handed to PARSE.  A refusal from the module that wrote the script
+;; -- `hint-error', the way `(anansi password)' raises `password-error' -- becomes
+;; the command's own refusal, so a page that answered something the core cannot
+;; read is a sentence in the echo area and not a dead core.
+(define (session-page-json session procedure view script parse purpose)
+  (let ((text (session-evaluate! session procedure view script #:purpose purpose)))
+    (catch 'hint-error
+           (lambda () (parse text))
+           (lambda (key subroutine message arguments data)
+             (apply refuse-command subroutine message arguments)))))
+
+;; The hints the page in the focused view is showing, in document order.
+(define (session-hints session procedure)
+  (session-page-json session procedure
+                     (session-page-view session procedure)
+                     (hint-collect-script)
+                     parse-hints
+                     "hint"))
+
+;; The headings the page in the focused view shows, in document order.
+(define (session-headings session procedure)
+  (session-page-json session procedure
+                     (session-page-view session procedure)
+                     (heading-collect-script)
+                     parse-headings
+                     "heading"))
+
+;; Remove the labels a hint prompt painted in the page and forget the prompt.
+;; The clear script is best-effort by design: the prompt may close because the
+;; page navigated, because the view was destroyed or because the host went away,
+;; and a command that closed its prompt must not fail over a box that is already
+;; gone.  The session's `hint-prompt' field is cleared whatever the page answers.
+(define (session-clear-hints! session)
+  (let ((window (session-window session)))
+    (when (and window (window-view window))
+      (catch #t
+             (lambda ()
+               (session-evaluate! session 'hint (window-view window)
+                                  (hint-clear-script)
+                                  #:purpose "hint"))
+             (lambda (key . arguments) #f)))
+    (values)))
+
+(define (session-hint-prompt-closed! session prompt)
+  (when (and prompt (eq? prompt (%session-hint-prompt session)))
+    (%set-session-hint-prompt! session #f)
+    (session-clear-hints! session))
+  session)
+
+;; One hint as a prompt row.  The row's title is the label the page drew, so
+;; typing the label narrows the prompt to that one row and Return follows it; the
+;; detail is the words the element shows, the annotation says what kind of element
+;; it is and which site a link goes to, and the preview is the URL a link would
+;; open.  The id is built from the label, so a refresh that reorders the rows
+;; cannot make a click act on a different element.
+(define (hint-choice-row session procedure view follow)
+  (let ((label (hint-label-of follow))
+        (kind (hint-kind follow))
+        (text (hint-text follow))
+        (url (hint-url follow)))
+    (make-prompt-row
+     #:id (format #f "hint-~a" label)
+     #:title label
+     #:detail (if (string-null? text) (symbol->string kind) text)
+     #:annotation (marginalia-join
+                   (list (symbol->string kind)
+                         (and url (marginalia-domain url))))
+     #:preview (or url text)
+     ;; The action evaluates the follow script in the view the labels were painted
+     ;; in -- not in whatever is focused when Return arrives, which a pane change
+     ;; could have moved.
+     #:action (lambda (row)
+                (let ((outcome (session-evaluate! session procedure view
+                                                  (hint-follow-script label)
+                                                  #:purpose "hint")))
+                  (if (equal? outcome "followed")
+                    (session-say! session (format #f "followed hint ~a" label))
+                    (session-say! session
+                                  (format #f
+                                          "hint ~a is stale: the page changed under the labels"
+                                          label))))))))
+
+;; The rows of a hint prompt: one per hint the page offered.  A source never
+;; filters here -- the prompt's own orderless matcher searches the label, the
+;; words and the annotation, which is what makes typing a label pick its row.
+(define (hint-choice-rows session procedure view hints)
+  (map (lambda (follow) (hint-choice-row session procedure view follow)) hints))
+
+(define (hint session)
+  "Label every link, button and field the focused page shows and follow the one you pick.
+
+This is the @code{hint} command -- the keyboard answer to \"which link is that?\".
+It evaluates one script in the page that paints a short label (a, b, ..., then aa,
+ab, ...) over each visible link, button, form control, @code{summary} and ARIA
+link or button, then opens a prompt with one row per label: the title is the
+label itself, the detail is the words the element shows, the annotation names the
+kind and the site, and the preview is the address a link would open.  Typing the
+label narrows the prompt to that row, so the whole gesture is pressing the key,
+reading the label off the page, typing it and pressing Return.  The chosen row
+clicks the element through one more script -- a link follows, a button presses, a
+field takes the caret -- and says which hint it followed.  A page that changed
+since the labels were painted is refused by name as stale rather than acted on.
+The labels are removed when the prompt closes, whichever way it closes: Return,
+@code{ESC}, or another prompt replacing it.  A page with nothing to hint says so
+and opens no prompt, and a host that cannot evaluate a script refuses by name.
+
+@example
+(hint session)
+@end example"
+  (let* ((view (session-page-view session 'hint))
+         (hints (session-hints session 'hint)))
+    (if (null? hints)
+      (begin
+        (session-say! session
+                      "the page has nothing to hint: no link, button or field is showing")
+        '())
+      (let ((prompt (make-prompt #:title "Hints" #:limit 10)))
+        (prompt-add-source! prompt 'hint
+                            (lambda (query deliver)
+                              (hint-choice-rows session 'hint view hints)))
+        (prompt-refresh! prompt)
+        ;; The prompt is shown first and recorded second: showing it closes the
+        ;; prompt it replaces, and a hint prompt being replaced has to still be
+        ;; the recorded one when that close runs, or its labels would stay in the
+        ;; page.
+        (session-show-prompt! session prompt)
+        (%set-session-hint-prompt! session prompt)
+        prompt))))
+
+(define (hint-new-tab session)
+  "Label the focused page's links and open the one you pick in a new tab.
+
+This is the @code{hint-new-tab} command: the same labels and the same prompt as
+@code{hint}, over the links alone -- a button or a field has no address to open in
+a tab -- and the chosen row opens its address through @code{tab-new}, so the new
+tab is a child of this one by the session's @code{open-new-tab-policy}.  The
+labels are removed before the tab opens, because the page they were painted on is
+no longer the one the person is looking at.  A page with no links says so and
+opens no prompt."
+  (let* ((links (filter hint-link? (session-hints session 'hint-new-tab))))
+    (if (null? links)
+      (begin
+        (session-say! session "the page has no link to open in a new tab")
+        '())
+      (let ((prompt (make-prompt #:title "Hints (new tab)" #:limit 10)))
+        (prompt-add-source!
+         prompt 'hint
+         (lambda (query deliver)
+           (map (lambda (follow)
+                  (let ((label (hint-label-of follow))
+                        (text (hint-text follow))
+                        (url (hint-url follow)))
+                    (make-prompt-row
+                     #:id (format #f "hint-~a" label)
+                     #:title label
+                     #:detail (if (string-null? text) url text)
+                     #:annotation (marginalia-join
+                                   (list "link" (marginalia-domain url)))
+                     #:preview url
+                     #:action (lambda (row)
+                                (session-clear-hints! session)
+                                (tab-new session url)))))
+                links)))
+        (prompt-refresh! prompt)
+        (session-show-prompt! session prompt)
+        (%set-session-hint-prompt! session prompt)
+        prompt))))
+
+;; One heading of the page as a prompt row.  The title is the heading's words, the
+;; detail says which level it is, and choosing it scrolls it to the top of the
+;; page through the script the collect script's index names.
+(define (heading-choice-row session view index heading)
+  (let ((level (heading-level heading)))
+    (make-prompt-row
+     #:id (format #f "heading-~a" index)
+     #:title (heading-text heading)
+     #:detail (format #f "h~a" level)
+     #:annotation (make-string level #\#)
+     #:action (lambda (row)
+                (let ((outcome (session-evaluate! session 'jump-heading view
+                                                  (heading-scroll-script index)
+                                                  #:purpose "heading")))
+                  (if (equal? outcome "scrolled")
+                    (session-say! session
+                                  (format #f "scrolled to ~a" (heading-text heading)))
+                    (session-say! session
+                                  "the page changed since the headings were read")))))))
+
+(define (jump-heading session)
+  "List the focused page's headings and scroll to the one you pick.
+
+This is the @code{jump-heading} command, nyxt's @code{jump-to-heading}: the
+focused page's @code{h1} through @code{h6} and ARIA headings that are showing, in
+document order, as one prompt.  Each row's title is the heading's words, its detail
+is the level (@code{h2}), and its annotation is as many @code{#} as the level --
+so a long article reads as its outline and a deep section is visible at a glance.
+The prompt is orderless like every other one, so typing two words finds a section
+whose title holds them in any order.  Choosing a row scrolls that heading to the
+top of the page with @code{scrollIntoView} through one more script; the page keeps
+its own scroll position until a row is chosen, and @code{ESC} leaves it alone.  A
+page with no heading says so and opens no prompt."
+  (let* ((view (session-page-view session 'jump-heading))
+         (headings (session-headings session 'jump-heading)))
+    (if (null? headings)
+      (begin
+        (session-say! session "the page has no heading to jump to")
+        '())
+      (let ((numbered (let loop ((rest headings) (index 0) (kept '()))
+                        (if (null? rest)
+                          (reverse kept)
+                          (loop (cdr rest) (+ index 1)
+                                (cons (cons index (car rest)) kept))))))
+        (show-command-prompt!
+         session "Headings" 'heading
+         (lambda (query)
+           (map (lambda (entry)
+                  (heading-choice-row session view (car entry) (cdr entry)))
+                numbered))
+         #:limit 20)))))
 
 ;; ====== Proxy contexts (M5-04) ======
 
@@ -4078,6 +4335,25 @@ area; a page with no focused editable field refuses by name."
                     "Open the context menu for the focused page."
                     context-menu
                     #:interactive '())
+    ;; Element hints and the page's outline (ADR-094).  Each takes no argument:
+    ;; the page supplies the rows, so `M-x' reaches every one of them.
+    (define-command registry 'hint '()
+                    "Label the page's links, buttons and fields and follow the one you pick."
+                    hint
+                    #:interactive '())
+    (define-command registry 'hint-new-tab '()
+                    "Label the focused page's links and open the one you pick in a new tab."
+                    hint-new-tab
+                    #:interactive '())
+    (define-command registry 'jump-heading '()
+                    "List the focused page's headings and scroll to the one you pick."
+                    jump-heading
+                    #:interactive '())
+    ;; The cheat sheet: every binding the focused buffer's grammar has.
+    (define-command registry 'describe-bindings '()
+                    "List every key binding of the focused buffer's grammar in the echo area."
+                    describe-bindings
+                    #:interactive '())
     (define-command registry 'reload '()
                     "Load the focused window's URL again, replacing the page it shows."
                     reload
@@ -4285,6 +4561,10 @@ area; a page with no focused editable field refuses by name."
     (define-command registry 'tab-unload '()
                     "Release the active tab's views, keeping its page and layout."
                     tab-unload
+                    #:interactive '())
+    (define-command registry 'tab-reopen '()
+                    "Reopen the tab closed most recently and make it the active tab."
+                    tab-reopen
                     #:interactive '())
     (define-command registry 'zoom '(factor)
                     "Zoom the focused page, where 1.0 is the page's own size."
@@ -6687,6 +6967,47 @@ rather than swallowed."
                         'key
                         (lambda (query) (describe-key-choice-rows session query))))
 
+;; The whole grammar of a session as the text `describe-bindings' leaves in the
+;; echo area: one line per binding, in key-sequence order, with the command it
+;; runs.  A sequence and the command are the same pair the compiled snapshot
+;; carries, so a report cannot name a binding the host would not route.  The first
+;; row says which scheme and which engine mode the grammar is, because a browser
+;; has one grammar at a time and a list without its name is a puzzle.
+(define (session-bindings-text session)
+  (let* ((keymap (session-keymap session))
+         (bindings (keymap-bindings keymap)))
+    (string-append
+     (format #f "the ~a grammar in ~a mode, ~a bindings~%~%"
+             (keymap-name keymap)
+             (%session-key-mode session)
+             (length bindings))
+     (string-join
+      (map (lambda (entry)
+             ;; The sequence is padded so the command names line up and a person
+             ;; reads the list as a table, which is what a cheat sheet is.
+             (format #f "  ~a  ~a"
+                     (string-pad-right (car entry) 16)
+                     (cdr entry)))
+           bindings)
+      "\n")
+     "\n")))
+
+(define (describe-bindings session)
+  "List every binding of the focused buffer's grammar in the echo area.
+
+This is the @code{describe-bindings} command: the cheat sheet for the grammar
+that is actually in force -- the session's key scheme with the focused buffer's
+enabled modes composed over it, in the engine mode the keyboard is in -- one line
+per key sequence, in the keymap's own order, with the command each one runs.  The
+first line names the scheme and the mode and counts the bindings.  It reads the
+same composed keymap `C-h k' reads and the host routes with, so what it prints is
+what a key does; @code{C-h k} answers for one sequence and this answers for all of
+them.  The rows are left in the echo area and returned."
+  (let* ((text (session-bindings-text session))
+         (rows (text->rows text)))
+    (%set-session-echo! session (append (%session-echo session) rows))
+    rows))
+
 (define (session-keymap-snapshot session)
   "Return the compiled snapshot of @var{session}'s active grammar.
 
@@ -7175,7 +7496,9 @@ sends nothing, which is what a headless test needs."
         (%set-session-find-forward! session #t))
       (when (eq? replaced (%session-input-prompt session))
         (%set-session-input-prompt! session #f)
-        (%set-session-input-action! session #f))))
+        (%set-session-input-action! session #f))
+      (when (eq? replaced (%session-hint-prompt session))
+        (session-hint-prompt-closed! session replaced))))
   (%set-session-prompt-buffer! session buffer)
   (%set-session-prompt-sent! session #f)
   (publish-prompt! session))
@@ -7217,7 +7540,11 @@ it."
         (%set-session-find-forward! session #t))
       (when (eq? buffer (%session-input-prompt session))
         (%set-session-input-prompt! session #f)
-        (%set-session-input-action! session #f))))
+        (%set-session-input-action! session #f))
+      ;; A hint prompt that closes -- by ESC, by a command, or because another
+      ;; prompt replaced it -- takes its labels out of the page with it.
+      (when (eq? buffer (%session-hint-prompt session))
+        (session-hint-prompt-closed! session buffer))))
   session)
 
 ;; The rectangle WINDOW occupies in the session's frame, as the list
@@ -9564,16 +9891,23 @@ policy answers @code{'()} and reads nothing."
 ;; navigation is sent: a host that refuses `view.create` leaves the workspace
 ;; with no new tab, and a navigation that is refused removes the tab and destroys
 ;; its view rather than leaving an empty slot nobody asked for.
-(define* (open-new-tab! session from url #:key (foreground? #t) (command 'tab-new))
+(define* (open-new-tab! session from url #:key (foreground? #t) (command 'tab-new)
+                        (parent 'policy))
   (unless (and (string? url) (> (string-length url) 0))
     (refuse-command command "~a needs a URL to open, not ~s" command url))
   ;; Resolve the policy before the capability and before minting anything: a
   ;; refused `window' (or an unknown policy) is the command's own rule and must
   ;; win over "this core cannot talk to the host", and it must not consume a
-  ;; buffer id (or a frame).
-  (let ((parent (tab-parent-for-policy session from
-                                       (%session-open-new-tab-policy session)
-                                       command)))
+  ;; buffer id (or a frame).  A caller that names the parent itself -- the reopen
+  ;; stack does, because a reopened tab hangs from the tab it hung from -- skips
+  ;; the policy: the policy answers where a *new* tab goes, and this one already
+  ;; has a place it came from.  `#f` is a parent nobody named: a root tab, which
+  ;; is what a reopened root and a reopened orphan are.
+  (let ((chosen (if (eq? parent 'policy)
+                  (tab-parent-for-policy session from
+                                         (%session-open-new-tab-policy session)
+                                         command)
+                  parent)))
     (require-send session 'command-error command %view-show)
     (let* ((workspace (%session-workspace session))
            (buffer (new-buffer! session))
@@ -9584,7 +9918,7 @@ policy answers @code{'()} and reads nothing."
       (set-frame-size! frame (car size) (cdr size))
       (set-window-view! window view)
       (let ((tab (workspace-add! workspace
-                                 (and parent (tab-id parent))
+                                 (and chosen (tab-id chosen))
                                  frame)))
         (catch #t
                (lambda ()
@@ -9660,6 +9994,67 @@ which is what a tab switch must never destroy.  The tab is returned."
       (apply throw (car cleanup-failure) (cdr cleanup-failure)))
     (values)))
 
+;; How many closed tabs the reopen stack remembers.  A depth rather than an
+;; unbounded list because a browser is a long-lived process and a stack nobody can
+;; reach the bottom of is a leak with a name; twenty is deeper than the "oops, I
+;; closed the wrong tab" a person actually makes.
+(define %reopen-stack-depth 20)
+
+;; Remember a tab that is about to be closed, as the value `tab-reopen' brings
+;; back: the address it showed, the id of the tab it hung from and whether it was
+;; pinned.  The title is deliberately not kept -- the reopened tab loads the page
+;; again and the engine reports the title of what it actually loaded, which is the
+;; truth about the new visit and not a memory of the old one.
+(define (note-closed-tab! session tab)
+  (let* ((window (frame-focus (tab-frame tab)))
+         (buffer (and window (window-buffer window)))
+         (url (and buffer (buffer-url buffer)))
+         (entry (list (cons 'url (or url (start-page-address)))
+                      (cons 'parent (tab-parent tab))
+                      (cons 'pinned (tab-pinned? tab)))))
+    (let ((old (%session-closed-tabs session)))
+      (%set-session-closed-tabs!
+       session
+       (cons entry (take old (min (length old) (1- %reopen-stack-depth))))))
+    entry))
+
+(define (tab-reopen session)
+  "Reopen the tab `tab-close' closed most recently and make it the active tab.
+
+This is the @code{tab-reopen} command: closing is undoable because `tab-close'
+pushes the closed tab's address, the tab it hung from and whether it was pinned
+onto the session's reopen stack (twenty deep), and this command pops the newest
+entry and opens it again as a tab of its own -- a fresh buffer, a fresh view and
+a fresh load of the page, so a page that changed while the tab was closed shows
+what it is now.  The reopened tab hangs from the tab it hung from, or is a root
+when that tab was one or has been closed since, and a pinned root is pinned again.
+A session whose reopen stack is empty -- nothing was closed, or every closed tab
+was reopened -- refuses by name rather than opening the start page."
+  (let ((stack (%session-closed-tabs session)))
+    (if (null? stack)
+      (refuse-command 'tab-reopen
+                      "no tab has been closed: there is nothing to reopen")
+      (let* ((entry (car stack))
+             (url (cdr (assq 'url entry)))
+             (parent-id (cdr (assq 'parent entry)))
+             (pinned (cdr (assq 'pinned entry)))
+             (workspace (%session-workspace session))
+             (parent (and parent-id (workspace-tab workspace parent-id)))
+             (tab (open-new-tab! session (workspace-active-tab workspace) url
+                                 #:command 'tab-reopen
+                                 #:parent parent)))
+        (%set-session-closed-tabs! session (cdr stack))
+        ;; The pin comes back only on a root, and only when the workspace takes
+        ;; it: the tab is reopened and on screen, and a refused pin must not undo
+        ;; the reopen the person asked for.
+        (when (and pinned (not (tab-parent tab)))
+          (catch 'tab-error
+                 (lambda ()
+                   (workspace-pin! workspace (tab-id tab))
+                   (publish-strip! session))
+                 (lambda (key procedure message arguments data) #f)))
+        tab))))
+
 (define (tab-close session)
   "Close the active tab and return the tab that becomes active.
 
@@ -9698,8 +10093,12 @@ Closing is a command, and a prefix argument (the subtree form) is M2-08's."
                             (lambda ()
                               (workspace-close! workspace (tab-id tab))))))
                (vector-set! closed? 0 #t)
-               ;; The close is committed: cleanup cannot be rolled back.
+               ;; The close is committed: cleanup cannot be rolled back.  The
+               ;; reopen stack takes the tab before its views go, because the
+               ;; entry is read off the tab the close just took out of the
+               ;; workspace.
                (forget-tab-idle! session tab)
+               (note-closed-tab! session tab)
                (release-views-after-commit! session views)
                result))
            (lambda (key . arguments)
@@ -9758,6 +10157,7 @@ the close commits, and the strip is published once."
         (let ((result (tab-command
                        (lambda () (workspace-close! workspace id)))))
           (forget-tab-idle! session tab)
+          (note-closed-tab! session tab)
           (release-views-after-commit! session views)
           result)))))
 

@@ -535,9 +535,10 @@ when the session has no accessibility bus; `dbus-run-session` is enough) -- the
 window hosts the WebKit widget and the host drives it over the engine-control
 wire;
 e2e WebKit from M9;
-the experimental Servo adapter's probe (`maak servo-probe`, M12/ADR-082) in a
-non-blocking CI job that builds libservo 0.9 from the pinned crates and runs a
-real page on the software rendering surface;
+the experimental Servo adapter's probe (`maak servo-probe`, M12/ADR-082) in an
+opt-in CI job (the repository variable `ANANSI_SERVO_CI`) that builds libservo
+0.9 from the pinned crates and runs a real page on the software rendering
+surface;
 platform conformance per tier; chrome backends against the same state (the
 headless state golden files plus the display-backed golden-image check
 `host/crates/chrome/tests/golden.rs`, whose states, regions and regeneration are
@@ -553,7 +554,7 @@ always-compiled: WebKit's rows and availability are printed from a build that ha
 no WebKitGTK (v0.43.0, ADR-064).  The experimental Servo adapter's
 `servo-runtime` is off by default for the same reason (ADR-082): `maak ci` links
 no libservo, the adapter's audit and absence are always compiled, and its probe
-(`maak servo-probe`) and non-blocking CI job are its only proofs.  The
+(`maak servo-probe`) and opt-in CI job are its only proofs.  The
 real-engine proofs are the two optional tasks above, and each names what it
 skipped: a green `maak ci` says the contract and the declarations hold, and a
 green `maak conformance-chromium` or `maak conformance-webkit` with no skip line
@@ -727,7 +728,9 @@ attach, load events, title, URL, evaluate, zoom, a multi-colour frame, a typed
 key, committed text, a click, a screenshot BMP and the stop/preload refusals
 against real libservo, with no display.  Servo is marked `experimental` in
 `--engines` and `--doctor`, the host says so on the session's first use, the CI
-Servo job is `continue-on-error: true`, and `maak ci` links no libservo.
+Servo job runs only when the repository variable `ANANSI_SERVO_CI` is `on`
+(`continue-on-error` is not legal on a job that calls a reusable workflow,
+ADR-094's update), and `maak ci` links no libservo.
 `anansi-host` gains one-word engine presets -- `chromium`, `webkit`, `servo` and
 `all-engines` -- with `maak build-chromium`, `build-webkit`, `build-servo` and
 `build-all-engines`; the default build still carries no engine.  One SQLite for

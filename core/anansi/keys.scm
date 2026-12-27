@@ -478,7 +478,12 @@ starts or continues a search forward, `C-r' opens the find prompt in reverse,
 `M-n' moves to the next match, and `M-c' and `M-r' flip the two match options.
 Inside the find prompt, `C-r' and `C-s' walk backward and forward while the
 prompt stays open.  All are modifier chords, so no page letter is taken, and
-none of them stands in a prefix relation with a binding already here.  M3-03
+none of them stands in a prefix relation with a binding already here.  ADR-094
+adds the page-reading commands under `C-c', Emacs's prefix for a user's own
+commands: `C-c h' labels the page's links, buttons and fields (`hint'), `C-c n'
+opens a labelled link in a new tab (`hint-new-tab') and `C-c j' offers the page's
+headings (`jump-heading'); `C-h b' is `describe-bindings' beside `C-h k', and
+`C-x t u' is `tab-reopen', the undo of `C-x t 0'.  M3-03
 adds `C-h k', Emacs's key
 description, which reads a sequence in a prompt and names the command it runs.
 Scrolling is bound the way Emacs binds it and the way a CUA browser does:
@@ -527,6 +532,18 @@ a mode that bound a key into the shared map would change every later session."
     (define-key keymap "C-x t m" 'tab-move)
     (define-key keymap "C-x t p" 'tab-pin)
     (define-key keymap "C-x t U" 'tab-unload)
+    ;; Closing is undoable under the tab prefix, as Emacs's `tab-bar' and every
+    ;; browser's "reopen closed tab" spell it (M2-08's reopen stack, ADR-094).
+    (define-key keymap "C-x t u" 'tab-reopen)
+    ;; The page's own elements (ADR-094): `C-c' is Emacs's prefix for a user's
+    ;; commands, so the browser puts the three page-reading commands there --
+    ;; `C-c h' labels the links and fields, `C-c n' opens a labelled link in a new
+    ;; tab, and `C-c j' lists the page's headings -- and `C-h b' is Emacs's
+    ;; `describe-bindings' beside `C-h k', the other half of the cheat sheet.
+    (define-key keymap "C-c h" 'hint)
+    (define-key keymap "C-c n" 'hint-new-tab)
+    (define-key keymap "C-c j" 'jump-heading)
+    (define-key keymap "C-h b" 'describe-bindings)
     (define-key keymap "C-g" 'stop)
     (define-key keymap "C-x C-+" 'zoom)
     (define-key keymap "C-v" 'scroll-page-down)
@@ -573,7 +590,9 @@ as well, because an option is a property of the search and not of the scheme.
 None of the five is a letter, so no page letter is taken, and `S-F3' is not a
 prefix of `F3': a chord either is a sequence of its own or it is not.  `PGDN'
 and `PGUP' scroll the page down and up by most of a pane, the CUA and vi
-spelling of the emacs scheme's `C-v' and `M-v'."
+spelling of the emacs scheme's `C-v' and `M-v'.  ADR-094 adds `M-l' for `hint'
+-- the chord a browser taught for a link's address -- and `C-h b' for
+`describe-bindings' under the `C-h' prefix the scheme already has."
   (let ((keymap (make-keymap 'cua)))
     (define-key keymap "M-x" 'execute-extended-command)
     (define-key keymap "C-o" 'open)
@@ -592,6 +611,11 @@ spelling of the emacs scheme's `C-v' and `M-v'."
     (define-key keymap "M-r" 'find-toggle-regex)
     (define-key keymap "C-q" 'quit)
     (define-key keymap "C-h k" 'describe-key)
+    ;; The CUA spelling of the two chords a pointer user reaches for: `M-l`
+    ;; labels the page's links and fields (`hint'), and `C-h b' lists the grammar
+    ;; under the `C-h' prefix the scheme already has.
+    (define-key keymap "M-l" 'hint)
+    (define-key keymap "C-h b" 'describe-bindings)
     (define-passthrough keymap "C-z")
     keymap))
 
@@ -622,6 +646,10 @@ a property of the search and not of the scheme, and vim has no chord for it that
 would not become a prefix of something else.  `M-x' stays bound too, because a
 command palette is how a person finds out what the letters do.
 
+ADR-094 adds the two hint letters a Vim-derived browser already teaches: `f'
+labels the page's links, buttons and fields (`hint') and `F' opens a labelled
+link in a new tab (`hint-new-tab'), and `C-h b` is `describe-bindings'.
+
 The map is fresh on every call, as the other two schemes' maps are."
   (let ((keymap (make-keymap 'vi)))
     (define-key keymap "h" 'back)
@@ -645,6 +673,12 @@ The map is fresh on every call, as the other two schemes' maps are."
     (define-key keymap "PGUP" 'scroll-page-up)
     (define-key keymap "i" 'insert-mode)
     (define-key keymap "C-h k" 'describe-key)
+    (define-key keymap "C-h b" 'describe-bindings)
+    ;; Hints the way a Vim-derived browser spells them: `f' labels the page's
+    ;; links and follows one, `F' opens the labelled link in a new tab.  Neither
+    ;; letter was taken, and both are commands of the normal-mode grammar.
+    (define-key keymap "f" 'hint)
+    (define-key keymap "F" 'hint-new-tab)
     (define-key keymap "Z Z" 'quit)
     keymap))
 

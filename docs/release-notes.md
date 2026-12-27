@@ -1,3 +1,100 @@
+# v1.1.19 -- the page comes to the keyboard, and the workflow is a workflow again
+
+This is `v1.1.19`.  ADR-094 makes what a page *shows* reachable from the
+keyboard: `hint` draws a label over every link, button and field the focused page
+is showing and follows the one you type, `hint-new-tab` opens a labelled link in
+a tab of its own, and `jump-heading` offers the page's outline and scrolls to the
+heading you pick.  It is nyxt's element hints and its `jump-to-heading`, built out
+of the bridge the core already had for page scripts: one `view.command`
+`evaluate`, one JSON answer, one prompt of rows.  `describe-bindings` prints the
+grammar in force -- scheme, composed modes and engine mode -- as a cheat sheet,
+and `tab-reopen` makes closing a tab undoable.
+
+The other half of this release is the CI workflow.  Since `v1.1.8` every push
+had failed in zero seconds with no jobs at all: `continue-on-error` is not a
+legal key on a job that calls a reusable workflow, and GitHub refused the whole
+file for it.  The Servo job is now opt-in through the repository variable
+`ANANSI_SERVO_CI`, and the file parses.
+
+## Element hints: `hint` and `hint-new-tab`
+
+- `(anansi hint)` is the engine-neutral half: the label alphabet (`a` through
+  `z`, then `aa` through `zz` -- `hint-label`, 702 labels), the `<hint>` and
+  `<heading>` records, the four scripts and the two parsers.  Nothing in it
+  knows a prompt or a session, so a test reads its labels and parses its answers
+  with no browser and no display.
+- The collect script finds what the page is showing -- `a[href]`, `button`,
+  `input`/`select`/`textarea` that are not hidden, `summary`, `[role=link]` and
+  `[role=button]` with a box -- paints a label at each element's corner, keeps
+  the elements in `window.__anansiHints` under their labels and answers a JSON
+  array of `label`, `kind`, `text` and `url`.  The boxes are painted by the page
+  itself (`data-anansi-hint`, `pointer-events: none`), so every engine shows
+  them the same way and the page keeps its clicks.
+- The follow script clicks the element its label named -- a link follows, a
+  button presses, a field takes the caret -- and answers `followed`, or `stale`
+  when the page changed under the labels.  The clear script removes the boxes.
+- `hint` opens one prompt row per element: the label is the row's **title**, so
+  typing the label narrows to that row and Return follows it; the detail is the
+  words the element shows, the annotation names the kind and the site, and the
+  preview is the address a link would open.  `hint-new-tab` is the same prompt
+  over the links alone and opens the chosen one through `tab-new`.
+- The labels are the prompt's: `session-show-prompt!` and
+  `session-close-prompt!` clear them when the hint prompt closes, is replaced,
+  or is aborted with `ESC`.  A page with nothing to hint says so and opens no
+  prompt; a host that cannot evaluate a script refuses by name.
+- Keys: emacs `C-c h` (`hint`), `C-c n` (`hint-new-tab`), `C-c j`
+  (`jump-heading`); cua `M-l` (`hint`); vi `f` (`hint`) and `F`
+  (`hint-new-tab`).
+
+## The page's outline: `jump-heading`
+
+- `jump-heading` offers the focused page's `h1` through `h6` and ARIA headings
+  that are showing, in document order: the title is the heading's words, the
+  detail its level (`h2`), the annotation one `#` per level.  Choosing a row
+  scrolls that heading to the top of the page with `scrollIntoView`; `ESC`
+  leaves the scroll where it was.  A page with no heading says so and opens no
+  prompt.
+
+## The cheat sheet: `describe-bindings`
+
+- `describe-bindings` (`C-h b` in every scheme, beside `C-h k`) leaves one line
+  per binding of the composed keymap -- the session's scheme with the focused
+  buffer's enabled modes over it, in the engine mode the keyboard is in -- in the
+  echo area, after a line naming the scheme, the mode and the count.  It reads
+  the same keymap the host routes with.
+
+## Closing is undoable: `tab-reopen`
+
+- `tab-close` and the strip's close mark push what the tab was -- its address,
+  its parent's id and its pin -- onto a twenty-deep reopen stack.  `tab-reopen`
+  (`C-x t u`) pops the newest entry and opens it again as a new tab under that
+  parent (a root when it was one or the parent is gone), pinned again when it
+  was, loading the page fresh.  An empty stack refuses by name.  A subtree close
+  is still refused, so the stack holds whole tabs only (M2-08's first slice).
+
+## The CI workflow parses again (#28, #2)
+
+- `.github/workflows/ci.yml` had been an invalid workflow since `v1.1.8`:
+  `continue-on-error: true` on the Servo job, which calls the byggsteg reusable
+  workflow, is not a key GitHub accepts beside `uses` -- it answers `Unexpected
+  value 'uses'`, creates no jobs and fails the run in zero seconds.  The Servo
+  job now runs only when the repository variable `ANANSI_SERVO_CI` is `on`, which
+  keeps Servo out of the release gate without an illegal key, and the file parses
+  again (verified by dispatching it: seven jobs are created).  What still blocks
+  the gates is the runner image, which is #28's remaining half.
+
+## What is still not here
+
+A screen-reader user still reads the page through the accessibility export
+rather than the hints, the labels are not themed by the faces (they are the
+page's own styling), a hint is followed by clicking the element rather than by
+any engine-side element handle, and the reopen stack does not hold subtrees or
+restore a closed tab's split tree -- the reopened tab is one pane on the address
+the closed tab was showing.  Touchscreens are still pointer-emulated.  The film
+in `resources/` is still `v1.1.17`'s: `maak reshot` needs a private `Xvfb` the
+machine this release was cut on did not have, and `scripts/demo-gif.scm` has no
+scene for the hints or the headings yet.
+
 # v1.1.18 -- the pointer lands on the pixel it points at, and pages show their cursor
 
 This is `v1.1.18`.  ADR-093 makes mouse, cursor, trackpad and wheel input

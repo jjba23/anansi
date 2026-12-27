@@ -1236,6 +1236,7 @@
                               execute-extended-command consult consult-open
                               consult-search insert-char insert-emoji
                               context-menu
+                              hint hint-new-tab jump-heading describe-bindings
                               reload reload-config messages
                               stop restart back forward visit-tree
                               describe-mode describe-key
@@ -1251,7 +1252,7 @@
                               certificate-exception-remove
                               password-fill password-save password-list
                               tab-new tab-close tab-next tab-previous tab-move tab-pin
-                              tab-unload zoom scroll-page-down scroll-page-up
+                              tab-unload tab-reopen zoom scroll-page-down scroll-page-up
                               find-in-page find-in-page-backward find-next find-previous
                               find-toggle-case find-toggle-regex
                               switch-engine
@@ -8054,6 +8055,251 @@
             #:got (refusal-message (lambda () (session-submit-prompt! session)))
             #:name "session-page-view names the missing view"))))))
 
+;; ====== Element hints, headings, reopen and the binding sheet (ADR-094) ======
+
+;; The JSON the page sends back for the collect script: one link and one field.
+(define %hint-json
+  (string-append
+   "[{\"label\":\"a\",\"kind\":\"link\",\"text\":\"GNU Guile\","
+   "\"url\":\"https://gnu.org/\"},"
+   "{\"label\":\"b\",\"kind\":\"field\",\"text\":\"Search\",\"url\":null}]"))
+
+;; The JSON the page sends back for the heading script: a title and a section.
+(define %heading-json
+  "[{\"level\":1,\"text\":\"anansi\"},{\"level\":3,\"text\":\"Tabs\"}]")
+
+;; A recording session whose page answers the scripts `(anansi hint)' builds: the
+;; hint collect script answers HINTS, the heading collect script HEADINGS, the
+;; follow script FOLLOW, the scroll script SCROLL, and the clear script "cleared".
+;; Every request is recorded, so a property reads the script the page was given
+;; rather than trusting the command.  The page is chosen with `open-url', which is
+;; what asks the host for the session's first view.
+(define (last-evaluated-script recorded needle)
+  "The script of the newest `evaluate' RECORDED that holds NEEDLE, or #f."
+  (let ((matches (filter-map (lambda (request)
+                               (let ((script (and (equal? "view.command" (car request))
+                                               (equal? "evaluate"
+                                                       (assoc-ref (cdr request) "command"))
+                                               (assoc-ref (assoc-ref (cdr request) "arguments")
+                                                          "script"))))
+                                 (and script (string-contains script needle) script)))
+                             (recorded-requests recorded))))
+    (and (pair? matches) (last matches))))
+
+(define* (hint-session #:key (hints %hint-json) (headings %heading-json)
+                       (follow "followed") (scroll "scrolled"))
+  (let ((recorded (make-requests))
+        (views 0))
+    (cons
+     (make-session
+      #:request (lambda (method parameters)
+                  (vector-set! recorded 0
+                               (cons (cons method parameters) (vector-ref recorded 0)))
+                  (cond
+                    [(equal? "view.create" method)
+                     (set! views (+ views 1))
+                     (list (cons "view" (format #f "v~a" views)))]
+                    [(and (equal? "view.command" method)
+                       (equal? "evaluate" (assoc-ref parameters "command")))
+                     (let ((script (assoc-ref (assoc-ref parameters "arguments")
+                                              "script")))
+                       (list (cons "value"
+                                   (cond
+                                     [(string-contains script "JSON.stringify")
+                                      (if (string-contains script "aria-level")
+                                        headings
+                                        hints)]
+                                     [(string-contains script "click()") follow]
+                                     [(string-contains script "scrollIntoView") scroll]
+                                     [(string-contains script "'cleared'") "cleared"]
+                                     [else "unknown"]))))]
+                    [else '()]))
+      #:close (lambda () #t)
+      #:send (lambda (message) #t))
+     recorded)))
+
+(define hints-suite
+  (suite "element hints, headings, reopening a tab and the binding sheet (ADR-094)"
+    (test "hint labels the page's elements and follows the chosen label"
+      (let* ((pair (hint-session))
+             (session (car pair))
+             (recorded (cdr pair)))
+        (session-dispatch session 'open-url (list %url))
+        (let ((prompt (call-interactively session 'hint)))
+          (assert-equal #:expect "Hints"
+            #:got (prompt-title prompt)
+            #:name "the command opens the hint prompt")
+          (assert-equal #:expect 2
+            #:got (length (prompt-rows prompt))
+            #:name "one row per element the page showed")
+          (let ((row (car (prompt-rows prompt))))
+            (assert-equal #:expect "a"
+              #:got (prompt-row-title row)
+              #:name "the label the page drew is the row's title")
+            (assert-equal #:expect "GNU Guile"
+              #:got (prompt-row-detail row)
+              #:name "the words the element shows are the detail")
+            (assert-equal #:expect "link · gnu.org"
+              #:got (prompt-row-annotation row)
+              #:name "the annotation says what kind of element it is and its site")
+            (assert-equal #:expect "https://gnu.org/"
+              #:got (prompt-row-preview row)
+              #:name "and the preview is the address a link would open"))
+          (prompt-set-input! prompt "a")
+          (assert-equal #:expect "a"
+            #:got (prompt-row-title (prompt-selected-row prompt))
+            #:name "typing the label selects that row")
+          (session-submit-prompt! session)
+          ;; The close after the action clears the labels, so the follow script is
+          ;; the evaluate that clicked rather than the newest request.
+          (let ((script (last-evaluated-script recorded "click()")))
+            (assert-true (and script (string-contains script "\"a\"") #t)
+              #:name "the chosen row runs one evaluate naming the label"))
+          (assert-equal #:expect "followed hint a"
+            #:got (car (session-echo session))
+            #:name "the echo says which hint was followed")
+          (assert-equal #:expect #f
+            #:got (session-prompt-buffer session)
+            #:name "and the prompt closed"))))
+
+    (test "closing a hint prompt takes the labels out of the page"
+      (let* ((pair (hint-session))
+             (session (car pair))
+             (recorded (cdr pair)))
+        (session-dispatch session 'open-url (list %url))
+        (call-interactively session 'hint)
+        (forget-requests! recorded)
+        (session-close-prompt! session)
+        (let ((script (assoc-ref (last-command-arguments recorded) "script")))
+          (assert-equal #:expect "evaluate"
+            #:got (assoc-ref (cdr (last (recorded-requests recorded))) "command")
+            #:name "closing the prompt asks the page to run one script")
+          (assert-true (and script (string-contains script "'cleared'") #t)
+            #:name "and that script is the one that removes the labels"))
+        (assert-equal #:expect 1
+          #:got (length (filter (lambda (request)
+                                  (and (equal? "view.command" (car request))
+                                    (equal? "evaluate"
+                                            (assoc-ref (cdr request) "command"))))
+                                (recorded-requests recorded)))
+          #:name "and it is one request, not a request per label")))
+
+    (test "a stale hint is named rather than acted on"
+      (let* ((pair (hint-session #:follow "stale"))
+             (session (car pair)))
+        (session-dispatch session 'open-url (list %url))
+        (call-interactively session 'hint)
+        (session-submit-prompt! session)
+        (assert-equal
+          #:expect "hint a is stale: the page changed under the labels"
+          #:got (car (session-echo session))
+          #:name "the echo says the page changed under the labels")))
+
+    (test "hint-new-tab offers the links alone and opens one in a new tab"
+      (let* ((pair (hint-session))
+             (session (car pair))
+             (workspace (session-workspace session)))
+        (session-dispatch session 'open-url (list %url))
+        (let ((prompt (call-interactively session 'hint-new-tab)))
+          (assert-equal #:expect "Hints (new tab)"
+            #:got (prompt-title prompt)
+            #:name "the command opens its own hint prompt")
+          (assert-equal #:expect '("a")
+            #:got (map prompt-row-title (prompt-rows prompt))
+            #:name "only the link the page offered is on the list")
+          (session-submit-prompt! session)
+          (assert-equal #:expect 2
+            #:got (workspace-tab-count workspace)
+            #:name "the chosen link opened a second tab")
+          (assert-equal #:expect "https://gnu.org/"
+            #:got (buffer-url (session-buffer session))
+            #:name "and the new tab is on the link's address"))))
+
+    (test "a page with nothing to hint says so and opens no prompt"
+      (let* ((pair (hint-session #:hints "[]"))
+             (session (car pair)))
+        (session-dispatch session 'open-url (list %url))
+        (assert-equal #:expect '()
+          #:got (call-interactively session 'hint)
+          #:name "the command answers nothing")
+        (assert-equal #:expect #f
+          #:got (session-prompt-buffer session)
+          #:name "and opens no prompt")
+        (assert-matches #:pattern (make-regexp "nothing to hint")
+          #:got (car (session-echo session))
+          #:name "the echo says why")))
+
+    (test "jump-heading lists the headings and scrolls to the chosen one"
+      (let* ((pair (hint-session))
+             (session (car pair))
+             (recorded (cdr pair)))
+        (session-dispatch session 'open-url (list %url))
+        (let ((prompt (call-interactively session 'jump-heading)))
+          (assert-equal #:expect "Headings"
+            #:got (prompt-title prompt)
+            #:name "the command opens the heading prompt")
+          (assert-equal #:expect '(("anansi" "h1" "#") ("Tabs" "h3" "###"))
+            #:got (map (lambda (row)
+                         (list (prompt-row-title row)
+                               (prompt-row-detail row)
+                               (prompt-row-annotation row)))
+                       (prompt-rows prompt))
+            #:name "each heading keeps its words, its level and its marks")
+          (prompt-set-input! prompt "tabs")
+          (session-submit-prompt! session)
+          (let ((script (assoc-ref (last-command-arguments recorded) "script")))
+            (assert-true (and script (string-contains script "store[1]") #t)
+              #:name "the chosen heading is the one the scroll script names"))
+          (assert-equal #:expect "scrolled to Tabs"
+            #:got (car (session-echo session))
+            #:name "and the echo says which heading was reached"))))
+
+    (test "tab-reopen brings back the tab a close took away, under its old parent"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (workspace (session-workspace session)))
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (session-dispatch session 'tab-new (list "https://b.example/"))
+        (assert-equal #:expect 2
+          #:got (workspace-tab-count workspace)
+          #:name "two tabs before the close")
+        (session-dispatch session 'tab-close '())
+        (assert-equal #:expect 1
+          #:got (workspace-tab-count workspace)
+          #:name "closing leaves the parent tab")
+        (let ((reopened (session-dispatch session 'tab-reopen '())))
+          (assert-equal #:expect 2
+            #:got (workspace-tab-count workspace)
+            #:name "reopening brings a tab back")
+          (assert-equal #:expect "https://b.example/"
+            #:got (buffer-url (session-buffer session))
+            #:name "on the address the closed tab showed")
+          (assert-equal #:expect 1
+            #:got (tab-parent reopened)
+            #:name "and hanging from the tab it hung from")
+          (assert-equal #:expect (tab-id reopened)
+            #:got (tab-id (workspace-active-tab workspace))
+            #:name "with the reopened tab active"))
+        (assert-matches #:pattern (make-regexp "nothing to reopen")
+          #:got (refusal-message (lambda () (session-dispatch session 'tab-reopen '())))
+          #:name "a second reopen refuses by name: the stack is empty")))
+
+    (test "describe-bindings is the cheat sheet of the grammar in force"
+      (let* ((session (quiet-session))
+             (rows (call-interactively session 'describe-bindings)))
+        (assert-matches
+          #:pattern (make-regexp "^the effective grammar in normal mode, [0-9]+ bindings$")
+          #:got (car rows)
+          #:name "the first row names the grammar and counts its bindings")
+        (assert-true (and (find (lambda (row)
+                                  (and (string-contains row "C-c h")
+                                    (string-contains row "hint")))
+                                rows)
+                       #t)
+          #:name "a binding and its command are one row")
+        (assert-true (and (find (lambda (row) (string-contains row "M-x")) rows) #t)
+          #:name "and the palette itself is on the list")))))
+
 ;; Drive a sitemap job to its end: start it, write the outline the child would
 ;; have written, and report the job finished with STATUS.  The answer is the prompt
 ;; the session opened, or #f.  A job that did not end cleanly leaves no file, which
@@ -8216,5 +8462,5 @@
 
 (define (spec)
   (veritas-run session-suite privacy-suite capabilities-suite password-suite
-    picker-suite faces-suite chrome-rows-suite policy-reload-suite
+    picker-suite hints-suite faces-suite chrome-rows-suite policy-reload-suite
     mode-line-suite sitemap-suite))

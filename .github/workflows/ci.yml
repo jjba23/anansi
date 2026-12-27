@@ -47,10 +47,13 @@
 #
 # The Servo job is the experimental engine's (M12, ADR-082): `maak servo-probe'
 # builds libservo 0.9 from the pinned crates and runs the adapter's probe.  It is
-# explicitly non-blocking (`continue-on-error: true`): Servo is never a release
-# gate, so a runner that cannot build libservo, or a probe that fails on a
-# machine it does not support, never turns the branch red.  A runner without the
-# image's toolchain still gets the task's own named sentence in its log.
+# never a release gate, and it is opt-in rather than `continue-on-error`: that
+# key is not legal on a job that calls a reusable workflow -- GitHub refuses the
+# whole file with "Unexpected value 'uses'" and the run fails in 0 s with no
+# jobs at all, which is what every push since v1.1.8 did -- so the job runs only
+# when the repository variable ANANSI_SERVO_CI is `on' (Settings, Variables,
+# Actions).  A runner without the image's toolchain still gets the task's own
+# named sentence in its log.
 
 name: ci
 
@@ -185,13 +188,14 @@ jobs:
     secrets: inherit
 
   servo:
-    name: 🦀 Servo (experimental, non-blocking)
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    # Never a release gate (M12, ADR-082): the job runs `maak servo-probe', which
-    # builds libservo 0.9 from the pinned crates and drives a real page on the
-    # software rendering surface.  A failure here is reported in the run and does
-    # not make the branch red.
-    continue-on-error: true
+    name: 🦀 Servo (experimental, opt-in)
+    # Never a release gate (M12, ADR-082), and opt-in: the job runs `maak
+    # servo-probe', which builds libservo 0.9 from the pinned crates and drives a
+    # real page on the software rendering surface, and it is offered only when
+    # the repository variable ANANSI_SERVO_CI is `on'.  `continue-on-error' --
+    # the shape this job had -- is not a legal key on a job that calls a
+    # reusable workflow, and GitHub refused the whole file for it until v1.1.19.
+    if: vars.ANANSI_SERVO_CI == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     uses: jjba23/byggsteg-github/.github/workflows/byggsteg.yml@trunk
     with:
       project: anansi

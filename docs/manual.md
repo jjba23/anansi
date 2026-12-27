@@ -574,6 +574,10 @@ page changes while you type shows up in the mode line at once.
 | `C-x C-s` | `—` | `save-page` | save the focused page as a PDF or a BMP screenshot |
 | `C-x 8 RET` | `—` | `insert-char` | insert a Unicode character by name or code point into the focused field |
 | `C-x 8 e` | `—` | `insert-emoji` | insert an emoji into the focused field |
+| `C-c h` | `M-l` | `hint` | label the page's links, buttons and fields and follow the one you pick |
+| `C-c n` | `—` | `hint-new-tab` | label the page's links and open the one you pick in a new tab |
+| `C-c j` | `—` | `jump-heading` | list the page's headings and scroll to the one you pick |
+| `C-h b` | `C-h b` | `describe-bindings` | list every key binding of the grammar in force |
 | `g` | `F5` | `reload` | reload the page the focused pane is showing |
 | `R` | `R` | `restart` | restart the focused page after its renderer crashed |
 | `C-g` | `C-g` | `stop` | stop the load in the focused pane |
@@ -791,6 +795,69 @@ session and republishes the snapshot, the same instruction as a reload with that
 row changed.  The core owns the
 setting; the host owns the prefix state and the pause, so a half-typed key never
 asks the core anything (ADR-062).
+
+# Element hints and headings
+
+A keyboard user should not have to guess where a link is.  `hint` (`C-c h`,
+`M-l` in the cua scheme, `f` in vi) asks the focused page for what it is showing,
+draws a short label over each thing a pointer could click, and opens a prompt
+with one row per label.  Read the label off the page, type it, press Return:
+
+```
+C-c h
+  a    GNU Guile        link · gnu.org
+  b    Search           field
+  c    Install          link · guix.gnu.org
+```
+
+The label is the row's title, so typing it narrows the prompt to that one row;
+the detail is the words the element shows, the annotation says what kind of
+element it is and which site a link goes to, and the preview is the address a
+link would open.  Choosing a row clicks the element: a link follows, a button
+presses, a field takes the caret.  The command is the keyboard's answer to the
+question the pointer answers by being pointed, and it is nyxt's element hints
+(ADR-094).
+
+The labels are the 26 letters and then the 676 pairs -- `a` through `z`, `aa`
+through `zz` -- so a page with two hundred links still gets a label short enough
+to type.  They are drawn by the page itself, in boxes the page keeps out of the
+way (`pointer-events: none`, so a click on a label is a click on the page), and a
+page may show more elements than the alphabet can name: the first 702 are hinted.
+
+`hint-new-tab` (`C-c n`, `F` in vi) is the same gesture over the page's links
+alone, and the chosen one opens in a new tab through `tab-new`, so the new tab is
+a child of this one by `open-new-tab-policy`.  A button or a field has no address
+to open in a tab, which is why the two commands exist rather than one with a
+flag.
+
+`jump-heading` (`C-c j`) offers the page's outline instead: every `h1` through
+`h6` and ARIA heading that is showing, in document order, with its words as the
+title, its level in the detail (`h3`) and one `#` per level in the annotation.
+The prompt is orderless like every other one, so two words of a section's title
+find it in any order, and choosing a row scrolls that heading to the top of the
+page.  `ESC` leaves the page's scroll where it was.
+
+The labels live and die with the prompt: `Return` follows the chosen label and
+takes the boxes away, and `ESC`, another key that closes the prompt, or another
+prompt replacing it takes them away too.  A page that changed under the labels --
+a live list re-rendered, a navigation in another pane -- answers `stale` when the
+chosen label is no longer there, and the echo area says so instead of clicking
+whatever now sits in that place.  A page with nothing to hint, or no heading to
+jump to, says so and opens no prompt; a host that cannot evaluate a script
+refuses by name.
+
+Both commands read the page the way the password commands read a login form: one
+script the core builds, one `view.command` `evaluate`, and a JSON answer the core
+parses.  Nothing about it is engine-specific -- the three adapters run the same
+script and answer the same JSON -- and the core still has no HTML parser.
+
+`describe-bindings` (`C-h b`, Emacs's own chord beside `C-h k`) is the cheat
+sheet for the grammar that is in force: the session's key scheme with the focused
+buffer's enabled modes composed over it, in the engine mode the keyboard is in,
+one line per key sequence and the command it runs.  The first line names the
+scheme and the mode and counts the bindings.  `C-h k` answers for one sequence
+and `describe-bindings` answers for all of them; both read the keymap the host
+routes with, so neither can promise a key that does nothing.
 
 # UI presets
 
@@ -1167,6 +1234,9 @@ number of matches.
 | `insert-char` (`C-x 8 RET`) | curated characters plus the character a typed code point names |
 | `insert-emoji` (`C-x 8 e`) | curated emoji, searched by name, group, alias word or code point |
 | `context-menu` | Open link in new tab and Search selected text when the click found them, then Back, Forward, Reload, Stop, Find in page, Bookmark this page, Open address, Reader mode, Small web, Dark mode, Close tab and every command |
+| `hint` | every visible link, button, form control, `summary` and ARIA link or button the page is showing, by its label: the label is the title, the element's words the detail, its kind and site the annotation and a link's address the preview |
+| `hint-new-tab` | the same labels over the page's links alone, which are the elements that have an address to open in a tab |
+| `jump-heading` | the page's `h1` through `h6` and ARIA headings that are showing, in document order, with the level in the detail and one `#` per level in the annotation |
 
 ![The M-x palette: every command, narrowed by typing, each row carrying its key and its docstring.](../resources/docs/palette.gif)
 
@@ -1490,6 +1560,7 @@ pages and scroll positions, and the tab you enter puts its own back.
 | `C-x t m` | `tab-move` | move the active tab (argument prompt not wired yet) |
 | `C-x t p` | `tab-pin` | pin or unpin the active tab |
 | `C-x t U` | `tab-unload` | release the active tab's views, keeping its page |
+| `C-x t u` | `tab-reopen` | reopen the tab closed most recently, under the tab it hung from |
 
 Every one of them appears in `M-x` with its docstring.  `tab-new` and
 `tab-move` take an argument; `M-x` lists them but marks them unavailable and
@@ -1547,12 +1618,21 @@ row also says so in its text, so the state is visible without a stylesheet.  The
 host never decides which tab is current.  An equal revision names the same strip,
 and a snapshot that goes backwards is refused.
 
+Closing is undoable.  `tab-close` (`C-x t 0`) and the strip's close mark push
+what the tab was -- the address it showed, the id of the tab it hung from and
+whether it was pinned -- onto the session's reopen stack, twenty deep, and
+`tab-reopen` (`C-x t u`) pops the newest entry and opens it again: a new tab,
+buffer and view under the tab it hung from (a root when it was one, or when that
+tab has been closed since), pinned again when it was, and the page loaded fresh,
+so what it shows is what the page is now.  A session whose stack is empty refuses
+by name rather than opening the start page.
+
 Two v0 limits are deliberate.  Closing a tab with children is refused by name,
-because discarding a subtree before the reopen stack exists would lose pages
-silently; closing the last tab is refused too, because a workspace with no
-layout has nowhere to put the next page.  And `tab-move` moves among siblings
-by a number rather than re-parenting a tab into a group; groups and re-parenting
-are M2-08 and M2-10.
+because discarding a subtree before a subtree close exists would lose pages
+silently -- the reopen stack holds whole tabs only; closing the last tab is
+refused too, because a workspace with no layout has nowhere to put the next page.
+And `tab-move` moves among siblings by a number rather than re-parenting a tab
+into a group; groups and re-parenting are M2-08 and M2-10.
 
 # Configuration
 

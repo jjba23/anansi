@@ -723,8 +723,10 @@ reload so a profile answer cannot bypass the core; WebKit queues a
 - **Experimental on every report**: `--engines` sets `experimental: true` on Servo
   alone, `--doctor` carries a `servo` object (adapter, `experimental`, pin, reason),
   and the host prints one sentence on the first session that asks for Servo.
-  `maak servo-probe` is the adapter's evidence and the CI Servo job is
-  `continue-on-error: true`: Servo is never a release gate.
+  `maak servo-probe` is the adapter's evidence and the CI Servo job is opt-in
+  (the repository variable `ANANSI_SERVO_CI`): Servo is never a release gate,
+  and `continue-on-error` is not a legal key on a job that calls a reusable
+  workflow (ADR-094's update).
 - **Limits**: web compatibility, media/DRM, accessibility and security maturity.
   Unprivileged, not for credentials, no sandbox claim until proven; the adapter
   builds no multiprocess shape yet.

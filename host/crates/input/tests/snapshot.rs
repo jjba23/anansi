@@ -57,7 +57,8 @@ fn the_cores_fixture_decodes_into_the_six_fields() {
     // The emacs scheme's bindings, as the core compiles them: the
     // two that were there first, M1-01's three window commands, M1-04's stop,
     // reload and zoom, M1-07's restart, M1-08's `H` back, `L` forward and
-    // `C-x h` visit-tree, M1-09's six tab commands plus M1-10's unload under
+    // `C-x h` visit-tree, M1-09's six tab commands plus M1-10's unload and
+    // ADR-094's reopen under
     // `C-x t`, M2-03's M-x palette, M2-04's page-search chords including `C-r`
     // reverse search, M3-07's `C-x C-e` eval-expression, the later Emacs habits
     // (`C-x b` switch-buffer, `C-x C-s` save-page, and the `M-s` search prefix
@@ -73,7 +74,11 @@ fn the_cores_fixture_decodes_into_the_six_fields() {
     assert_eq!(
         snapshot.bindings,
         [
+            ("C-c h".to_owned(), "hint".to_owned()),
+            ("C-c j".to_owned(), "jump-heading".to_owned()),
+            ("C-c n".to_owned(), "hint-new-tab".to_owned()),
             ("C-g".to_owned(), "stop".to_owned()),
+            ("C-h b".to_owned(), "describe-bindings".to_owned()),
             ("C-h k".to_owned(), "describe-key".to_owned()),
             ("C-r".to_owned(), "find-in-page-backward".to_owned()),
             ("C-s".to_owned(), "find-in-page".to_owned()),
@@ -100,6 +105,7 @@ fn the_cores_fixture_decodes_into_the_six_fields() {
             ("C-x t m".to_owned(), "tab-move".to_owned()),
             ("C-x t o".to_owned(), "tab-next".to_owned()),
             ("C-x t p".to_owned(), "tab-pin".to_owned()),
+            ("C-x t u".to_owned(), "tab-reopen".to_owned()),
             ("F5".to_owned(), "reload".to_owned()),
             ("H".to_owned(), "back".to_owned()),
             ("L".to_owned(), "forward".to_owned()),
@@ -125,6 +131,7 @@ fn the_cores_fixture_decodes_into_the_six_fields() {
     assert_eq!(
         snapshot.prefixes,
         vec![
+            "C-c".to_owned(),
             "C-h".to_owned(),
             "C-x".to_owned(),
             "C-x 4".to_owned(),
@@ -172,8 +179,8 @@ fn a_prefix_lists_the_next_chord_and_whether_it_is_another_prefix() {
         tabs.iter()
             .map(|choice| choice.key.as_str())
             .collect::<Vec<_>>(),
-        ["0", "2", "O", "U", "m", "o", "p"],
-        "the tab prefix lists its seven next chords once each"
+        ["0", "2", "O", "U", "m", "o", "p", "u"],
+        "the tab prefix lists its eight next chords once each"
     );
     assert_eq!(tabs[5].command, "tab-next");
     assert!(
@@ -288,8 +295,8 @@ fn a_snapshot_whose_prefix_list_lies_is_refused() {
     snapshot.prefixes.clear();
     assert_eq!(
         snapshot.check(),
-        Err(SnapshotError::MissingPrefix("C-h".to_owned())),
-        "the host would route the first half of C-h k to the page"
+        Err(SnapshotError::MissingPrefix("C-c".to_owned())),
+        "the host would route the first half of C-c h to the page"
     );
     let mut snapshot = checked_fixture();
     snapshot.prefixes.push("M-g".to_owned());
