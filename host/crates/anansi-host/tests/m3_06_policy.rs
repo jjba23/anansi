@@ -62,10 +62,10 @@ fn refusal(value: &Value) -> (String, String) {
 }
 
 #[test]
-fn the_golden_bundle_is_decodable_and_carries_the_seven_sections() {
+fn the_golden_bundle_is_decodable_and_carries_the_eight_sections() {
     let bundle = fixture();
     assert_eq!(bundle.version(), POLICY_VERSION);
-    assert_eq!(bundle.value().as_object().expect("an object").len(), 8);
+    assert_eq!(bundle.value().as_object().expect("an object").len(), 9);
     for section in SECTIONS {
         assert!(
             bundle.value().get(section).is_some(),
@@ -82,6 +82,13 @@ fn the_golden_bundle_is_decodable_and_carries_the_seven_sections() {
     assert!(bundle.intercept().is_empty());
     assert!(bundle.content().is_empty());
     assert!(bundle.capabilities().is_empty());
+    assert!(
+        bundle
+            .unsafe_extensions()
+            .iter()
+            .any(|extension| extension == "exe"),
+        "the downloads section is the core's extension list (ADR-095)"
+    );
 }
 
 #[test]

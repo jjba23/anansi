@@ -15,7 +15,7 @@
 //!
 //! # What a bundle is
 //!
-//! A JSON object with a `version` and the seven sections in the spec's order:
+//! A JSON object with a `version` and the eight sections in the spec's order:
 //!
 //! | Section | What it is | What this side does with it |
 //! |---------|------------|-----------------------------|
@@ -59,14 +59,14 @@ use serde_json::{Map, Value};
 /// It is the core's `policy-version` (`(anansi policy)`); a test compares the two
 /// by decoding the golden fixture, so a bump on one side without the other fails
 /// the gate rather than at a user's first key.
-pub const POLICY_VERSION: u64 = 1;
+pub const POLICY_VERSION: u64 = 2;
 
-/// The seven sections, in the order the spec lists them.
+/// The eight sections, in the order the spec lists them.
 ///
 /// A dump prints them in this order, [`Bundle::diff`] reports in it, and a test
 /// asserts the fixture has exactly these keys, so a section cannot be added to one
 /// side and forgotten on the other.
-pub const SECTIONS: [&str; 7] = [
+pub const SECTIONS: [&str; 8] = [
     "keys",
     "events",
     "prompt",
@@ -74,6 +74,7 @@ pub const SECTIONS: [&str; 7] = [
     "chrome",
     "content",
     "capabilities",
+    "downloads",
 ];
 
 /// One intercept rule: what the engine does with a request, as data.
@@ -353,6 +354,7 @@ pub struct Bundle {
     chrome: Faces,
     content: Vec<ContentRule>,
     capabilities: BTreeSet<String>,
+    downloads: Vec<String>,
 }
 
 impl Bundle {
@@ -401,6 +403,7 @@ impl Bundle {
             chrome: decode_chrome(section_of(object, "chrome"))?,
             content: decode_content(section_of(object, "content"))?,
             capabilities: decode_names(section_of(object, "capabilities"), "capabilities")?,
+            downloads: decode_downloads(section_of(object, "downloads"))?,
             value,
         })
     }
@@ -465,6 +468,15 @@ impl Bundle {
         &self.capabilities
     }
 
+    /// The file extensions the core never opens a finished download with.
+    ///
+    /// The list is the core's `(anansi download)` rule, so the host applies the
+    /// rule the core states and keeps no table of its own (ADR-095).
+    #[must_use]
+    pub fn unsafe_extensions(&self) -> &[String] {
+        &self.downloads
+    }
+
     /// The whole bundle as the core printed it, decoded.
     ///
     /// This is what `--dump-policy` prints: the sections this host has types for
@@ -514,6 +526,47 @@ fn decode_keys(value: &Value) -> Result<Snapshot, PolicyError> {
     Snapshot::from_json(&text).map_err(|error| {
         PolicyError::new("keys", format!("the keymap snapshot was refused: {error}"))
     })
+}
+
+/// Decode the downloads section: the unsafe extension list the core compiled.
+///
+/// The section is one table, `unsafe-extensions`, and the host refuses to open a
+/// finished download whose last extension is one of its names.  An empty list is
+/// refused: a core that named no extension would be a core that turned the rule
+/// off, and `(anansi download)` never compiles one.
+fn decode_downloads(value: &Value) -> Result<Vec<String>, PolicyError> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| PolicyError::new("downloads", "the downloads section is an object"))?;
+    let listed = object
+        .get("unsafe-extensions")
+        .and_then(Value::as_array)
+        .ok_or_else(|| {
+            PolicyError::new(
+                "downloads.unsafe-extensions",
+                "the downloads section names its unsafe extensions as an array",
+            )
+        })?;
+    let mut extensions = Vec::with_capacity(listed.len());
+    for (index, entry) in listed.iter().enumerate() {
+        let name = entry
+            .as_str()
+            .filter(|name| !name.is_empty())
+            .ok_or_else(|| {
+                PolicyError::new(
+                    format!("downloads.unsafe-extensions[{index}]"),
+                    "an unsafe extension is a non-empty string",
+                )
+            })?;
+        extensions.push(name.to_string());
+    }
+    if extensions.is_empty() {
+        return Err(PolicyError::new(
+            "downloads.unsafe-extensions",
+            "the bundle names no unsafe extension, so the core turned the rule off",
+        ));
+    }
+    Ok(extensions)
 }
 
 fn decode_names(value: &Value, section: &str) -> Result<BTreeSet<String>, PolicyError> {

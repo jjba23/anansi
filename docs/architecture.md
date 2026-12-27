@@ -32,7 +32,10 @@ Violating one of these is a design bug, not a style issue.
 10. **One public API.**  User code imports `anansi/api`; internal modules
     are named internal and may change between minors.
 11. **Policy is compiled, not interpreted per event.**  Scheme produces the
-    policy bundle; the host executes the data.
+    policy bundle; the host executes the data.  The core is also the only place a
+    user-facing table or rule is written (ADR-095): a Rust constant is a build
+    limit, a platform or engine fact, or the default a host uses before a core
+    has spoken, and says which at its definition.
 12. **Portability is structural.**  No OS conditional outside `platform/`,
     `view/` and engine adapters.  The lint of M0-04 enforces it over the whole
     tree, and it reads **conditionals**, not OS **APIs**: the two permission calls

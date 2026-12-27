@@ -235,14 +235,6 @@ const MODE_SPAN_MAX_CHARS: i32 = 120;
 /// tab's accessible name.
 const TAB_TITLE_MAX_CHARS: i32 = 32;
 
-/// The interaction rules: what a control does while the pointer is over it.
-///
-/// A theme owns colours, and hover feedback is not a colour any one face owns: a
-/// rule here tints whatever the theme drew, so a tab or a prompt row answers the
-/// pointer without a second palette to keep in step with the first.  It is
-/// installed after the theme's sheet and is the same in light and dark.
-const INTERACTION_CSS: &str = "\n.anansi-tab:hover { background-color: rgba(128, 128, 128, 0.18); }\n.anansi-tab-close:hover { color: #b00020; }\n.anansi-prompt-row:hover { background-color: rgba(128, 128, 128, 0.14); }\n";
-
 /// The CSS class the mode line's box carries.
 const MODE_LINE: &str = "anansi-mode-line";
 
@@ -570,6 +562,13 @@ struct TabWidget {
 /// either.
 pub struct NativeChrome {
     window: Option<gtk::Window>,
+    /// The window the caller owns this bar sits in, when the caller kept it.
+    ///
+    /// `page_window` hands the window back to the browser window, so the bare's
+    /// own `window` is `None` there; this is the handle the bar still needs for
+    /// the one thing it does to that window -- applying the title the core named
+    /// (ADR-095).
+    host_window: Option<gtk::Window>,
     column: gtk::Box,
     tabs: gtk::Box,
     prompt: gtk::Box,
@@ -774,6 +773,7 @@ impl NativeChrome {
 
         Ok(Self {
             window: None,
+            host_window: None,
             column,
             tabs,
             prompt,
@@ -873,6 +873,7 @@ impl NativeChrome {
         main.append(&page_layer);
         main.append(&bar.column);
         window.set_child(Some(&root));
+        bar.host_window = Some(window.clone());
         bar.window_root = Some(root);
         bar.main_column = Some(main);
         bar.page_layer = Some(page_layer);
@@ -1452,6 +1453,23 @@ impl NativeChrome {
     /// settings because only the toolkit can see the platform's preference.  An
     /// empty sheet is the state before `faces.changed` arrives: nothing is
     /// installed, so the backend draws exactly as it did before faces existed.
+    /// Apply the window's title the core named, or the window's own name.
+    ///
+    /// The title is the core's text (ADR-095): the focused page's title and the
+    /// browser's own, so a window says what it is showing without the window
+    /// deciding what a title is.  A state that names none -- a peer before the
+    /// field, or a host that has not heard from its core -- keeps the name the
+    /// window was built with.
+    fn show_window_title(&mut self, title: Option<&str>) {
+        let window = self.window.as_ref().or(self.host_window.as_ref());
+        if let Some(window) = window {
+            let next = title.unwrap_or(WINDOW_TITLE);
+            if window.title().as_deref() != Some(next) {
+                window.set_title(Some(next));
+            }
+        }
+    }
+
     fn install_faces(&mut self, faces: &Faces) {
         // Before faces there is nothing to style, so do not ask GTK for the
         // platform's preference on every render of that state.
@@ -1481,7 +1499,7 @@ impl NativeChrome {
             gtk::style_context_remove_provider_for_display(&display, &old);
         }
         let provider = gtk::CssProvider::new();
-        provider.load_from_string(&format!("{css}{INTERACTION_CSS}"));
+        provider.load_from_string(css);
         gtk::style_context_add_provider_for_display(
             &display,
             &provider,
@@ -1521,6 +1539,7 @@ impl ChromeBackend for NativeChrome {
         self.show_which_key(state.which_key());
         self.show_mode_line(state.mode_line_spans());
         self.show_echo(state.echo());
+        self.show_window_title(state.window_title());
         Ok(())
     }
 

@@ -103,7 +103,7 @@ Since v0.4:
 | Contract | v0.4.0 | now |
 | --- | --- | --- |
 | host/core socket | protocol 1 | protocol 1 (additive: new methods and events) |
-| policy bundle | version 1 | version 1, decoded strictly (unknown section ignored, unknown version refused by name) |
+| policy bundle | version 1 | version 2, decoded strictly (unknown section ignored, unknown version refused by name) |
 | window state line | (not versioned) | version 1: `{"version":1,"chrome":{...},"panes":[...]}` (docs/port-contract.md) |
 | history/session/bookmark/outline files | their own s-expressions | the same, each with a version in its envelope |
 

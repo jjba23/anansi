@@ -6869,12 +6869,12 @@
                (params (and (pair? requests) (cdr (car requests)))))
           (assert-length #:expect 1 #:got requests
             #:name "the bundle is one policy.set request")
-          (assert-equal #:expect 1 #:got (assoc-ref params "version")
+          (assert-equal #:expect 2 #:got (assoc-ref params "version")
             #:name "it carries the bundle's version")
           (assert-true (vector? (assoc-ref params "intercept"))
             #:name "and its intercept rules, which are the blocklist's wire form")
           (assert-true (vector? (assoc-ref params "content"))
-            #:name "with the rest of the seven sections"))))
+            #:name "with the rest of the eight sections"))))
 
     (test "M6-01 a mode that compiles rules republishes the bundle when enabled"
       (let* ((recorded (make-requests))
@@ -6985,6 +6985,31 @@
         (assert-length #:expect 2
           #:got (sent-mode-lines sent)
           #:name "and the key mode is a change a window is told about")))
+
+    (test "the window's title is the core's, beside the mode line's spans (ADR-095)"
+      (let* ((recorder (sending-session))
+             (session (car recorder))
+             (sent (cdr recorder)))
+        (assert-equal #:expect "anansi"
+          #:got (assoc-ref (session-mode-line-message session) "title")
+          #:name "a start page names the browser alone")
+        (note-title! session (session-buffer session) "GNU Guile")
+        (session-publish-mode-line! session)
+        (assert-length #:expect 1
+          #:got (sent-mode-lines sent)
+          #:name "a title change is one mode-line message")
+        (assert-equal #:expect "GNU Guile — anansi"
+          #:got (assoc-ref (car (sent-mode-lines sent)) "title")
+          #:name "and the window's title follows the focused page's title")
+        (note-title! session (session-buffer session) "   ")
+        (assert-equal #:expect "anansi"
+          #:got (session-window-title session)
+          #:name "a blank title names the browser alone, not an empty page")
+        (note-title! session (session-buffer session) "Tabs")
+        (session-publish-mode-line! session)
+        (assert-length #:expect 2
+          #:got (sent-mode-lines sent)
+          #:name "and a second page is a second message")))
 
     (test "the key mode is a span of the session's, and normal is the one it hides"
       (let ((session (quiet-session)))

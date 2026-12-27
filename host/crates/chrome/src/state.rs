@@ -1088,6 +1088,14 @@ pub struct ChromeState {
     /// wire so a state from a peer before which-key still draws.
     #[serde(default)]
     which_key: Option<WhichKey>,
+    /// The window's title, when the core named one (ADR-095).  The core owns the
+    /// name -- it is the focused page's title and the browser's own, and it says
+    /// what the window is showing -- so the window applies the string it was given
+    /// and keeps its own name only until one arrives.  Optional on the wire and
+    /// omitted when absent, so a state from a peer before the title still parses
+    /// and two states that name no title compare equal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    window_title: Option<String>,
 }
 
 impl ChromeState {
@@ -1109,6 +1117,7 @@ impl ChromeState {
             faces: Faces::default(),
             layout: ChromeLayout::default(),
             which_key: None,
+            window_title: None,
         }
     }
 
@@ -1123,7 +1132,21 @@ impl ChromeState {
             faces: Faces::default(),
             layout: ChromeLayout::default(),
             which_key: None,
+            window_title: None,
         }
+    }
+
+    /// The state with `title` as the window's title.
+    #[must_use]
+    pub fn with_window_title(mut self, title: Option<String>) -> Self {
+        self.window_title = title;
+        self
+    }
+
+    /// The window's title the core named, or `None` when it has named none.
+    #[must_use]
+    pub fn window_title(&self) -> Option<&str> {
+        self.window_title.as_deref()
     }
 
     /// The state with `tabs` as its strip.

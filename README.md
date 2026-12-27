@@ -45,7 +45,7 @@ Click it for the long film: all forty scenes, 77 s, H.264 at 1280x1080.*
 🧪 **Experimental.** anansi is already a browser to live in: two real engines
 behind one contract, a Guile core that owns the browser state and reloads from
 source while the window stays up, and a Rust host that owns the platform. The
-last tag is `v1.1.19`; the [release notes](docs/release-notes.md) say what each
+last tag is `v1.1.20`; the [release notes](docs/release-notes.md) say what each
 tag added and the [roadmap](docs/roadmap.md) says what is next. No tag promises
 a stable API yet.
 
@@ -87,7 +87,10 @@ a stable API yet.
   engine capability matrix with the evidence behind it.
 - **A real window**: GTK 4 chrome -- tab strip, mode line, echo area, prompt and
   which-key panel -- with `native`, `texture` and `frame` view backends and a
-  headless frame backend for tests.
+  headless frame backend for tests.  What the window shows is the core's: the
+  stylesheet is its faces (hover states included), the mode line and the window's
+  title come from the core, and no user-facing table is written in Rust
+  (ADR-095).
 - **Install and check**: Guix and Nix packages; `maak` tasks for formatting,
   lint, docs, builds, tiers, budgets, a soak, conformance and the release
   ritual; a frozen port contract and a generated API reference.

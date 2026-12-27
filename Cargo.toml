@@ -21,6 +21,12 @@ members = ["host/crates/*"]
 # The version of this checkout, and the only one: the git tag says it too, and a
 # test compares the two rather than keeping a second copy.  The tree is still
 # experimenting, so every number here but 1.0.0 is an experimental snapshot --
+# 1.1.20 sets the line where the host keeps no table of its own (ADR-095): a
+# face's `:hover` attributes render the chrome's interaction stylesheet, the
+# policy bundle's eighth section `downloads` carries the core's unsafe-extension
+# list to the host's download table, and the window's title is the core's text
+# carried beside the mode line.
+#
 # 1.1.19 makes the page keyboard-reachable (ADR-094): `hint` labels every link,
 # button and field a page shows and follows the one you pick, `hint-new-tab` opens
 # a labelled link in a new tab, `jump-heading` offers the page's outline and scrolls
@@ -347,7 +353,7 @@ members = ["host/crates/*"]
 # view has its own request context and proxy, and block, upgrade and redirect
 # rules are applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-version = "1.1.19"
+version = "1.1.20"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

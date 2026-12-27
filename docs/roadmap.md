@@ -21,7 +21,7 @@ The [milestone list](https://github.com/jjba23/anansi/milestones) is the
 progress view.  A tracking issue opens with the goal, the task checklist and
 the exit criteria; each task issue holds its scope and its "done when".
 
-# The active plan (2026-12-27, v1.1.19)
+# The active plan (2026-12-27, v1.1.20)
 
 M9 is closed; the Linux 1.0 blockers in M6/M7/M8 are what stands between this
 tree and 1.0.0.
@@ -91,6 +91,23 @@ evidence.  Beside it `anansi-host` names one feature preset per engine --
 `build-webkit`, `build-servo` and `build-all-engines` tasks; the default build
 and the gate still carry no engine.  What is still M12's is the next slice:
 multiprocess, devtools, native find and the other gaps ADR-082 names.
+
+## Settled in v1.1.20: the host keeps no table of its own
+
+ADR-095 sets the line: the host renders, transports, probes and schedules, and a
+user-facing table or rule is compiled by the core and carried as data.  Three
+things moved across it.  The window's interaction stylesheet became a `:hover`
+attribute of the face it belongs to, so `(anansi face)` renders the resting and
+the hover state of an element in one sheet and `native.rs` keeps none.  The
+unsafe-extension list `(anansi download)` refuses to open a download with travels
+in the policy bundle's new eighth section, `downloads` (version 2), and the
+host's download table installs it on `policy.set` instead of judging by its own
+copy.  And the window's title is the core's text: `chrome.mode-line` carries an
+optional `title` (the focused page's title and the browser's name), the host
+carries it on the window state and the window applies it.  What stays in Rust is
+named as the frame loop's own, a platform or engine fact, or a pre-bundle
+default; #51 tracks the remaining host tables (the which-key panel's caps, the
+strip's drawing constants, a download's name, the prompt's ranking).
 
 ## Settled in v1.1.19: the page comes to the keyboard, and the workflow is a workflow again
 
@@ -264,6 +281,7 @@ control rather than a renderer; its first slice is `v1.1.9`'s).
 
 | Tag | What it is | Installable |
 | --- | --- | --- |
+| `1.1.20` | the host keeps no table of its own (ADR-095): face `:hover` attributes render the interaction stylesheet so a mode can restyle hover and `native.rs` keeps no CSS; the policy bundle's eighth section `downloads` carries `(anansi download)`'s unsafe-extension list to the host, which installs it on `policy.set` (bundle version 2); `chrome.mode-line` carries an optional `title` (the focused page's title and the browser's name) that the window applies with `set_title` | yes |
 | `1.1.19` | the page comes to the keyboard (ADR-094): `hint` / `hint-new-tab` / `jump-heading` read the focused page with one `view.command` `evaluate` and offer its links, controls and headings as prompt rows (`C-c h` / `C-c n` / `C-c j` in emacs, `M-l` in cua, `f` / `F` in vi), `describe-bindings` (`C-h b`) prints the composed grammar, `tab-reopen` (`C-x t u`) pops a twenty-deep reopen stack; the CI workflow parses again after failing in zero seconds since v1.1.8, because `continue-on-error` is not legal on a job that calls a reusable workflow and the Servo job is now opt-in via `ANANSI_SERVO_CI` | yes |
 | `1.1.17` | the README shows the film again and the docs lose their numbering: the figure is `[![the short film](resources/anansi-demo.gif)](resources/anansi-demo.mp4)` because GitHub strips a raw `<video>` (ADR-089's update); ADR-092 drops the 46 numbered headings of design, architecture, core, host, quality and repository and rewrites every "Section N.M" citation in the tree -- chapters, ADRs, README, docstrings, comments, `protocol/schema.json`, `maak.scm` -- to the heading's name, with "Section 11/16/18" mapped to the roadmap, the guile-safe rules and the sibling rules; `scripts/docs-consistency.scm` loses its numbered-heading reader and the "Section N.M has no numbered heading" finding, the fixture tests drop the matching case, and a generated layout path (`reports/`, `target/`) matches with or without its trailing slash and `maak unit` makes `reports/` when it is missing, so the gate passes on a fresh clone (with a fixture test that removes `reports/`) | yes |
 | `1.1.16` | every document is Markdown (ADR-091): the chapters under `docs/`, the ADR index (`docs/adr/README.md`), the fixture and golden notes, the sibling pins and the generated API reference (`docs/api.md`) are `.md` and no `.org` file is tracked; link descriptions that were file names (`manual.org`, `design.org`, ...) are the document's title ("the manual", "the design"); `scripts/docs-consistency.scm` reads Markdown links and images, the layout block's fence and pipe tables only, `scripts/docs-gate.scm` generates Markdown, `scripts/release.scm` reads `docs/release-notes.md` with the heading shift and no Org pass, and the docs-consistency fixture tests are written in Markdown (with a broken-image case) | yes |

@@ -44,7 +44,7 @@ Four contracts have a version of their own and they move independently:
 
 | Contract | Version today | Where the constant lives |
 | --- | --- | --- |
-| the policy bundle | 1 | `policy-version` in `(anansi policy)` and `POLICY_VERSION` in `anansi-host` |
+| the policy bundle | 2 | `policy-version` in `(anansi policy)` and `POLICY_VERSION` in `anansi-host` |
 | the window state line | 1 | `WINDOW_STATE_VERSION` in `anansi-chrome` |
 | the engine-control wire | 1 | `ENGINE_WIRE_VERSION` in `anansi-chrome` |
 | the host/core socket | 1 | `protocol/schema.json` and the handshake's `protocol` |
@@ -296,11 +296,11 @@ that names the newer one arrives.
 The core prints it with `--dump-policy` and sends it as the `policy.set` method's
 params; the host decodes it strictly with one decoder
 (`host/crates/anansi-host/src/policy.rs`).  The bundle is the data, not a wrapper:
-a JSON object with `version` and the seven sections in this order.
+a JSON object with `version` and the eight sections in this order.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `version` | number | `1` today.  Required. |
+| `version` | number | `2` today.  Required. |
 | `keys` | object | the compiled keymap: `{mode, bindings: {chord: command}, prefixes: [chord], passthrough: [chord], leader, which-key: {enabled, delay-ms}}` |
 | `events` | array of strings | the host-to-core event names the core listens for, sorted |
 | `prompt` | object or `false` | `false` (or `null`) when no prompt is open; otherwise `{title, input, selected}` |
@@ -308,6 +308,7 @@ a JSON object with `version` and the seven sections in this order.
 | `chrome` | object | `{theme, light, dark}`: the same value a `faces.changed` event carries |
 | `content` | array | content rules: `{kind, mode, text? , url?, when?}` |
 | `capabilities` | array of strings | the capability names the enabled modes declared, sorted |
+| `downloads` | object | `{unsafe-extensions: [name]}`: the extensions the host never opens a download with, which is the core's `(anansi download)` rule (ADR-095).  A list that is empty or missing is refused by name |
 
 An **intercept** rule's `action` is one of:
 

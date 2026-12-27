@@ -206,6 +206,9 @@ impl SmoothScroll {
 /// window has room for.
 const ECHO_ROWS_MAX: usize = 20;
 
+/// The longest window title `chrome.mode-line` may carry, as the schema says.
+const MODE_LINE_TITLE_MAX: usize = 4000;
+
 /// The most spans a `chrome.mode-line` event may carry, as the schema says.
 ///
 /// A mode line is a handful of facts -- the buffer's name, the modes on it, the
@@ -1042,6 +1045,11 @@ pub struct Browser {
     /// sent and composes nothing; `None` is the window that exists before a core has
     /// connected, and `window_state` falls back to the engine facts it has.
     mode_line: Option<ModeLine>,
+    /// The window's title the core last named in `chrome.mode-line`, or `None`
+    /// before it has named one (ADR-095).  The title is the core's: it is the
+    /// focused page's title and the browser's own name, and the host carries the
+    /// string to the window without composing one itself.
+    window_title: Option<String>,
     /// The downloads this host is writing (M4-09).  It is the browser's for the same
     /// reason the views are: the engine's reports arrive on the frame tick, the
     /// events leave on the same tick, and one owner is what keeps a download out of
@@ -1156,6 +1164,7 @@ impl Browser {
             layout: ChromeLayout::default(),
             echo_rows: Vec::new(),
             mode_line: None,
+            window_title: None,
             downloads: Downloads::new(),
             scale: default_scale(),
             display: DisplayInfo::default(),
@@ -1250,7 +1259,8 @@ impl Browser {
                 .with_prompt(self.prompt.clone())
                 .with_faces(self.faces.clone())
                 .with_layout(self.layout)
-                .with_which_key(self.which_key.clone()),
+                .with_which_key(self.which_key.clone())
+                .with_window_title(self.window_title.clone()),
             panes,
         )
         .with_claims(self.key_claims())
@@ -1612,6 +1622,12 @@ impl Browser {
             .with_reason("intercept")
         })?;
         self.intercept = rules;
+        // The download rule is the core's: the extension list `(anansi download)`
+        // never opens reaches the table here, so the host judges a finished
+        // download by the list the core compiled and keeps no copy of its own
+        // (ADR-095).
+        self.downloads
+            .set_unsafe_extensions(bundle.unsafe_extensions().to_vec());
         let content = bundle.content().to_vec();
         let content_changed = self.content != content;
         self.content = content;
@@ -3123,12 +3139,31 @@ impl Browser {
                 format!("could not be read as a row of spans: {error}"),
             )
         })?;
-        if self.mode_line.as_ref() != Some(&mode_line) {
+        // The window's title travels beside the spans: it changes at the same
+        // moments (a title, an address, a focus, a tab switch), and the core is
+        // what names it (ADR-095).  A title that is not a string is refused by
+        // name, and one the schema bounds as a row's text is bounded here too.
+        let title = match payload.get("title") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(text)) if text.len() <= MODE_LINE_TITLE_MAX => Some(text.clone()),
+            Some(_) => {
+                return Err(refusal(
+                    event,
+                    "title",
+                    format!(
+                        "is not a string of at most {MODE_LINE_TITLE_MAX} bytes; a window's \
+                         title is the core's text"
+                    ),
+                ));
+            }
+        };
+        if self.mode_line.as_ref() != Some(&mode_line) || self.window_title != title {
             announce(&format!(
                 "chrome.mode-line with {} span(s)",
                 mode_line.spans().len()
             ));
             self.mode_line = Some(mode_line);
+            self.window_title = title;
             self.refresh_window();
         }
         Ok(())
@@ -4643,6 +4678,42 @@ mod tests {
     }
 
     #[test]
+    fn the_downloads_section_is_the_rule_the_download_table_applies() {
+        let mut browser = mock();
+        let mut bundle: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../protocol/fixtures/policy.json"))
+                .expect("the fixture is the bundle --dump-policy prints");
+        bundle["downloads"] = json!({ "unsafe-extensions": ["runme"] });
+        browser
+            .set_policy(&bundle)
+            .expect("a downloads section is a bundle this host reads");
+        assert_eq!(
+            browser.downloads().unsafe_extensions(),
+            ["runme".to_owned()],
+            "the core's list is the table's list (ADR-095)"
+        );
+        assert!(
+            browser.downloads().never_opens("installer.runme"),
+            "and a finished download is judged by it"
+        );
+        assert!(
+            !browser.downloads().never_opens("setup.exe"),
+            "the host's own default list is replaced, not appended to"
+        );
+        let mut empty = bundle.clone();
+        empty["downloads"] = json!({ "unsafe-extensions": [] });
+        let refused = browser
+            .set_policy(&empty)
+            .expect_err("a bundle that turns the rule off is refused");
+        assert_eq!(refused.reason.as_deref(), Some("policy"));
+        assert_eq!(
+            browser.downloads().unsafe_extensions(),
+            ["runme".to_owned()],
+            "and a refused bundle leaves the installed list in force"
+        );
+    }
+
+    #[test]
     fn a_headers_rule_reaches_the_engine_with_its_pairs() {
         let engine = double();
         let mut browser = Browser::with_sink(Engines::Mock(engine.clone()), None, None);
@@ -5235,6 +5306,85 @@ mod tests {
         assert!(
             last.chrome().mode_line_spans().is_empty(),
             "and it clears the line the window was drawing"
+        );
+    }
+
+    #[test]
+    fn the_window_s_title_is_the_cores_text_beside_the_spans() {
+        // ADR-095: what a window is called is the core's text, exactly as which
+        // facts its mode line carries is.  The title rides on `chrome.mode-line`
+        // because the two change at the same moments, and the host carries it to
+        // the window without composing one.
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        let states: Rc<RefCell<Vec<anansi_chrome::WindowState>>> =
+            Rc::new(RefCell::new(Vec::new()));
+        let seen = Rc::clone(&states);
+        let mut browser = Browser::with_sink(
+            Engines::Mock(double()),
+            Some(Box::new(move |state| seen.borrow_mut().push(state))),
+            None,
+        );
+        browser
+            .apply_event(
+                EventName::ChromeModeLine,
+                &json!({
+                    "event": "chrome.mode-line",
+                    "title": "GNU Guile — anansi",
+                    "spans": [{ "role": "title", "text": "GNU Guile" }]
+                }),
+            )
+            .expect("a mode line with a title is applied");
+        let last = states
+            .borrow()
+            .last()
+            .cloned()
+            .expect("the message sent a state to the window");
+        assert_eq!(
+            last.chrome().window_title(),
+            Some("GNU Guile — anansi"),
+            "the window's title is the core's string"
+        );
+
+        // The title is the core's and not the mode line's: a message with no
+        // title keeps the window's own name, which is what a core before the
+        // field sends.
+        browser
+            .apply_event(
+                EventName::ChromeModeLine,
+                &json!({
+                    "event": "chrome.mode-line",
+                    "spans": [{ "role": "title", "text": "GNU Guile" }]
+                }),
+            )
+            .expect("a mode line without a title is applied");
+        let last = states
+            .borrow()
+            .last()
+            .cloned()
+            .expect("the message sent a state to the window");
+        assert_eq!(
+            last.chrome().window_title(),
+            None,
+            "and a core that names none leaves the window's own name alone"
+        );
+
+        let refusal = browser
+            .apply_event(
+                EventName::ChromeModeLine,
+                &json!({
+                    "event": "chrome.mode-line",
+                    "title": 7,
+                    "spans": []
+                }),
+            )
+            .expect_err("a title that is not a string is refused");
+        assert_eq!(refusal.kind, ErrorKind::Malformed);
+        assert!(
+            refusal.message.contains("title"),
+            "the refusal names the field, got {:?}",
+            refusal.message
         );
     }
 

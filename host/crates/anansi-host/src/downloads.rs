@@ -64,15 +64,20 @@ pub struct Downloads {
     pending: Vec<Outgoing>,
     /// The program `open` and `reveal` run.
     opener: PathBuf,
+    /// The extensions `open` refuses, as the core's policy named them.
+    unsafe_extensions: Vec<String>,
 }
 
-/// The extensions anansi never hands to the desktop's opener.
+/// The extensions anansi never hands to the desktop's opener, before a bundle.
 ///
 /// The list is executable and installer formats, not every file a person might not
 /// want: a browser that refused a PDF would be a browser that could not open its own
-/// downloads.  The check is on the name the host already made safe, and it is a
-/// defence beside the core's (M5-05), because a clear sentence in the core is not a
-/// lock on the opener.
+/// downloads.  It is the host's *default*, not its rule: the core compiles the same
+/// list from `(anansi download)` into the policy bundle's downloads section and
+/// [`Downloads::set_unsafe_extensions`] installs it, so the table a running session
+/// applies is the core's (ADR-095).  What is left here is what a host with no core
+/// yet uses, and a defence beside the core's sentence (M5-05): a clear refusal in
+/// the core is not a lock on the opener.
 pub const EXECUTABLE_EXTENSIONS: [&str; 16] = [
     "apk", "appimage", "bat", "cmd", "com", "deb", "dmg", "exe", "jar", "msi", "pkg", "ps1", "rpm",
     "scr", "sh", "vbs",
@@ -86,10 +91,18 @@ pub const EXECUTABLE_EXTENSIONS: [&str; 16] = [
 /// hidden file's name and not an extension, so `.bashrc` does not become `bashrc`.
 #[must_use]
 pub fn is_executable_name(name: &str) -> bool {
+    ends_in_any_of(name, EXECUTABLE_EXTENSIONS.iter().copied())
+}
+
+/// Whether `name` ends in one of `extensions`, by the rule above.
+///
+/// The extensions are the ones the table's current list holds: the core's, once a
+/// policy bundle has been installed, and [`EXECUTABLE_EXTENSIONS`] before that.
+fn ends_in_any_of<'a>(name: &str, extensions: impl Iterator<Item = &'a str>) -> bool {
     let trimmed = name.trim_end_matches(['.', ' ']);
     match trimmed.rsplit_once('.') {
-        Some((stem, extension)) if !stem.is_empty() => EXECUTABLE_EXTENSIONS
-            .iter()
+        Some((stem, extension)) if !stem.is_empty() => extensions
+            .into_iter()
             .any(|known| extension.eq_ignore_ascii_case(known)),
         _ => false,
     }
@@ -109,7 +122,38 @@ impl Downloads {
             entries: Vec::new(),
             pending: Vec::new(),
             opener: program.into(),
+            unsafe_extensions: EXECUTABLE_EXTENSIONS
+                .iter()
+                .map(|known| (*known).to_owned())
+                .collect(),
         }
+    }
+
+    /// Install the unsafe extension list the core's policy bundle named.
+    ///
+    /// The list is the core's `(anansi download)` rule; installing it replaces the
+    /// host's default with the table a session actually runs on (ADR-095).  The
+    /// rows already in the table stay: a download that finished before a reload is
+    /// still a download the new list judges.
+    pub fn set_unsafe_extensions(&mut self, extensions: impl IntoIterator<Item = String>) {
+        self.unsafe_extensions = extensions.into_iter().collect();
+    }
+
+    /// The extensions the table refuses to open, as the core last named them.
+    #[must_use]
+    pub fn unsafe_extensions(&self) -> &[String] {
+        &self.unsafe_extensions
+    }
+
+    /// Whether `name` ends in one of the table's unsafe extensions.
+    #[must_use]
+    pub fn never_opens(&self, name: &str) -> bool {
+        ends_in_any_of(
+            name,
+            self.unsafe_extensions
+                .iter()
+                .map(std::string::String::as_str),
+        )
     }
 
     /// Apply one engine report, queueing the event it becomes.
@@ -250,7 +294,7 @@ impl Downloads {
     pub fn open_target(&self, params: &Value) -> Result<PathBuf, ErrorBody> {
         let path = self.target(params, "download.open")?;
         if let Some(name) = path.file_name().and_then(|name| name.to_str())
-            && is_executable_name(name)
+            && self.never_opens(name)
         {
             return Err(ErrorBody::new(
                 ErrorKind::Malformed,
@@ -536,6 +580,25 @@ mod tests {
             events[0].payload["reason"],
             "the browser asked the engine to cancel the download"
         );
+    }
+
+    #[test]
+    fn the_table_refuses_the_extensions_the_core_named() {
+        let mut downloads = Downloads::with_opener("/bin/true");
+        assert!(
+            downloads.never_opens("setup.exe"),
+            "the default list refuses an executable before any bundle arrives"
+        );
+        downloads.set_unsafe_extensions(["runme".to_owned()]);
+        assert!(
+            downloads.never_opens("installer.runme"),
+            "the installed list is the rule the table applies"
+        );
+        assert!(
+            !downloads.never_opens("setup.exe"),
+            "the default list is replaced rather than kept beside the core's"
+        );
+        assert_eq!(downloads.unsafe_extensions(), ["runme".to_owned()]);
     }
 
     #[test]

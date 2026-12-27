@@ -63,6 +63,7 @@
 | [ADR-092](092-the-chapters-are-cited-by-name-not-by-number.md) | the chapters are cited by name, not by number | accepted | 2026-12-18 | documentation (the docs tree; follows ADR-091) |
 | [ADR-093](093-the-pointer-and-cursor-follow-the-page.md) | the pointer lands on the pixel it points at, and pages show their cursor | accepted | 2026-12-18 | page input (input and cursor across the three adapters) |
 | [ADR-094](094-element-hints-and-headings-are-read-from-the-page.md) | the page's elements come to the keyboard as prompt rows | accepted | 2026-12-27 | the chrome's interaction, and M2-08's first slice (the reopen stack) |
+| [ADR-095](095-the-host-keeps-no-table-of-its-own.md) | the host keeps no table of its own | accepted | 2026-12-27 | the hackability contract, after ADR-051 and ADR-052 |
 
 # The numbers that have no file
 

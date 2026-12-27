@@ -18,6 +18,7 @@
 (define-module (veritas unit policy)
   #:use-module (veritas veritas)
   #:use-module (anansi policy)
+  #:use-module (anansi download)
   #:use-module (anansi session)
   #:use-module (anansi mode)
   #:use-module (anansi prompt)
@@ -58,10 +59,11 @@
 ;; default so a test names only the section it is about.
 (define* (bundle #:key (keys (snapshot)) (events '#()) (prompt #f)
                  (intercept '#()) (chrome (chrome-section)) (content '#())
-                 (capabilities '#()))
+                 (capabilities '#())
+                 (downloads (list (cons "unsafe-extensions" (vector "exe")))))
   (make-policy #:keys keys #:events events #:prompt prompt
                #:intercept intercept #:chrome chrome #:content content
-               #:capabilities capabilities))
+               #:capabilities capabilities #:downloads downloads))
 
 (define (quiet-session)
   (make-session #:request (lambda (method parameters)
@@ -79,17 +81,18 @@
 (define policy-suite
   (suite "policy"
 
-    (test "the bundle is versioned and lists the seven sections in the spec's order"
+    (test "the bundle is versioned and lists the eight sections in the spec's order"
       (let ((policy (bundle)))
-        (assert-equal #:expect 1
+        (assert-equal #:expect 2
           #:got (policy-version)
-          #:name "the bundle's version is 1")
-        (assert-equal #:expect '(keys events prompt intercept chrome content capabilities)
+          #:name "the bundle's version is 2")
+        (assert-equal #:expect '(keys events prompt intercept chrome content
+                                      capabilities downloads)
           #:got (policy-sections)
           #:name "the sections are compiled policy's table, in its order")
         (assert-equal
           #:expect '("version" "keys" "events" "prompt" "intercept" "chrome"
-                     "content" "capabilities")
+                     "content" "capabilities" "downloads")
           #:got (map car (policy->alist policy))
           #:name "a dump writes the version first, then the sections in order")))
 
@@ -120,7 +123,15 @@
                (lambda () (make-policy #:keys (snapshot)
                                        #:chrome (chrome-section)
                                        #:capabilities (vector 'network))))
-        #:name "a capability that is a symbol is refused: the bundle is data"))
+        #:name "a capability that is a symbol is refused: the bundle is data")
+      (assert-matches #:pattern (make-regexp "downloads are the unsafe extension list")
+        #:got (refusal-message
+               (lambda () (make-policy #:keys (snapshot)
+                                       #:chrome (chrome-section)
+                                       #:downloads '((unsafe-extensions . ("exe"))))))
+        #:name
+        (string-append "a downloads section that is a list rather than the"
+                       " wire's vector is refused")))
 
     (test "a diff names exactly the sections that differ, in the spec's order"
       (let ((base (bundle)))
@@ -169,6 +180,27 @@
         (assert-equal #:expect '()
           #:got (policy-diff policy (session-policy session))
           #:name "so a second compile of the same session is the same bundle")))
+
+    (test "the downloads section is the core's own extension list (ADR-095)"
+      (let* ((session (quiet-session))
+             (section (policy-downloads (session-policy session))))
+        (assert-equal #:expect (list->vector (download-unsafe-extensions))
+          #:got (assoc-ref section "unsafe-extensions")
+          #:name
+          (string-append "the host is handed the list `(anansi download)' refuses"
+                         " to open, so it keeps no copy of its own"))
+        (assert-true (and (member "exe" (vector->list
+                                         (assoc-ref section "unsafe-extensions")))
+                       #t)
+          #:name "which names the executable formats")
+        (assert-equal #:expect '(downloads)
+          #:got (policy-diff (session-policy session)
+                             (bundle #:keys (session-keymap-snapshot session)
+                                     #:events (policy-forwarded-events '())
+                                     #:chrome (policy-chrome (session-policy session))
+                                     #:downloads (list (cons "unsafe-extensions"
+                                                             (vector "exe")))))
+          #:name "and it is the section a different list changes")))
 
     (test "a mode's declarations are checked against the forwarding set"
       (let* ((session (quiet-session))
@@ -241,10 +273,10 @@
     (test "describe-policy leaves one row per section in the echo area"
       (let* ((session (quiet-session))
              (rows (session-dispatch session 'describe-policy '())))
-        (assert-length #:expect 8
+        (assert-length #:expect 9
           #:got rows
           #:name "the version and one row per section")
-        (assert-equal #:expect "Policy version 1"
+        (assert-equal #:expect "Policy version 2"
           #:got (car rows)
           #:name "the first row names the version")
         (assert-matches #:pattern (make-regexp "^keys: normal; bindings ")
@@ -265,8 +297,11 @@
         (assert-equal #:expect "capabilities: none"
           #:got (list-ref rows 7)
           #:name "and no mode has declared one")
+        (assert-equal #:expect "downloads: 16 extensions never opened"
+          #:got (list-ref rows 8)
+          #:name "and the download rule is the core's list, counted")
         (assert-equal #:expect rows
-          #:got (take-right (session-echo session) 8)
+          #:got (take-right (session-echo session) 9)
           #:name "the rows are left where a windowless session prints them")))
 
     (test "the default session's bundle is the golden fixture, byte for byte"

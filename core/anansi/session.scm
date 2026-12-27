@@ -310,6 +310,7 @@
             session-mode-line
             session-mode-line-message
             session-publish-mode-line!
+            session-window-title
             session-publish-echo!
             session-config
             session-config-file
@@ -4943,13 +4944,43 @@ nothing to describe."
       spans
       (cons (cons 'mode (symbol->string key-mode)) spans))))
 
+;; The window's title for @var{session}, as the core names it (ADR-095).
+;;
+;; The title is the browser's own name with the focused page's title in front of
+;; it, the way every browser names its window, so the window says what it is
+;; showing instead of only what program it is.  A buffer with no title yet -- a
+;; page still loading, the start page, a session with no window -- names the
+;; browser alone, and an empty or blank title is the same as none: a window called
+;; " — anansi" would be a title that says nothing twice.
+(define %window-title-name
+  "anansi")
+
+(define (session-window-title session)
+  "Return the window's title @var{session} states: the focused page and the browser.
+
+The string is the core's: the focused buffer's title and the browser's own name,
+separated by an em dash when the page has a title and the name alone when it does
+not (ADR-095).  The window applies it and decides neither part, so a mode that
+wants to name the window has one place to do it."
+  (let ((window (session-window session)))
+    (let ((title (and window
+                   (let ((buffer (window-buffer window)))
+                     (and buffer (buffer-title buffer))))))
+      (if (and (string? title) (not (string-null? (string-trim-both title))))
+        (format #f "~a — ~a" (string-trim-both title) %window-title-name)
+        %window-title-name))))
+
 (define (session-mode-line-message session)
   "Return @var{session}'s mode line as the `chrome.mode-line' message.
 
 The spans travel as objects of a role and a text, because that is what the schema
 declares and what the window's chrome state is: a role is the drawing vocabulary,
-so the window styles a span without deciding what the span means (ADR-051)."
+so the window styles a span without deciding what the span means (ADR-051).  The
+message carries the window's title beside the spans, because the two change at
+the same moments -- a title, an address, a load, a focus, a tab switch -- and the
+core is what names both (ADR-095)."
   (list (cons "event" %chrome-mode-line)
+        (cons "title" (session-window-title session))
         (cons "spans"
               (list->vector
                (map (lambda (span)
@@ -5582,7 +5613,12 @@ with no session, and `describe-policy' shows its counts in the echo area."
                     (cons "light" (faces-css (%session-faces session) 'light))
                     (cons "dark" (faces-css (%session-faces session) 'dark)))
      #:content (list->vector (session-mode-rules session 'content))
-     #:capabilities (policy-declared-capabilities modes))))
+     #:capabilities (policy-declared-capabilities modes)
+     ;; The extension list `(anansi download)' refuses to open travels to the
+     ;; host, so the host applies the core's rule and keeps no copy of its own
+     ;; (ADR-095).
+     #:downloads (list (cons "unsafe-extensions"
+                             (list->vector (download-unsafe-extensions)))))))
 
 ;; ====== Jobs (M3-09) ======
 

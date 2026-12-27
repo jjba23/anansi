@@ -6,8 +6,8 @@
 ;; The policy bundle: what the core compiles for the host to execute, as one
 ;; value (README.md the object model and compiled policy; task M3-06).
 ;;
-;; Compiled policy gives the bundle seven sections -- keys, events, prompt,
-;; intercept, chrome, content and capabilities -- and says the core compiles
+;; Compiled policy gives the bundle eight sections -- keys, events, prompt,
+;; intercept, chrome, content, capabilities and downloads -- and says the core compiles
 ;; them from commands, modes, hooks, keymaps, prompt sources, intercept rules,
 ;; chrome rows and content scripts, sends the bundle on load, mode change and
 ;; reload, and prints it with `--dump-policy'.  This module is the value that
@@ -58,6 +58,7 @@
             policy-chrome
             policy-content
             policy-capabilities
+            policy-downloads
             policy-sections
             policy-section
             policy->alist
@@ -76,16 +77,16 @@
 
 ;; ====== The sections, in the spec's order ======
 
-;; The seven sections of compiled policy's table, in the order a dump prints them.
+;; The eight sections of compiled policy's table, in the order a dump prints them.
 ;; A diff walks this list, so the order is also the order a report names changes
 ;; in, and it is what keeps two reports of the same change identical text.
 (define %sections
-  '(keys events prompt intercept chrome content capabilities))
+  '(keys events prompt intercept chrome content capabilities downloads))
 
 ;; The bundle's version.  The schema will validate against this number once the
 ;; host's decoder lands (M3-06's remaining wire); a core and a host that disagree
 ;; about what a section means need a number to say so with.
-(define %policy-version 1)
+(define %policy-version 2)
 
 (define (policy-version)
   "Return the policy bundle's version: a whole number, 1 today."
@@ -227,10 +228,20 @@ and not Scheme it evaluates."
     (string? (assoc-ref value "light"))
     (string? (assoc-ref value "dark"))))
 
+;; The downloads section: the one table the host used to keep a copy of.  It is
+;; the extension list `(anansi download)' refuses to open, as the names the host
+;; compares a finished download's last extension against (ADR-095).
+(define (downloads? value)
+  (and (list? value)
+    (every pair? value)
+    (equal? (map car value) '("unsafe-extensions"))
+    (string-vector? (assoc-ref value "unsafe-extensions"))))
+
 ;; ====== The record ======
 
 (define-record-type <policy>
-  (%make-policy version keys events prompt intercept chrome content capabilities)
+  (%make-policy version keys events prompt intercept chrome content capabilities
+                downloads)
   %policy?
   (version %policy-version-field)
   (keys %policy-keys)
@@ -239,22 +250,25 @@ and not Scheme it evaluates."
   (intercept %policy-intercept)
   (chrome %policy-chrome)
   (content %policy-content)
-  (capabilities %policy-capabilities))
+  (capabilities %policy-capabilities)
+  (downloads %policy-downloads))
 
 (define (policy? value)
   "Return @code{#t} when @var{value} is a compiled policy bundle."
   (%policy? value))
 
 (define* (make-policy #:key keys (events '#()) (prompt #f) (intercept '#())
-                      chrome (content '#()) (capabilities '#()))
+                      chrome (content '#()) (capabilities '#())
+                      (downloads '((unsafe-extensions . #()))))
   "Return a policy bundle with the sections the caller compiled.
 
 @var{keys} is the six-field keymap snapshot `keymap.changed' already carries;
 @var{events} a vector of event names; @var{prompt} the open prompt's descriptor
 (a title, its input and the selected row's index) or @code{#f}; @var{intercept}
 and @var{content} are vectors, empty until a mode compiles a rule; @var{chrome}
-is the theme and both stylesheets; and @var{capabilities} a vector of the names
-the enabled modes declared.
+is the theme and both stylesheets; @var{capabilities} a vector of the names
+the enabled modes declared; and @var{downloads} the extension list the host
+refuses to open a finished download with, as @code{(unsafe-extensions . #(...))}.
 
 Every section is checked, and a section that is not wire-ready is refused by
 name: a bundle with a symbol or a procedure in it would fail where nobody can
@@ -283,8 +297,12 @@ read the sentence."
     (refuse 'make-policy
             "a bundle's capabilities are a vector of names, not ~s"
             capabilities))
+  (unless (downloads? downloads)
+    (refuse 'make-policy
+            "a bundle's downloads are the unsafe extension list, not ~s"
+            downloads))
   (%make-policy %policy-version keys events prompt intercept chrome content
-                capabilities))
+                capabilities downloads))
 
 ;; Every accessor checks its argument for the reason the face module's do: a
 ;; record error three frames down is not the sentence a caller can act on.
@@ -330,6 +348,16 @@ read the sentence."
     (refuse 'policy-capabilities "capabilities are asked of a policy, not ~s" policy))
   (%policy-capabilities policy))
 
+(define (policy-downloads policy)
+  "Return the bundle's downloads section: the extensions the host never opens.
+
+The list is @code{(unsafe-extensions . #(...))}, compiled from `(anansi
+download)'.  It is the core's rule travelling to the host so the host needs no
+copy of its own (ADR-095)."
+  (unless (policy? policy)
+    (refuse 'policy-downloads "downloads are asked of a policy, not ~s" policy))
+  (%policy-downloads policy))
+
 (define (policy-sections)
   "Return the bundle's section names, in the order a dump prints them."
   %sections)
@@ -346,6 +374,7 @@ read the sentence."
     [(chrome) (policy-chrome policy)]
     [(content) (policy-content policy)]
     [(capabilities) (policy-capabilities policy)]
+    [(downloads) (policy-downloads policy)]
     [else
       (refuse 'policy-section
               "~s is not a policy section; the sections are ~s"
@@ -357,7 +386,7 @@ read the sentence."
 (define (policy->alist policy)
   "Return @var{policy} as the alist the JSON encoder writes.
 
-The version comes first, then the seven sections in the spec's order, so a dump
+The version comes first, then the eight sections in the spec's order, so a dump
 of the same bundle is the same text twice.  Every value is already wire-ready;
 `make-policy' is what keeps that true."
   (unless (policy? policy)
@@ -369,7 +398,8 @@ of the same bundle is the same text twice.  Every value is already wire-ready;
         (cons "intercept" (policy-intercept policy))
         (cons "chrome" (policy-chrome policy))
         (cons "content" (policy-content policy))
-        (cons "capabilities" (policy-capabilities policy))))
+        (cons "capabilities" (policy-capabilities policy))
+        (cons "downloads" (policy-downloads policy))))
 
 (define (policy-diff before after)
   "Return the sections that differ between @var{before} and @var{after}.
@@ -413,7 +443,8 @@ the JSON for a reader who wants all of it."
          (intercept (policy-intercept policy))
          (chrome (policy-chrome policy))
          (content (policy-content policy))
-         (capabilities (policy-capabilities policy)))
+         (capabilities (policy-capabilities policy))
+         (downloads (policy-downloads policy)))
     (list
      (format #f "Policy version ~a" (policy-version))
      (format #f "keys: ~a; bindings ~a; prefixes ~a; passthrough ~a"
@@ -441,4 +472,8 @@ the JSON for a reader who wants all of it."
      (format #f "capabilities: ~a"
              (if (zero? (vector-length capabilities))
                "none"
-               (string-join (vector->list capabilities) ", "))))))
+               (string-join (vector->list capabilities) ", ")))
+     (format #f "downloads: ~a never opened"
+             (count-phrase
+              (vector-length (assoc-ref downloads "unsafe-extensions"))
+              "extension")))))

@@ -1802,10 +1802,11 @@ two backends draw the same colours instead of each deciding its own.
 The default faces cover the window, the mode line's roles (the buffer and its
 modes, the URL, the title, the load state, the zoom factor and the find count),
 the echo area, the tab strip and its states, the tab's close mark, and the
-prompt and its annotation.  Hovering a tab, its close mark or a prompt row is
-feedback the window adds itself: a rule after the theme's sheet tints whatever
-the theme drew, so hover is the same in light and dark and is not a second
-palette to keep in step.
+prompt and its annotation.  Hovering a tab, its close mark or a prompt row is a
+`:hover` attribute of that element's face, so the hover state is rendered as
+`.class:hover` right after the face's own rule and the window keeps no
+interaction sheet of its own (ADR-095): a mode that restyles a face restyles
+what it does under the pointer too.
 Two commands describe them:
 
 | Command | What it does |
@@ -1836,8 +1837,10 @@ stylesheet:
 ```
 
 The attribute names are `:foreground`, `:background`, `:weight`, `:slant`,
-`:underline`, `:padding`, `:box`, `:border-radius`, `:opacity`, `:shadow` and
-`:backdrop-blur`.  A colour is any CSS colour; `:weight` is `normal` or `bold`;
+`:underline`, `:padding`, `:box`, `:border-radius`, `:opacity`, `:shadow`,
+`:backdrop-blur` and `:hover` -- the last whose value is another attribute list
+in the same vocabulary, stating what the element does while the pointer is over
+it.  A colour is any CSS colour; `:weight` is `normal` or `bold`;
 `:slant` is `normal` or `italic`; `:underline` is `#t` or `#f`; `:opacity` is a
 number from 0 through 1; `:backdrop-blur` is a CSS length such as `"12px"` or a
 number of pixels; the other attributes take CSS text.  The class is the hook: a
@@ -1987,9 +1990,11 @@ The core compiles the policy the browser runs on into one value, the *policy
 bundle*.  The sections are the ones the spec names: `keys`, the snapshot the
 host routes with; `events`, the events the host forwards; `prompt`, the open
 prompt's question and input; `intercept` and `content`, the rules the core
-compiles for the engine (empty today); `chrome`, the theme and both sheets;
-and `capabilities`, what the enabled modes declared.  A version number travels
-with the sections, so a core and a host can name a disagreement.
+compiles for the engine; `chrome`, the theme and both sheets; `capabilities`,
+what the enabled modes declared; and `downloads`, the extension list the host
+never opens a finished download with (the core's `(anansi download)` rule, so
+the host keeps no copy of its own; ADR-095).  A version number travels with the
+sections -- version 2 today -- so a core and a host can name a disagreement.
 
 `M-x describe-policy` shows the bundle as one line per section in the echo
 area, and the window draws the same rows below the page.  A reader who wants

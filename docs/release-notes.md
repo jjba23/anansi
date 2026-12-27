@@ -1,3 +1,90 @@
+# v1.1.20 -- the host keeps no table of its own
+
+This is `v1.1.20`.  ADR-095 sets a line the tree had been crossing one small
+piece at a time: the host renders, transports, probes and schedules, and every
+user-facing table or rule is written in Scheme, compiled by the core and carried
+to the host as data.  What stays in Rust is named for what it is -- the frame
+loop's own (invariant 2), a platform or engine fact (invariant 12), or the
+default a host uses before a core has spoken.
+
+Three things moved across the line in this release:
+
+- **The window's interaction stylesheet is a face attribute.**  `:hover` joins
+  the face vocabulary with an attribute list of its own, `faces-css` renders it
+  as `.class:hover` after the face's rule in the same sheet, and the default
+  `tab`, `prompt-row` and `tab-close` faces carry the three rules the window had
+  hard-coded.  `native.rs` keeps no CSS of its own, and a mode that restyles a
+  face restyles what it does under the pointer.
+- **The download rule travels in the policy bundle.**  The bundle's eighth
+  section, `downloads`, carries `(anansi download)`'s unsafe-extension list, and
+  the host's download table installs it on `policy.set`: `download.open` judges
+  a finished file by the core's list instead of the host's own copy, which stays
+  only as the documented pre-bundle default.  The bundle is version 2 (a core
+  must send the section; a host refuses a bundle without it, and an empty list
+  is refused by name because a browser whose safety rule could be emptied would
+  not have one).
+- **The window's title is the core's text.**  `chrome.mode-line` carries an
+  optional `title` -- the focused page's title and the browser's own name, or
+  the browser's name alone -- and the window applies it, so a window with six
+  tabs open says which page it shows.  The field is additive: a message with no
+  title leaves the window's own name, and the title rides on the mode-line event
+  because the two change at the same moments.
+
+The direction is written down where the tree states its rules: the invariants
+(`docs/architecture.md`), the host chapter's "What the host may not own",
+`docs/host.md`, and ADR-095's own list of what still belongs to the host.
+
+## Faces: `:hover` is an attribute
+
+- `defface` accepts `:hover` whose value is another attribute alist in the same
+  vocabulary; a hover of a hover and an attribute outside the vocabulary are
+  refused by name.
+- `faces-css` renders `.class:hover { ... }` right after the face's own rule,
+  per theme, and a face whose only attribute is `:hover` still gets its hover
+  rule.
+- The default `tab`, `prompt-row` and `tab-close` faces carry the tint, the
+  row tint and the close mark's red.  `host/crates/chrome/src/native.rs` no
+  longer appends an interaction sheet, so the stylesheet the window installs is
+  the core's from end to end.
+
+## Policy bundle version 2: `downloads`
+
+- `(anansi policy)` gains the `downloads` section
+  (`{"unsafe-extensions": [...]}`), compiled from `(anansi download)`'s
+  `download-unsafe-extensions`; `make-policy`, `policy->alist`,
+  `policy-section`, `policy-diff` and `policy-report` all know it, and
+  `describe-policy` prints `downloads: 16 extensions never opened`.  The bundle
+  version moves to 2.
+- `anansi-host`'s decoder (`policy.rs`) refuses a bundle without the section, a
+  list that is not an array of non-empty strings, and an empty list; the host's
+  `Downloads` table takes the list on `policy.set` and refuses `download.open`
+  by it.  `EXECUTABLE_EXTENSIONS` is now documented as the pre-bundle default.
+- `protocol/fixtures/policy.json` re-emitted and `docs/port-contract.md`'s
+  bundle table updated.
+
+## The window's title
+
+- `chrome.mode-line` gains an optional `title` (schema, `protocol/schema.json`),
+  which the core compiles in `session-window-title`: the focused buffer's title
+  and `anansi`, joined by an em dash, or `anansi` alone when the page has no
+  title yet.
+- The host reads it in `set_mode_line` (refusing a title that is not a string by
+  name), carries it on `ChromeState::window_title` (omitted on the wire when
+  absent, so older states still parse and compare equal) and the window applies
+  it with `set_title`.
+
+## What is still not here
+
+The host still owns a few tables that are not frame-loop, platform or limit
+code, and they are named in #51 rather than implied: the which-key panel's
+character and row caps, the tab strip's truncation width and close glyph, the
+file name and directory a download is written under (which would need the host
+to ask the core as a download begins), and the prompt's ranking on a source too
+large for Scheme (`prompt.rank`, which the core does not call).  `(anansi face)`
+and `(anansi policy)` are still internal modules: a mode imports them directly
+rather than through `(anansi api)`, which the hackability contract's item 6
+would rather it did not.  The film in `resources/` is still `v1.1.17`'s.
+
 # v1.1.19 -- the page comes to the keyboard, and the workflow is a workflow again
 
 This is `v1.1.19`.  ADR-094 makes what a page *shows* reachable from the

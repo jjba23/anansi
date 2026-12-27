@@ -170,6 +170,47 @@
           #:got (length (string-split (faces-css registry 'light) #\newline))
           #:name "so the stylesheet is the one rule the other face makes")))
 
+    (test "a hover state is an attribute of the face it belongs to (ADR-095)"
+      (let ((registry (make-face-registry)))
+        (defface registry 'row "A prompt row."
+                 #:class "anansi-row"
+                 #:light '((:foreground . "#111111")
+                           (:hover (:background . "rgba(1, 2, 3, 0.2)")))
+                 #:dark '((:foreground . "#eeeeee")
+                          (:hover (:background . "rgba(1, 2, 3, 0.2)")
+                                  (:foreground . "#ffffff"))))
+        (assert-equal
+          #:expect
+          (string-append
+           ".anansi-row { color: #111111; }\n"
+           ".anansi-row:hover { background-color: rgba(1, 2, 3, 0.2); }")
+          #:got (faces-css registry 'light)
+          #:name "the hover rule follows the face's own, in the same sheet")
+        (assert-equal
+          #:expect
+          (string-append
+           ".anansi-row { color: #eeeeee; }\n"
+           ".anansi-row:hover { background-color: rgba(1, 2, 3, 0.2); "
+           "color: #ffffff; }")
+          #:got (faces-css registry 'dark)
+          #:name "and each theme states its own hover attributes")
+        (assert-matches #:pattern (make-regexp "not this vocabulary")
+          #:got (refusal-message
+                 (lambda ()
+                   (defface registry 'nested "A hover of a hover."
+                            #:class "anansi-nested"
+                            #:light '((:hover (:hover (:foreground . "#000"))))
+                            #:dark '())))
+          #:name "a hover of a hover is refused: a selector is one :hover")
+        (assert-matches #:pattern (make-regexp "not this vocabulary")
+          #:got (refusal-message
+                 (lambda ()
+                   (defface registry 'typo "A hover typo."
+                            #:class "anansi-typo"
+                            #:light '((:hover (:colour . "#000")))
+                            #:dark '())))
+          #:name "and so is a hover attribute outside the vocabulary")))
+
     (test "opacity, shadow and backdrop blur are the glass vocabulary"
       (let ((registry (make-face-registry)))
         (defface registry 'glass "A frosted surface."

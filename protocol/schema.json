@@ -1439,6 +1439,11 @@
         "required": ["event", "spans"],
         "properties": {
           "event": { "const": "chrome.mode-line" },
+          "title": {
+            "type": "string",
+            "maxLength": 4000,
+            "description": "The window's title, as the core names it: the focused page's title and the browser's own, or the browser's name alone when the page has none (ADR-095).  The window applies the string and decides neither part, so what a window is called is the core's text.  Optional, so a message from a core before the field still validates and the window keeps its own name."
+          },
           "spans": {
             "type": "array",
             "maxItems": 16,

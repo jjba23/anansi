@@ -53,6 +53,31 @@
   control socket today.  Servo runs behind its own crate boundary or helper
   process.
 
+## What the host may not own
+
+The host renders, transports, probes and schedules; it keeps no table of browser
+policy (ADR-095).  A user-facing table or rule is written in Scheme, compiled by
+the core and carried to the host as data -- the stylesheet as faces, the theme
+and the layout as `chrome.layout`, the grammar as the keymap snapshot, the
+intercept and content rules, the download rule in the bundle's `downloads`
+section, the window's title beside the mode line, the start, error and crash
+pages, and the search endpoints.  A constant that stays in Rust is one of three
+things and says so where it is defined:
+
+- **the frame loop's own**: the input router and the compiled keymap it routes
+  against (invariant 2), the frame clock that eases a wheel notch, the page
+  surface, the two-pass input method's claimed chords;
+- **a platform or engine fact**: GTK, CEF, WebKit and libservo, the monitors and
+  the scale a display reports, the platform's opener, the engine capability
+  audits and the pinned CEF distribution;
+- **a limit or a pre-bundle default**: the bounds a schema or a toolkit states,
+  and the table a host uses while it has heard from no core
+  (`EXECUTABLE_EXTENSIONS` in `anansi-host` is the worked example).
+
+A change that needs a new piece of policy in Rust is a design conversation, not
+a patch: either it is one of the three above and says so, or it is a contract
+change with an ADR.
+
 ## IPC
 
 The port contract a chrome window on another platform implements -- the window

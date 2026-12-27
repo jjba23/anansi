@@ -83,9 +83,13 @@
 
 ;; The attribute names a face may carry, in the order a description prints them.
 ;; The order is the CSS order a person reads: colour, then weight, then spacing.
+;; `:hover` is the one attribute whose value is itself an attribute list: it
+;; states what the element does while the pointer is over it (ADR-095), so a
+;; mode redefining a face restyles the hover state with the face and the window
+;; keeps no interaction sheet of its own.
 (define %attribute-names
   '(:foreground :background :weight :slant :underline :padding :box
-                :border-radius :opacity :shadow :backdrop-blur))
+                :border-radius :opacity :shadow :backdrop-blur :hover))
 
 ;; The two words `:weight' accepts, and the two `:slant' does.
 (define %weights '(normal bold))
@@ -262,6 +266,13 @@ vocabulary `defface' knows, each value of the right shape, and no name twice."
     [(:underline) (boolean? value)]
     [(:opacity) (and (real? value) (<= 0 value 1))]
     [(:shadow) (text? value)]
+    ;; A hover state is another attribute list in the same vocabulary, and never
+    ;; a hover of a hover: the selector a face renders is one `:hover`, and a
+    ;; nested one would be CSS no window could mean.
+    [(:hover) (and (list? value)
+                (pair? value)
+                (not (assq ':hover value))
+                (face-attributes? value))]
     ;; A blur is a CSS length (`"12px"`) or a whole number of pixels; the number
     ;; is written with `px' by `blur-length', so a mode may say 12 or "12px" and
     ;; mean the same glass.
@@ -277,6 +288,9 @@ CSS class a renderer draws the face with, or @code{#f} for a face that is only a
 value.  @var{light} and @var{dark} are attribute alists, each entry one of
 @code{:foreground}, @code{:background}, @code{:weight}, @code{:slant},
 @code{:underline}, @code{:padding}, @code{:box} and @code{:border-radius}.
+@code{:hover} is the one entry whose value is another alist of those attributes:
+what the element does while the pointer is over it, rendered as
+@code{.class:hover} right after the face's own rule (ADR-095).
 
 A name that is already in the registry is replaced, which is what makes a mode's
 redefinition a restyle rather than a second face with the same name.  A face
@@ -344,24 +358,44 @@ face is a colour nobody sees and a sentence nobody reads."
        [else #f]))
    attributes))
 
+(define (css-rule selector attributes)
+  "Return the CSS rule SELECTOR's ATTRIBUTES make, or @code{#f} when there are none.
+
+A rule with no declaration is no rule: an empty block would be a line a reader
+skips and a test compares for nothing."
+  (let ((declarations (css-declarations attributes)))
+    (and (pair? declarations)
+      (format #f "~a { ~a }" selector (string-join declarations " ")))))
+
 (define (faces-css registry theme)
   "Return @var{registry}'s faces as the stylesheet for @var{theme}.
 
 One rule per face that has a class and at least one attribute, in definition
 order, so the stylesheet is a value a test can compare and a diff a person can
-read.  A face with no class is not in the sheet: nothing draws it yet, and a rule
-for a class no widget carries would be dead CSS."
+read.  A face whose attributes carry `:hover` states what its element does while
+the pointer is over it, and that rule -- `.class:hover { ... }` -- follows the
+face's own rule in the sheet, so the window installs one stylesheet and keeps no
+interaction rules of its own (ADR-095).  A face with no class is not in the
+sheet: nothing draws it yet, and a rule for a class no widget carries would be
+dead CSS."
   (check-registry 'faces-css registry)
   (unless (memq theme face-themes)
     (refuse 'faces-css "a stylesheet is for light or dark, not ~s" theme))
   (string-join
-   (filter-map
+   (append-map
     (lambda (face)
       (let ((class (face-class face)))
-        (and class
-          (let ((declarations (css-declarations (face-attributes face theme))))
-            (and (pair? declarations)
-              (format #f ".~a { ~a }" class (string-join declarations " ")))))))
+        (if class
+          (let* ((attributes (face-attributes face theme))
+                 ;; The `:hover` entry is its own attribute list and never a
+                 ;; declaration of the resting state.
+                 (hover (let ((entry (assq ':hover attributes)))
+                          (if entry (cdr entry) '()))))
+            (filter-map identity
+                        (list (css-rule (string-append "." class) attributes)
+                              (css-rule (string-append "." class ":hover")
+                                        hover))))
+          '())))
     (face-registry-faces registry))
    "\n"))
 
@@ -669,9 +703,11 @@ red in both themes."
            "A tab that is not the current one."
            #:class "anansi-tab"
            #:light '((:foreground . "#444444") (:padding . "2px 8px")
-                     (:border-radius . "4px"))
+                     (:border-radius . "4px")
+                     (:hover (:background . "rgba(128, 128, 128, 0.18)")))
            #:dark '((:foreground . "#bbbbbb") (:padding . "2px 8px")
-                    (:border-radius . "4px")))
+                    (:border-radius . "4px")
+                    (:hover (:background . "rgba(128, 128, 128, 0.18)"))))
   (defface registry 'tab-active
            "The tab the core made current."
            #:class "anansi-tab-active"
@@ -713,8 +749,10 @@ red in both themes."
   (defface registry 'prompt-row
            "One row of the prompt's list."
            #:class "anansi-prompt-row"
-           #:light '((:foreground . "#333333") (:padding . "1px 8px"))
-           #:dark '((:foreground . "#cccccc") (:padding . "1px 8px")))
+           #:light '((:foreground . "#333333") (:padding . "1px 8px")
+                     (:hover (:background . "rgba(128, 128, 128, 0.14)")))
+           #:dark '((:foreground . "#cccccc") (:padding . "1px 8px")
+                    (:hover (:background . "rgba(128, 128, 128, 0.14)"))))
   (defface registry 'prompt-title
            "The prompt's question."
            #:class "anansi-prompt-title"
@@ -743,6 +781,8 @@ red in both themes."
   (defface registry 'tab-close
            "The close mark on a tab."
            #:class "anansi-tab-close"
-           #:light '((:foreground . "#777777") (:padding . "0 4px"))
-           #:dark '((:foreground . "#999999") (:padding . "0 4px")))
+           #:light '((:foreground . "#777777") (:padding . "0 4px")
+                     (:hover (:foreground . "#b00020")))
+           #:dark '((:foreground . "#999999") (:padding . "0 4px")
+                    (:hover (:foreground . "#b00020"))))
   registry)
