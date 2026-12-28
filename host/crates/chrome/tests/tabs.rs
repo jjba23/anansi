@@ -380,7 +380,9 @@ fn run() -> Result<(), Failure> {
             }
         })
         .collect();
-    let anchor = PromptAnchor::new(430, 287);
+    // Well inside the 1280-frame: the long row makes the menu wide enough that
+    // an anchor closer to the right edge would clamp to the 8pt inset instead.
+    let anchor = PromptAnchor::new(300, 287);
     let menu = Prompt::new("Context menu", "", 0, rows.clone()).with_menu(anchor);
     let menu_state = state.clone().with_prompt(Some(menu));
     bar.render(&menu_state)
