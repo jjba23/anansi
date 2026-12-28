@@ -1,8 +1,8 @@
 anansi demo gif
 ================
 output: resources/docs/context-menu.gif
-sha256: a8ef8d15aaf6f992d5f109164648af6ffcf47f6f418c97cda6a2f11b0866c53a
-bytes: 175293
+sha256: 24e86fb93edb2db99e2c5a1dd0983aad042cc8dd15a2dfc45cb0129f5b7e2899
+bytes: 193013
 format: gif
 cut: feature context-menu
 scenes: 2
@@ -24,7 +24,7 @@ script: scripts/demo-gif.scm
 script-sha256: cb936401d8a06e77e746ccb11ac6dd4d867f94f547e36cccc6f2e7f8dd2cd9de
 config: reports/doc-gifs/config.scm
 config-sha256: 4ae7423f4adda0bac96a040af4fe2c6f130d20f91dd8e2fc7c0f84db9c545ecb
-git-commit: bf343303eea8a3a9996bb0fb05def027ef3134e1
+git-commit: 3a4caa1f4e177c028cf46705c4ed99f287b9a8a0
 
 git-status: dirty
 tools:
@@ -32,4 +32,4 @@ tools:
   maak: maak 1.6.8
   ffmpeg: ffmpeg version 6.1.6 Copyright (c) 2000-2026 the FFmpeg developers
   xdotool: xdotool version 4.20260303.1
-  xvfb: /nix/store/l6m31fblckwsq4nbqpcwq23zhw8alga2-xvfb-21.1.25/bin/Xvfb
+  xvfb: /nix/store/rwv0p65dgza4ivs9b5nazzk0805ckxa8-xvfb-21.1.25/bin/Xvfb

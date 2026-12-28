@@ -1,8 +1,8 @@
 anansi demo gif
 ================
 output: resources/docs/preset.gif
-sha256: 952466d60bb0c127f1c52506bcb87d80f114c036bb3c560f7edfb264703289f5
-bytes: 365111
+sha256: 42ebfc8f25785ac581ff7095a7f2ffd51290fabe16e1d02f80add8fc5bf37758
+bytes: 427310
 format: gif
 cut: feature preset
 scenes: 4
@@ -26,7 +26,7 @@ script: scripts/demo-gif.scm
 script-sha256: cb936401d8a06e77e746ccb11ac6dd4d867f94f547e36cccc6f2e7f8dd2cd9de
 config: reports/doc-gifs/config.scm
 config-sha256: 4ae7423f4adda0bac96a040af4fe2c6f130d20f91dd8e2fc7c0f84db9c545ecb
-git-commit: bf343303eea8a3a9996bb0fb05def027ef3134e1
+git-commit: 3a4caa1f4e177c028cf46705c4ed99f287b9a8a0
 
 git-status: dirty
 tools:
@@ -34,4 +34,4 @@ tools:
   maak: maak 1.6.8
   ffmpeg: ffmpeg version 6.1.6 Copyright (c) 2000-2026 the FFmpeg developers
   xdotool: xdotool version 4.20260303.1
-  xvfb: /nix/store/l6m31fblckwsq4nbqpcwq23zhw8alga2-xvfb-21.1.25/bin/Xvfb
+  xvfb: /nix/store/rwv0p65dgza4ivs9b5nazzk0805ckxa8-xvfb-21.1.25/bin/Xvfb

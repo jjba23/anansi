@@ -21,6 +21,12 @@ members = ["host/crates/*"]
 # The version of this checkout, and the only one: the git tag says it too, and a
 # test compares the two rather than keeping a second copy.  The tree is still
 # experimenting, so every number here but 1.0.0 is an experimental snapshot --
+# 1.1.26 re-records the published film after v1.1.25's chrome changes: the short
+# GIF, long video and every per-feature clip in `resources/docs/` come from one
+# fresh session on the same commit -- the context menu with DevTools, the M-x
+# prompt as a bottom overlay, the resized core frame filling the window -- with
+# their manifests and SHA-256s refreshed (ADR-089, ADR-090).
+#
 # 1.1.25 makes the panel, prompt and frame agree with the window: the right-click
 # context menu offers DevTools; the M-x palette and every ordinary prompt float
 # over the bottom of the page instead of taking a bar row, so they no longer
@@ -392,7 +398,7 @@ members = ["host/crates/*"]
 # view has its own request context and proxy, and block, upgrade and redirect
 # rules are applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-version = "1.1.25"
+version = "1.1.26"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

@@ -1,8 +1,8 @@
 anansi demo gif
 ================
 output: resources/docs/glass.gif
-sha256: a7b11570153c81669a1e8edae02a9b95df6df741e865a0cf2ca3804de3f05840
-bytes: 182776
+sha256: e7460d16e5bfd9ec8454dce13b64b34b52bb0f1295ab4ffae3221c02887566c4
+bytes: 223801
 format: gif
 cut: feature glass
 scenes: 4
@@ -26,7 +26,7 @@ script: scripts/demo-gif.scm
 script-sha256: cb936401d8a06e77e746ccb11ac6dd4d867f94f547e36cccc6f2e7f8dd2cd9de
 config: reports/doc-gifs/config.scm
 config-sha256: 4ae7423f4adda0bac96a040af4fe2c6f130d20f91dd8e2fc7c0f84db9c545ecb
-git-commit: bf343303eea8a3a9996bb0fb05def027ef3134e1
+git-commit: 3a4caa1f4e177c028cf46705c4ed99f287b9a8a0
 
 git-status: dirty
 tools:
@@ -34,4 +34,4 @@ tools:
   maak: maak 1.6.8
   ffmpeg: ffmpeg version 6.1.6 Copyright (c) 2000-2026 the FFmpeg developers
   xdotool: xdotool version 4.20260303.1
-  xvfb: /nix/store/l6m31fblckwsq4nbqpcwq23zhw8alga2-xvfb-21.1.25/bin/Xvfb
+  xvfb: /nix/store/rwv0p65dgza4ivs9b5nazzk0805ckxa8-xvfb-21.1.25/bin/Xvfb

@@ -1,3 +1,31 @@
+# v1.1.26 -- the published film is re-recorded on the new chrome
+
+This is `v1.1.26`.  It re-records every film the tree publishes after the chrome
+changes of `v1.1.25`, from one fresh session on the tagged checkout (ADR-089,
+ADR-090).
+
+## What the new recordings show
+
+- `resources/anansi-demo.gif` (short cut, 19 scenes, 35.9 s) and
+  `resources/anansi-demo.mp4` (long cut, 40 scenes) are re-shot against the
+  live sites with the context menu's new DevTools row, the M-x prompt floating
+  over the bottom of the page instead of growing the window, and the core frame
+  resized to fill the window (`window.resized`, ADR-050's amendment).
+- Every per-feature clip under `resources/docs/` -- `buffers`, `config`,
+  `context-menu`, `devtools`, `find`, `glass`, `history`, `palette`, `preset`,
+  `start`, `tabs`, `vertical`, `web`, `which-key` and `zoom` -- is re-recorded
+  at 720 pixels wide from the same run.  `buffers` now shows the split panes
+  filling the window and the buffer prompt over the page rather than the empty
+  room the old fixed 1280×1080 capture left around the 1280×800 frame.
+- Each output's manifest and `.sha256` are refreshed with the session's commit,
+  sites, tools and digest; `maak reshot` is the task that made them.
+
+## What is still not here
+
+#44, a distribution-repository package beyond Guix and Nix, is still open; the
+macOS crate still refuses its twelve framework services (M10); the Chromium
+conformance job still waits on its runner image (#28).
+
 # v1.1.25 -- the panel, the prompt and the frame agree with the window
 
 This is `v1.1.25`.  Three chrome fixes settle what the window should do with
