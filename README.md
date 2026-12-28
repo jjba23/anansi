@@ -45,7 +45,7 @@ Click it for the long film: all forty scenes, 77 s, H.264 at 1280x1080.*
 🧪 **Experimental.** anansi is already a browser to live in: two real engines
 behind one contract, a Guile core that owns the browser state and reloads from
 source while the window stays up, and a Rust host that owns the platform. The
-last tag is `v1.1.20`; the [release notes](docs/release-notes.md) say what each
+last tag is `v1.1.21`; the [release notes](docs/release-notes.md) say what each
 tag added and the [roadmap](docs/roadmap.md) says what is next. No tag promises
 a stable API yet.
 
@@ -98,7 +98,10 @@ a stable API yet.
 ### What is not here yet
 
 - **1.0**: Linux is the tier-1 platform. macOS and Windows have a platform crate
-  each and no port yet; the Emacs Lisp client has its first slice since `v1.1.9`
+  each and no port yet: since `v1.1.21` the macOS crate answers its Library
+  directories and the POSIX capabilities and refuses its twelve framework
+  services by name (ADR-096), while Windows is still a compile-checked stub; the
+  Emacs Lisp client has its first slice since `v1.1.9`
   (ADR-049, ADR-083) and the rest of M13 (a non-Emacs client double, precise tab
   and buffer activation by id, argument collection) is open. Servo has an
   experimental, opt-in adapter since `v1.1.8` (ADR-082): several of its

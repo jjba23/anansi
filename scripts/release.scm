@@ -62,6 +62,7 @@
              (srfi srfi-1)
              (srfi srfi-11)
              (srfi srfi-13)
+             (srfi srfi-14)
              ((siblings pins)
               #:select (sibling-pins pin-name pin-url pin-tag pin-commit)))
 
@@ -343,12 +344,38 @@ they are."
           (string-append stem ".notes.md")
           (string-append stem ".manifest.json"))))
 
+;; The sha256 digest is one token of the output, not a fixed column: `sha256sum'
+;; and `shasum -a 256' write `<hex>  <path>', while `openssl dgst -sha256' writes
+;; `SHA256(<path>)= <hex>'.  Reading the 64 hex digits lets one reader cover all
+;; three, and the three are tried in that order because coreutils' `sha256sum' is
+;; what the gate's environment has, macOS ships `shasum' instead, and a minimal
+;; image with neither usually has `openssl'.
+(define %sha256-program
+  "if command -v sha256sum >/dev/null 2>&1; then exec sha256sum \"$1\";
+elif command -v shasum >/dev/null 2>&1; then exec shasum -a 256 \"$1\";
+elif command -v openssl >/dev/null 2>&1; then exec openssl dgst -sha256 \"$1\";
+else exit 127; fi")
+
+(define (sha256-token text)
+  "Return the 64-hex-digit token in TEXT, or #f when there is none."
+  (find (lambda (token)
+          (and (= (string-length token) 64)
+            (string-every char-set:hex-digit token)))
+        (string-tokenize text)))
+
 (define (sha256-of path)
-  "Return the sha256 of PATH's bytes as lowercase hex, without the file name."
-  (let-values (((status text) (capture "sha256sum" path)))
-    (unless (zero? status)
-      (refuse "sha256sum could not read ~a" path))
-    (car (string-tokenize text))))
+  "Return the sha256 of PATH's bytes as lowercase hex, without the file name.
+
+The digest is computed by sha256sum when it is on PATH, by shasum -a 256 when it
+is not (macOS ships it), and by openssl dgst -sha256 otherwise.  A machine with
+none of the three is refused by name."
+  (let-values (((status text)
+                (capture "sh" "-c" %sha256-program "sh" path)))
+    (let ((digest (sha256-token text)))
+      (unless (and (zero? status) digest)
+        (refuse "no sha256 program could read ~a (tried sha256sum, shasum and openssl)"
+                path))
+      digest)))
 
 (define (file-bytes path)
   (stat:size (stat path)))

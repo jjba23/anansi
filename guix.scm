@@ -45,7 +45,9 @@
 ;;   bin/anansi  bin/anansi-host  bin/anansi-window
 ;;   share/guile/site/3.0/anansi/   the core, as `(anansi ...)' modules
 ;;   share/guile/site/3.0/config/   the configuration vocabulary the core imports
+;;   lib/guile/3.0/site-ccache/     the same modules compiled ahead of time (M8-01)
 ;;   share/applications/anansi.desktop, share/icons/hicolor/256x256/apps/anansi.jpeg
+;;   share/metainfo/anansi.metainfo.xml   AppStream metadata for catalogs
 ;;   share/doc/anansi/README.md, LICENSE
 ;;
 ;; The launcher is *wrapped*: `ANANSI_CORE_DIR' names the store's core,
@@ -96,7 +98,7 @@
 (define-public anansi
   (package
     (name "anansi")
-    (version "1.1.20")
+    (version "1.1.21")
     (source
      (local-file %source-dir
                  #:recursive? #t
@@ -190,6 +192,10 @@
                (install-file "resources/anansi.jpeg"
                              (string-append out
                                             "/share/icons/hicolor/256x256/apps"))
+               ;; AppStream metadata (M8-01): a software catalog describes the
+               ;; browser from `share/metainfo' without reading this recipe.
+               (install-file "resources/anansi.metainfo.xml"
+                             (string-append out "/share/metainfo"))
                (install-file "README.md" (string-append out "/share/doc/anansi"))
                (install-file "LICENSE" (string-append out "/share/doc/anansi"))
                ;; Chromium's resources, beside the three binaries: CEF resolves
@@ -253,7 +259,28 @@
                              "export GUILE_LOAD_COMPILED_PATH='~a/lib/guile/3.0/site-ccache:~a/lib/guile/3.0/site-ccache:~a/lib/guile/3.0/site-ccache'${GUILE_LOAD_COMPILED_PATH:+:$GUILE_LOAD_COMPILED_PATH}~%"
                              out guile json)
                      (format port "exec '~a' \"$@\"~%" real)))
-                 (chmod launcher #o755))))))))
+                 (chmod launcher #o755)))))
+         ;; Compile the core ahead of time into `$out/lib/guile/3.0/site-ccache`
+         ;; (M8-01): the wrapper already names that directory in
+         ;; GUILE_LOAD_COMPILED_PATH, so an installed anansi loads compiled
+         ;; modules instead of reading and expanding the Scheme sources on every
+         ;; start.  `scripts/compile-core.sh' holds the rule both package recipes
+         ;; share: a file that opens a `define-module' form is compiled, and a
+         ;; data file like `config/budgets.scm' is not.
+         (add-after 'install 'compile-core
+           (lambda* (#:key inputs outputs #:allow-other-keys)
+             (let* ((out (assoc-ref outputs "out"))
+                    (site (string-append out "/share/guile/site/3.0"))
+                    (ccache (string-append out "/lib/guile/3.0/site-ccache"))
+                    (guile (assoc-ref inputs "guile"))
+                    (json (assoc-ref inputs "guile-json"))
+                    (bash (assoc-ref inputs "bash-minimal")))
+               (invoke (string-append bash "/bin/bash")
+                       "scripts/compile-core.sh"
+                       site
+                       ccache
+                       (string-append guile "/bin/guild")
+                       (string-append json "/share/guile/site/3.0"))))))))
     (native-inputs (list pkg-config))
     (inputs
      (append

@@ -1,28 +1,71 @@
-// anansi-platform-macos -- the macOS platform services, as a compile-checked stub.
+// anansi-platform-macos -- the macOS implementation of the platform services.
 //
 // SPDX-License-Identifier: MIT
 // Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
-//! The macOS platform crate (README.md, the platform model and tiers; task M8-02).
+//! The macOS platform crate (README.md, the platform model and tiers; task M8-02,
+//! M10-01).
 //!
-//! This is a *compile-checked stub*: it implements the portable
+//! This crate is where the macOS answers live.  It implements the portable
 //! [`anansi_platform::Platform`] trait with macOS's tier and service inventory,
-//! and every service refuses with a sentence naming the macOS API it needs.  It
-//! carries no OS conditional, so the workspace compiles it on every tier -- that
-//! is what "compile-checked" means here: the macOS port (M10) fills the services
-//! in rather than inventing the crate.
+//! and it carries no OS conditional, so the workspace compiles it on every tier --
+//! that is what "compile-checked" means here: the macOS port (M10) fills the
+//! services in rather than inventing the crate.
 //!
-//! Nothing is emulated and nothing is spawned: a macOS API this build does not
-//! link is a refusal with a reason, the same rule the Linux crate follows.
+//! # What is implemented today, and what is only declared
+//!
+//! *Implemented* is the part of macOS that is a rule or a POSIX call rather than a
+//! macOS framework:
+//!
+//! - the four **directories**, in Apple's Library layout
+//!   ([`paths`]: `$HOME/Library/Application Support/anansi/config`,
+//!   `$HOME/Library/Application Support/anansi/data`,
+//!   `$HOME/Library/Caches/anansi`, and a per-process runtime directory under the
+//!   temporary directory, with the `ANANSI_*_DIR` overrides used as given and a
+//!   refusal naming `HOME` when there is none);
+//! - the **private filesystem** (`make_private_directory`, `make_private_socket`,
+//!   `is_socket`): a POSIX mode and a socket's file type, the same calls Linux
+//!   uses;
+//! - the **process and local transport** (`exec` through `execvp`,
+//!   `stop_request` through `SIGINT`/`SIGTERM`, and `connect_local`,
+//!   `bind_local` and `connect_local_stream` over an `AF_UNIX` socket).
+//!
+//! *Declared and refusing* are the twelve services of [`SERVICE_NAMES`]: every
+//! one needs a macOS framework (`NSPasteboard`, `UserNotifications`,
+//! `CFBundleURLTypes`, `NSTextInputClient`, `NSMenu`, `NSOpenPanel`, `CoreText`,
+//! `NSApp.effectiveAppearance`, `NSWorkspace`, the signing hook, `LOCAL_PEERCRED`)
+//! that arrives with the macOS port (M10).  Nothing is emulated and nothing is
+//! spawned: a macOS API this build does not link is a refusal with a reason, the
+//! same rule the Linux crate follows.
+//!
+//! # No `unsafe`, no thread of our own, no blocking call on an interactive path
+//!
+//! The crate forbids unsafe code, starts no thread and has no clock: every
+//! function is a computation, a single filesystem call or a call into the tokio
+//! runtime the *caller* already runs ([`process::stop_request`], which installs a
+//! signal handler and answers a future).
 
 #![deny(missing_docs)]
+#![deny(unsafe_op_in_unsafe_fn)]
 #![forbid(unsafe_code)]
+
+pub mod doctor;
+pub mod paths;
+pub mod process;
+pub mod transport;
 
 use std::path::Path;
 
 use anansi_platform::{
-    BoxedConnect, Clipboard, LocalConnection, LocalListener, Notifications, Platform,
-    SERVICE_NAMES, Service, ServiceError, ServiceStatus, StopFuture,
+    BoxedConnect, Clipboard, LocalConnection, LocalListener, Notifications, SERVICE_NAMES, Service,
+    ServiceError, ServiceStatus, StopFuture,
+};
+
+pub use doctor::{Doctor, PathsReport, Platform, ReportedPaths, ServiceReport, VersionReport};
+pub use paths::{
+    APP_DIR, APPLICATION_SUPPORT_DIR, CACHE_DIR_VARIABLE, CACHES_DIR, CONFIG_DIR_NAME,
+    CONFIG_DIR_VARIABLE, DATA_DIR_NAME, DATA_DIR_VARIABLE, DirKind, HOME_VARIABLE, LIBRARY_DIR,
+    PathError, Paths, PathsExt, RUNTIME_DIR_VARIABLE,
 };
 
 /// The name this crate answers to, in a report and in a sentence.
@@ -42,11 +85,11 @@ pub fn version() -> &'static str {
 
 /// Why each service refuses on macOS, in [`SERVICE_NAMES`] order.
 const REASONS: [&str; 12] = [
-    "the macOS clipboard is a stub: reading and writing it needs NSPasteboard, which arrives with the macOS port (M10)",
-    "macOS notifications are a stub: posting one needs the UserNotifications framework, which arrives with the macOS port (M10)",
+    "the macOS clipboard is not implemented yet: reading and writing it needs NSPasteboard, which arrives with the macOS port (M10)",
+    "macOS notifications are not implemented yet: posting one needs the UserNotifications framework, which arrives with the macOS port (M10)",
     "the anansi: URL scheme is not claimed on macOS: it needs a CFBundleURLTypes registration, which arrives with the macOS port (M10)",
     "there is no macOS single-instance lock: one arrives with the macOS port (M10), and a lock invented here would outlive a crash",
-    "macOS text composition is a stub: it needs NSTextInputClient, which arrives with the macOS port (M10)",
+    "macOS text composition is not implemented yet: it needs NSTextInputClient, which arrives with the macOS port (M10)",
     "there is no macOS menu bar: it needs NSMenu, which arrives with the macOS port (M10)",
     "no macOS file dialog can be opened: it needs NSOpenPanel and NSSavePanel, which arrive with the macOS port (M10)",
     "no macOS font enumeration: it needs CoreText, which arrives with the macOS port (M10)",
@@ -68,7 +111,7 @@ impl MacOsPlatform {
     }
 }
 
-impl Platform for MacOsPlatform {
+impl anansi_platform::Platform for MacOsPlatform {
     fn platform(&self) -> &'static str {
         PLATFORM
     }
@@ -93,54 +136,44 @@ impl Platform for MacOsPlatform {
             .collect()
     }
 
+    fn make_private_directory(&self, path: &Path) -> std::io::Result<()> {
+        crate::paths::make_private_directory(path)
+    }
+
+    fn make_private_socket(&self, path: &Path) -> std::io::Result<()> {
+        crate::paths::make_private_socket(path)
+    }
+
+    fn is_socket(&self, path: &Path) -> std::io::Result<bool> {
+        crate::paths::is_socket(path)
+    }
+
+    fn paths(&self) -> Result<Paths, PathError> {
+        <Paths as crate::paths::PathsExt>::from_env()
+    }
+
+    fn create_paths(&self, paths: &Paths) -> Result<(), PathError> {
+        crate::paths::PathsExt::create(paths)
+    }
+
     fn exec(&self, command: std::process::Command) -> std::io::Error {
-        std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            format!(
-                "no process can be replaced on macOS yet: it needs execvp, which arrives with the macOS port (M10), so {} was not started",
-                command.get_program().to_string_lossy()
-            ),
-        )
+        crate::process::exec_command(command)
     }
 
     fn stop_request(&self) -> std::io::Result<StopFuture> {
-        Err(std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "macOS cannot listen for a stop request yet: it needs a kqueue EVFILT_SIGNAL source, which arrives with the macOS port (M10)",
-        ))
+        crate::process::stop_request()
     }
 
     fn connect_local(&self, path: &Path) -> std::io::Result<LocalConnection> {
-        Err(std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            format!(
-                "no macOS local socket can be connected yet: it needs an AF_UNIX connect, which arrives with the macOS port (M10): {}",
-                path.display()
-            ),
-        ))
+        crate::transport::connect_local(path)
     }
 
     fn bind_local(&self, path: &Path) -> std::io::Result<Box<dyn LocalListener>> {
-        Err(std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            format!(
-                "no macOS local endpoint can be bound yet: it needs an AF_UNIX bind, which arrives with the macOS port (M10): {}",
-                path.display()
-            ),
-        ))
+        crate::transport::bind_local(path)
     }
 
     fn connect_local_stream(&self, path: &Path) -> BoxedConnect {
-        let message = format!(
-            "no macOS local stream can be opened yet: it needs an AF_UNIX connect, which arrives with the macOS port (M10): {}",
-            path.display()
-        );
-        Box::pin(async move {
-            Err(std::io::Error::new(
-                std::io::ErrorKind::Unsupported,
-                message,
-            ))
-        })
+        crate::transport::connect_local_stream(path)
     }
 }
 
@@ -162,13 +195,33 @@ impl Notifications for MacOsPlatform {
 
 #[cfg(test)]
 mod tests {
-    //! The stub's own test: it answers the trait and covers the contract's
-    //! inventory, with no other OS involved.
+    //! The crate's own tests: it answers the trait and covers the contract's
+    //! inventory, and its macOS path rules resolve from a table with no other OS
+    //! involved.
 
-    use super::MacOsPlatform;
+    use std::ffi::OsString;
+    use std::path::PathBuf;
+
     use anansi_platform::{
         Clipboard, Notifications, Platform, SERVICE_NAMES, Service, check_inventory,
     };
+
+    use super::{
+        APP_DIR, APPLICATION_SUPPORT_DIR, CACHES_DIR, CONFIG_DIR_NAME, CONFIG_DIR_VARIABLE,
+        DATA_DIR_NAME, DATA_DIR_VARIABLE, HOME_VARIABLE, LIBRARY_DIR, MacOsPlatform, Paths,
+        PathsExt, RUNTIME_DIR_VARIABLE,
+    };
+
+    /// A lookup over a variable table, so the rules are proved with no environment
+    /// touched.
+    fn lookup(table: Vec<(&str, PathBuf)>) -> impl Fn(&str) -> Option<OsString> {
+        move |variable| {
+            table
+                .iter()
+                .find(|(name, _)| *name == variable)
+                .map(|(_, path)| path.clone().into_os_string())
+        }
+    }
 
     #[test]
     fn macos_answers_the_platform_trait_and_covers_the_inventory() {
@@ -183,12 +236,12 @@ mod tests {
         for status in services {
             assert!(
                 status.reason.is_some(),
-                "{} is a stub and should refuse",
+                "{} is not implemented on macOS yet and should refuse",
                 status.name
             );
         }
 
-        let clipboard = platform.text().expect_err("macOS is a stub");
+        let clipboard = platform.text().expect_err("macOS has no clipboard yet");
         assert_eq!(clipboard.service, Service::Clipboard);
         assert!(
             clipboard.reason.contains("NSPasteboard"),
@@ -196,72 +249,90 @@ mod tests {
         );
         let notified = platform
             .notify("anansi", "ready")
-            .expect_err("macOS is a stub");
+            .expect_err("macOS has no notifications yet");
         assert_eq!(notified.service, Service::Notifications);
         assert!(
-            platform.paths().is_err(),
-            "the macOS path rules arrive with the macOS port (M10)"
+            notified.reason.contains("UserNotifications"),
+            "the refusal names the macOS framework: {notified}"
         );
     }
 
     #[test]
-    fn the_macos_stub_refuses_the_process_and_transport_capabilities_by_name() {
-        let platform = MacOsPlatform::new();
-
-        let replaced = platform.exec(std::process::Command::new("anansi-core"));
-        assert_eq!(replaced.kind(), std::io::ErrorKind::Unsupported);
+    fn the_macos_library_rules_resolve_config_data_and_cache_under_home() {
+        let home = PathBuf::from("/Users/someone");
+        let paths = Paths::resolve(lookup(vec![(HOME_VARIABLE, home.clone())]))
+            .expect("HOME names the four directories");
+        let support = home.join(LIBRARY_DIR).join(APPLICATION_SUPPORT_DIR);
+        assert_eq!(
+            paths.config(),
+            support.join(APP_DIR).join(CONFIG_DIR_NAME),
+            "the config directory is the application's config folder in Application Support"
+        );
+        assert_eq!(
+            paths.data(),
+            support.join(APP_DIR).join(DATA_DIR_NAME),
+            "the data directory is the application's data folder in Application Support"
+        );
+        assert_eq!(
+            paths.cache(),
+            home.join(LIBRARY_DIR).join(CACHES_DIR).join(APP_DIR),
+            "the cache directory is the application's folder in Caches"
+        );
+        let pid = std::process::id();
+        assert_eq!(
+            paths.runtime(),
+            std::env::temp_dir().join(format!("{APP_DIR}-{pid}")),
+            "macOS has no XDG_RUNTIME_DIR, so the runtime directory is this run's own under TMPDIR"
+        );
         assert!(
-            replaced.to_string().contains("M10"),
-            "the refusal names the port that brings it: {replaced}"
+            paths.runtime_owned(),
+            "the temporary-directory fallback is this run's to remove"
+        );
+    }
+
+    #[test]
+    fn overrides_are_used_as_given_and_a_relative_one_is_refused() {
+        let paths = Paths::resolve(lookup(vec![
+            (HOME_VARIABLE, PathBuf::from("/Users/someone")),
+            (CONFIG_DIR_VARIABLE, PathBuf::from("/tmp/mac-config")),
+            (DATA_DIR_VARIABLE, PathBuf::from("/tmp/mac-data")),
+            (RUNTIME_DIR_VARIABLE, PathBuf::from("/tmp/mac-runtime")),
+        ]))
+        .expect("the overrides resolve");
+        assert_eq!(paths.config(), std::path::Path::new("/tmp/mac-config"));
+        assert_eq!(paths.data(), std::path::Path::new("/tmp/mac-data"));
+        assert_eq!(paths.runtime(), std::path::Path::new("/tmp/mac-runtime"));
+        assert!(!paths.runtime_owned(), "a named runtime directory is kept");
+
+        let relative = Paths::resolve(lookup(vec![
+            (HOME_VARIABLE, PathBuf::from("/Users/someone")),
+            (DATA_DIR_VARIABLE, PathBuf::from("data")),
+        ]));
+        assert!(
+            matches!(relative, Err(super::PathError::NotAbsolute { .. })),
+            "a relative override is refused by name"
         );
 
-        let stop = match platform.stop_request() {
-            Err(error) => error,
-            Ok(_) => panic!("the macOS stub cannot listen for a stop request"),
-        };
-        assert_eq!(stop.kind(), std::io::ErrorKind::Unsupported);
+        let missing_home = Paths::resolve(lookup(vec![]));
         assert!(
-            stop.to_string().contains("EVFILT_SIGNAL"),
-            "the refusal names the macOS API: {stop}"
-        );
-
-        let connected = platform
-            .connect_local(std::path::Path::new("/tmp/repl.sock"))
-            .expect_err("the macOS stub has no local socket");
-        assert_eq!(connected.kind(), std::io::ErrorKind::Unsupported);
-        assert!(
-            connected.to_string().contains("/tmp/repl.sock"),
-            "the refusal names the path: {connected}"
-        );
-
-        let bound = match platform.bind_local(std::path::Path::new("/tmp/anansi.sock")) {
-            Err(error) => error,
-            Ok(_) => panic!("the macOS stub has no local endpoint"),
-        };
-        assert_eq!(bound.kind(), std::io::ErrorKind::Unsupported);
-        assert!(
-            bound.to_string().contains("AF_UNIX bind"),
-            "the refusal names the macOS API: {bound}"
-        );
-
-        let opened = tokio::runtime::Builder::new_current_thread()
-            .build()
-            .expect("a runtime for one future")
-            .block_on(platform.connect_local_stream(std::path::Path::new("/tmp/anansi.sock")));
-        let opened = match opened {
-            Err(error) => error,
-            Ok(_) => panic!("the macOS stub has no local stream"),
-        };
-        assert_eq!(opened.kind(), std::io::ErrorKind::Unsupported);
-        assert!(
-            opened.to_string().contains("M10"),
-            "the refusal names the port that brings it: {opened}"
+            matches!(
+                missing_home,
+                Err(super::PathError::Missing {
+                    variable: HOME_VARIABLE,
+                    ..
+                })
+            ),
+            "a process with no HOME is refused with a sentence that names HOME"
         );
     }
 
     #[test]
     fn the_macos_doctor_report_is_tier_two_and_refuses_every_service() {
-        let doctor = anansi_platform::doctor::Doctor::for_platform(&MacOsPlatform::new());
+        let platform = MacOsPlatform::new();
+        let home = PathBuf::from("/Users/someone");
+        let paths = Paths::resolve(lookup(vec![(HOME_VARIABLE, home)]))
+            .expect("HOME names the four directories");
+        let doctor = anansi_platform::doctor::Doctor::with_paths(&platform, &paths);
         assert_eq!(doctor.platform.name, "macos");
         assert_eq!(doctor.platform.tier, 2);
         assert_eq!(
@@ -271,14 +342,14 @@ mod tests {
         );
         assert!(
             doctor.services.iter().all(|entry| !entry.available),
-            "every service of a stub is unavailable"
+            "every macOS framework service is still unavailable"
         );
         assert!(
             matches!(
                 doctor.paths,
-                anansi_platform::doctor::PathsReport::Unresolved { .. }
+                anansi_platform::doctor::PathsReport::Resolved(_)
             ),
-            "the macOS path rules arrive with the macOS port (M10), and the report says so instead of failing"
+            "the macOS path rules resolve, so the doctor reports them"
         );
     }
 }

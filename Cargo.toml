@@ -21,6 +21,14 @@ members = ["host/crates/*"]
 # The version of this checkout, and the only one: the git tag says it too, and a
 # test compares the two rather than keeping a second copy.  The tree is still
 # experimenting, so every number here but 1.0.0 is an experimental snapshot --
+# 1.1.21 starts the macOS port's platform layer (ADR-096): `platform-macos`
+# resolves its four directories in Apple's Library layout and implements the
+# private filesystem, `exec`, `stop_request` and the local `AF_UNIX` transport,
+# while its twelve macOS-framework services remain named refusals; both package
+# recipes compile the Guile core ahead of time into
+# `lib/guile/3.0/site-ccache`, install AppStream metadata under `share/metainfo`,
+# and the release ritual's digest works where only `shasum` exists.
+#
 # 1.1.20 sets the line where the host keeps no table of its own (ADR-095): a
 # face's `:hover` attributes render the chrome's interaction stylesheet, the
 # policy bundle's eighth section `downloads` carries the core's unsafe-extension
@@ -353,7 +361,7 @@ members = ["host/crates/*"]
 # view has its own request context and proxy, and block, upgrade and redirect
 # rules are applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-version = "1.1.20"
+version = "1.1.21"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

@@ -101,14 +101,17 @@ config/                     the configuration vocabulary as data: budgets.scm (t
                             budget ceilings) and key-specs.scm (the key table)
 scripts/                    the tree's own tooling, run by =maak=: portability-lint.scm,
                             docs-gate.scm, docs-consistency.scm, budget-gate.scm, release.scm,
-                            siblings.scm, policy-bundle.scm, policy-snapshot.scm, demo-gif.scm
+                            siblings.scm, policy-bundle.scm, policy-snapshot.scm, demo-gif.scm,
+                            compile-core.sh (the core ahead of time, called by both recipes)
 editors/                    the editor clients, one directory per editor (M13, ADR-049):
   emacs/                    the Emacs Lisp client: the wire and the projections
     anansi-client.el anansi.el   the transport/state helpers and the commands
     test/                   the ERT suite and its in-Emacs protocol double (maak emacs)
 resources/                  the demo film -- the short GIF the README shows and the long
                             MP4 it links, each with its manifest and checksum (ADR-089) --
-                            the images and badges the README shows, anansi.desktop
+                            the images and badges the README shows, anansi.desktop and
+                            anansi.metainfo.xml (AppStream metadata, installed by both
+                            package recipes)
   docs/                     one GIF per feature for the manual, with manifests and
                             checksums (maak doc-gifs, ADR-090)
 guix.scm default.nix        the package, one recipe for each of the two package

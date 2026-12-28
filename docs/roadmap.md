@@ -21,7 +21,7 @@ The [milestone list](https://github.com/jjba23/anansi/milestones) is the
 progress view.  A tracking issue opens with the goal, the task checklist and
 the exit criteria; each task issue holds its scope and its "done when".
 
-# The active plan (2026-12-27, v1.1.20)
+# The active plan (2026-12-28, v1.1.21)
 
 M9 is closed; the Linux 1.0 blockers in M6/M7/M8 are what stands between this
 tree and 1.0.0.
@@ -91,6 +91,26 @@ evidence.  Beside it `anansi-host` names one feature preset per engine --
 `build-webkit`, `build-servo` and `build-all-engines` tasks; the default build
 and the gate still carry no engine.  What is still M12's is the next slice:
 multiprocess, devtools, native find and the other gaps ADR-082 names.
+
+## Settled in v1.1.21: the macOS platform answers, and the packaged core is compiled
+
+ADR-096 starts M10-01 with the part of macOS that is a rule or a POSIX call
+rather than a framework: `platform-macos` resolves its four directories in
+Apple's Library layout (`$HOME/Library/Application Support/anansi/config` and
+`.../data`, `$HOME/Library/Caches/anansi`, and a per-run directory under the
+temporary directory since macOS has no `XDG_RUNTIME_DIR`) and implements the
+private filesystem, `exec`, `stop_request` and the local `AF_UNIX` transport;
+its twelve macOS-framework services (clipboard, notifications, URL scheme,
+single instance, IME, menus, file dialogs, fonts, dark mode, power events,
+signing hooks and `LOCAL_PEERCRED`) still refuse by name.  The packaging the
+tree had named as outstanding moves too: `scripts/compile-core.sh` compiles the
+Guile core ahead of time into `lib/guile/3.0/site-ccache` for both `guix.scm`
+and `default.nix`, `resources/anansi.metainfo.xml` installs AppStream metadata
+under `share/metainfo/`, and `scripts/release.scm` reads its digest from
+whichever of `sha256sum`, `shasum -a 256` or `openssl dgst -sha256` answers, so
+`maak release` runs on macOS.  #44, a distribution-repository package beyond
+Guix and Nix, remains open: what landed is a better pair of source recipes and a
+release ritual that no longer needs coreutils.
 
 ## Settled in v1.1.20: the host keeps no table of its own
 
@@ -281,6 +301,7 @@ control rather than a renderer; its first slice is `v1.1.9`'s).
 
 | Tag | What it is | Installable |
 | --- | --- | --- |
+| `1.1.21` | the macOS platform answers and the packaged core is compiled (ADR-096): `platform-macos` resolves its four directories in Apple's Library layout and implements the private filesystem, `exec`, `stop_request` and the local `AF_UNIX` transport, while its twelve macOS-framework services remain named refusals; `scripts/compile-core.sh` compiles the Guile core into `lib/guile/3.0/site-ccache` for both `guix.scm` and `default.nix`, `resources/anansi.metainfo.xml` installs under `share/metainfo/`, and `scripts/release.scm` reads its digest from `sha256sum`, `shasum -a 256` or `openssl dgst -sha256` | yes |
 | `1.1.20` | the host keeps no table of its own (ADR-095): face `:hover` attributes render the interaction stylesheet so a mode can restyle hover and `native.rs` keeps no CSS; the policy bundle's eighth section `downloads` carries `(anansi download)`'s unsafe-extension list to the host, which installs it on `policy.set` (bundle version 2); `chrome.mode-line` carries an optional `title` (the focused page's title and the browser's name) that the window applies with `set_title` | yes |
 | `1.1.19` | the page comes to the keyboard (ADR-094): `hint` / `hint-new-tab` / `jump-heading` read the focused page with one `view.command` `evaluate` and offer its links, controls and headings as prompt rows (`C-c h` / `C-c n` / `C-c j` in emacs, `M-l` in cua, `f` / `F` in vi), `describe-bindings` (`C-h b`) prints the composed grammar, `tab-reopen` (`C-x t u`) pops a twenty-deep reopen stack; the CI workflow parses again after failing in zero seconds since v1.1.8, because `continue-on-error` is not legal on a job that calls a reusable workflow and the Servo job is now opt-in via `ANANSI_SERVO_CI` | yes |
 | `1.1.17` | the README shows the film again and the docs lose their numbering: the figure is `[![the short film](resources/anansi-demo.gif)](resources/anansi-demo.mp4)` because GitHub strips a raw `<video>` (ADR-089's update); ADR-092 drops the 46 numbered headings of design, architecture, core, host, quality and repository and rewrites every "Section N.M" citation in the tree -- chapters, ADRs, README, docstrings, comments, `protocol/schema.json`, `maak.scm` -- to the heading's name, with "Section 11/16/18" mapped to the roadmap, the guile-safe rules and the sibling rules; `scripts/docs-consistency.scm` loses its numbered-heading reader and the "Section N.M has no numbered heading" finding, the fixture tests drop the matching case, and a generated layout path (`reports/`, `target/`) matches with or without its trailing slash and `maak unit` makes `reports/` when it is missing, so the gate passes on a fresh clone (with a fixture test that removes `reports/`) | yes |

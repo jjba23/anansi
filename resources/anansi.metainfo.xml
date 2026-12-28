@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  anansi: AppStream metadata for software catalogs and distribution packaging.
+
+  SPDX-License-Identifier: MIT
+  Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+  The component id is the desktop entry's file name (`anansi.desktop'), which is
+  what `resources/anansi.desktop' installs under share/applications.  Both package
+  recipes install this file under share/metainfo so a catalog can describe the
+  browser without reading the recipe.
+-->
+<component type="desktop-application">
+  <id>anansi.desktop</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>anansi</name>
+  <summary>A keyboard-driven, hackable browser that lets a real engine render</summary>
+  <description>
+    <p>
+      anansi puts a real rendering engine behind an Emacs-shaped command loop:
+      Chromium or WebKit renders the page, and Guile Scheme owns everything a
+      user can change -- buffers, windows, tabs, commands, keys, history,
+      bookmarks and the session itself.
+    </p>
+    <p>
+      The core is Guile, the host and the engine adapters are Rust, and the two
+      speak a JSON protocol over a local socket.  A missing engine is a runtime
+      error with a reason, never emulated.
+    </p>
+  </description>
+  <launchable type="desktop-id">anansi.desktop</launchable>
+  <url type="homepage">https://github.com/jjba23/anansi</url>
+  <url type="bugtracker">https://github.com/jjba23/anansi/issues</url>
+  <provides>
+    <binary>anansi</binary>
+    <mediatype>text/html</mediatype>
+    <mediatype>x-scheme-handler/http</mediatype>
+    <mediatype>x-scheme-handler/https</mediatype>
+    <mediatype>x-scheme-handler/anansi</mediatype>
+  </provides>
+  <categories>
+    <category>Network</category>
+    <category>WebBrowser</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+</component>

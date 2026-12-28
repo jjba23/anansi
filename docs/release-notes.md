@@ -1,3 +1,77 @@
+# v1.1.21 -- the macOS platform answers, and the packaged core is compiled
+
+This is `v1.1.21`.  Two lines of work move together: the first slice of the
+macOS port's platform crate (M10-01), and the packaging the tree had named as
+outstanding (M8-01) -- the Guile core compiled ahead of time, AppStream metadata,
+and a release ritual whose digest works on a machine without coreutils.
+
+## macOS: the Library paths and the POSIX capabilities
+
+ADR-096 sets the macOS crate's first line: macOS resolves its files in Apple's
+`Library` layout, and the first slice implements only what a POSIX call can
+answer without a framework; every macOS framework stays a named refusal.
+
+- **`platform-macos` resolves its four directories.**  `ANANSI_CONFIG_DIR`,
+  `ANANSI_DATA_DIR`, `ANANSI_CACHE_DIR` and `ANANSI_RUNTIME_DIR` are used as
+  given; otherwise the config and data directories are
+  `$HOME/Library/Application Support/anansi/config` and
+  `$HOME/Library/Application Support/anansi/data`, the cache directory is
+  `$HOME/Library/Caches/anansi`, and the runtime directory is this run's own
+  under the temporary directory (`std::env::temp_dir()`, macOS's per-user
+  `TMPDIR`), since macOS has no `XDG_RUNTIME_DIR`.  A relative or empty override
+  is refused with the variable's name and a process with no `HOME` is refused
+  with a sentence naming `HOME`.
+- **The POSIX capabilities answer.**  `make_private_directory`,
+  `make_private_socket`, `is_socket`, `exec` (`execvp`), `stop_request`
+  (`SIGINT`/`SIGTERM`) and the local transport (`connect_local`, `bind_local`,
+  `connect_local_stream` over an `AF_UNIX` socket) now do on macOS what they do
+  on Linux, through the same trait the host already calls.
+- **The twelve framework services still refuse by name.**  `NSPasteboard`,
+  `UserNotifications`, `CFBundleURLTypes`, `NSTextInputClient`, `NSMenu`,
+  `NSOpenPanel`, `CoreText`, `NSApp.effectiveAppearance`, `NSWorkspace`, the
+  signing hook and `LOCAL_PEERCRED` each need a framework through FFI and
+  `unsafe`, which the crate forbids; `--doctor` on a macOS build reports them
+  unavailable with the sentence naming the API, and `anansi --engines` finds no
+  engine yet (M10-02).
+- **The checks run on any tier.**  `tests/paths.rs` proves the rules, the
+  refusals and `create`'s modes against a real child process; `tests/process.rs`
+  proves `exec` replaces the process; the transport tests prove a real socket
+  round trip, that a taken path is `AddrInUse` and that macOS reports no peer
+  credentials (`None` on both sides, which `anansi-ipc` treats as a tier without
+  the gate).  `maak tiers` still compiles the host against the macOS crate.
+
+What M10 still asks for: the framework services above, WKWebView and a CEF child
+view (M10-02), chrome-page by default (M10-03), and the `.app` bundle, Homebrew
+cask, codesign/notarization and a macOS runner (M10-04).
+
+## Packaging: compiled core, AppStream metadata, portable digests
+
+- **The core is compiled ahead of time.**  `scripts/compile-core.sh` compiles
+  every file under the installed site tree that opens a `define-module` form
+  into `lib/guile/3.0/site-ccache` (skipping `config/budgets.scm`, which is
+  data), in one Guile process rather than one per module.  `guix.scm` calls it
+  in a `compile-core` phase after install and `default.nix` calls it in
+  `postInstall`, so the wrapper's `GUILE_LOAD_COMPILED_PATH` now holds the
+  compiled modules instead of an empty directory.
+- **AppStream metadata ships with the package.**  `resources/anansi.metainfo.xml`
+  describes the browser for software catalogs, and both recipes install it under
+  `share/metainfo/` beside `share/applications/anansi.desktop`.
+- **The release ritual reads a digest on macOS.**  `scripts/release.scm` now
+  takes the 64-hex-digit digest from whichever of `sha256sum`, `shasum -a 256` or
+  `openssl dgst -sha256` answers, and refuses by name when none does; the
+  artifacts stay byte-identical, so `maak release` runs on a machine that ships
+  `shasum` instead of coreutils.
+
+## What is still not here
+
+`platform-macos` answers paths, filesystem, process and transport and refuses
+every macOS framework service; no macOS window program or engine exists yet, and
+the package recipes still install a Linux tree (`platforms = platforms.linux`).
+There is still no distribution-repository package beyond Guix and Nix (#44): the
+packaging this release improves is the two source recipes and the release
+ritual.  The gate's CI jobs still wait on the byggsteg image for their toolchain
+(#28), and the film in `resources/` is still `v1.1.17`'s.
+
 # v1.1.20 -- the host keeps no table of its own
 
 This is `v1.1.20`.  ADR-095 sets a line the tree had been crossing one small

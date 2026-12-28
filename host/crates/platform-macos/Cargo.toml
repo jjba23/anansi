@@ -1,4 +1,4 @@
-# anansi-platform-macos -- the macOS platform services (a compile-checked stub)
+# anansi-platform-macos -- the macOS implementation of the platform services
 #
 # SPDX-License-Identifier: MIT
 # Copyright © Josep Bigorra <jjbigorra@gmail.com>
@@ -11,7 +11,7 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-description = "The macOS platform services of anansi: a compile-checked stub that refuses every service by name"
+description = "The macOS platform services of anansi: the Library path rules, POSIX capabilities, and named refusals for the macOS frameworks M10 fills in"
 publish = false
 
 [lib]
@@ -21,8 +21,27 @@ path = "src/lib.rs"
 [dependencies]
 anansi-platform = { path = "../platform" }
 
-# A dev-dependency only, and for one line of one test: the local transport's
-# connect answers with a future, and awaiting it in a test needs a runtime.  The
-# crate itself has none -- a stub does not run anything (M8-02).
-[dev-dependencies]
+# tokio is here for two capabilities and no more: `process::stop_request` installs
+# the SIGINT and SIGTERM handlers with tokio's signal driver (M10-01), which is
+# the only way to listen for a signal without `unsafe` code -- and this crate
+# forbids `unsafe` -- and `transport` binds and connects a Unix socket
+# asynchronously for `anansi-ipc`.  The driver and reactor belong to the runtime
+# the caller is already running; nothing here starts a thread or owns a clock.
 tokio.workspace = true
+
+# The path rules are proved in a binary with its own `main`, because they are
+# proved against a real process environment -- see the module documentation of
+# `tests/paths.rs` for why that needs a harness rather than libtest's threads.
+[[test]]
+name = "paths"
+path = "tests/paths.rs"
+harness = false
+
+# The process capability is proved the same way and for a sharper reason: `exec`
+# does not return, so a libtest case that called it would replace the harness
+# rather than report on it.  `tests/process.rs` runs itself as a child that is
+# replaced, and reads the exit status the exec'd shell leaves behind.
+[[test]]
+name = "process"
+path = "tests/process.rs"
+harness = false

@@ -240,8 +240,9 @@ permissions and a live REPL; the host owns the window process, the view
 backends, input routing, the compiled keymap, the derived SQLite index,
 downloads, jobs, the engine supervision and the IPC the two halves speak.  The
 protocol is schema-checked, fuzzed, bounded and versioned; the platform trait
-covers Linux, macOS and Windows crates with the macOS/Windows ones still
-compile-checked stubs; a port contract freezes the state line and policy
+covers Linux, macOS and Windows crates with the macOS one answering its Library
+paths and POSIX capabilities (ADR-096) and the macOS framework services and
+Windows stub still refusing by name; a port contract freezes the state line and policy
 bundle; budgets gate the host seams; the release ritual produces reproducible
 artifacts and an SBOM; and the tree installs from Guix and Nix.
 

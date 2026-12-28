@@ -9,7 +9,9 @@
 #   bin/anansi  bin/anansi-host  bin/anansi-window
 #   share/guile/site/3.0/anansi/   the core, as `(anansi ...)' modules
 #   share/guile/site/3.0/config/   the configuration vocabulary the core imports
+#   lib/guile/3.0/site-ccache/     the same modules compiled ahead of time (M8-01)
 #   share/applications/anansi.desktop, share/icons/hicolor/256x256/apps/anansi.jpeg
+#   share/metainfo/anansi.metainfo.xml   AppStream metadata for catalogs
 #   share/doc/anansi/README.md, LICENSE
 #
 # The launcher is wrapped for the same three reasons it is in the Guix package:
@@ -58,7 +60,7 @@
 
 rustPlatform.buildRustPackage {
   pname = "anansi";
-  version = "1.1.20";
+  version = "1.1.21";
 
   src = ./.;
 
@@ -126,6 +128,7 @@ rustPlatform.buildRustPackage {
              "$siteDir/siblings" \
              "$out/share/applications" \
              "$out/share/icons/hicolor/256x256/apps" \
+             "$out/share/metainfo" \
              "$out/share/doc/anansi"
 
     cp -R core/anansi "$siteDir/anansi"
@@ -133,7 +136,19 @@ rustPlatform.buildRustPackage {
     install -m644 siblings/pins.scm "$siteDir/siblings/"
     install -m644 resources/anansi.desktop "$out/share/applications/anansi.desktop"
     install -m644 resources/anansi.jpeg "$out/share/icons/hicolor/256x256/apps/anansi.jpeg"
+    # AppStream metadata (M8-01): a software catalog describes the browser from
+    # `share/metainfo` without reading this recipe.
+    install -m644 resources/anansi.metainfo.xml "$out/share/metainfo/anansi.metainfo.xml"
     install -m644 README.md LICENSE "$out/share/doc/anansi/"
+
+    # The core compiled ahead of time into the site-ccache the wrapper names in
+    # GUILE_LOAD_COMPILED_PATH (M8-01): `scripts/compile-core.sh` is the rule
+    # both package recipes share, and it skips the data file `config/budgets.scm`.
+    bash scripts/compile-core.sh \
+      "$siteDir" \
+      "$out/lib/guile/3.0/site-ccache" \
+      "${guile_3_0}/bin/guild" \
+      "${guile-json}/share/guile/site/3.0"
 
     # Chromium's resources, beside the binaries: CEF resolves its .pak files,
     # icudtl.dat and the locales from the executable's own directory, and

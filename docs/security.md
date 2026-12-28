@@ -282,8 +282,9 @@ it reads a hello and refuses a peer from another user with
 `HandshakeError::ForeignPeer`, naming both uids.  A tier whose socket has no
 such call answers `None` on both sides and the check is skipped -- the mode and
 the token are still the two gates there, and the `peer-credentials` service row
-says which tiers report credentials (`Linux` does today; the macOS and Windows
-stubs keep their named refusals).
+says which tiers report credentials (`Linux` does today; macOS keeps its named
+refusal because `LOCAL_PEERCRED` needs `libc` and `unsafe`, and the Windows stub
+keeps its own).
 
 **Tests:** `platform-linux/src/transport.rs`'s
 `an_accepted_stream_carries_the_peers_credentials_and_the_listener_its_owner`
@@ -386,7 +387,9 @@ one.
 
 # What the review did not cover
 
-- macOS and Windows platform layers (M10, M11): not in the tree.
+- macOS and Windows platform layers (M10, M11): the macOS crate's Library path
+  rules and POSIX capabilities landed after the review (`v1.1.21`, ADR-096);
+  its twelve macOS framework services and the Windows crate are not in the tree.
 - The Servo adapter (M12): not in the tree; its unprivileged rule is a post-1.0
   design statement.  The WebKitGTK adapter entered the tree after the review
   (`v0.43.0`, **The WebKit adapter** above): the note there states the properties

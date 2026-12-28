@@ -58,6 +58,12 @@ That shell pins Guix, `maak`, `sift`, `veritas`, Rust (edition 2024, with
 `cargo`, `rustfmt` and `clippy`), Guile 3 and `guile-json`.  Everything below runs
 inside it.
 
+Both package recipes (`guix.scm` and `default.nix`, M8-01) install the same tree:
+the three binaries, the core and the configuration vocabulary on Guile's site
+path with the core compiled ahead of time into `lib/guile/3.0/site-ccache`, the
+pinned CEF runtime beside the binaries, the desktop entry and AppStream metadata
+under `share/applications` and `share/metainfo`, and a wrapped launcher.
+
 ## With your own toolchain
 
 You need Rust 1.92 or newer, Guile 3 with `(json)` available, and — for the full

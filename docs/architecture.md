@@ -267,9 +267,12 @@ canvas.
   private-filesystem, process and local-transport capabilities, extending both
   service traits) and the `doctor` module, which derives the `--doctor` report
   from those answers so one report prints on every tier;
-  `platform-linux` implements it, and `platform-macos` and `platform-windows`
-  are compile-checked stubs that refuse every service by name until the macOS
-  (M10) and Windows (M11) ports arrive.
+  `platform-linux` implements it; `platform-macos` implements the four
+  directories in Apple's Library layout and the private-filesystem, process and
+  local-transport capabilities over POSIX calls, and refuses the twelve macOS
+  framework services by name until M10 fills them (ADR-096); `platform-windows`
+  is a compile-checked stub that refuses every capability and every service by
+  name until the Windows port (M11).
 - Which crate the host answers with is a build feature, not a conditional: one
   of `platform-linux` (the default), `platform-macos` or `platform-windows`,
   named where `anansi-host` names its dependencies, with `anansi_host::platform`
