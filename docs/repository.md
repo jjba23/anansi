@@ -139,55 +139,63 @@ reports/                    git-ignored artifacts the tasks write (bench, soak, 
                             conformance, the demo film)
 ```
 
-Tooling: `maak.scm` is the only task file (`maak ci` formats, lints, builds
-and tests; `maak conformance` runs the engine conformance suite against the
-scripted double, `maak conformance-chromium` against real Chromium and =maak
-conformance-webkit= against real WebKitGTK 6.0, both real-engine tasks printing
-a named skip when their engine is absent, and `maak packaged-conformance` runs
-the Chromium suite against the CEF distribution the packaging recipes build
-(M8-06, ADR-088); =maak
-cef-fetch= fetches the pinned CEF distribution into the cache root and `maak cef`
-runs the real Chromium adapter when one is there, and
-`maak browse` visits a page in it (`ANANSI_URL`, default
-Hacker News) -- the engine is `ANANSI_ENGINE`, default `chromium`, and
-`ANANSI_ENGINE=webkit` runs `maak browse` or `maak window` on WebKitGTK 6.0, while
-a name that is neither is refused by name; `maak webkit-probe` runs the WebKit
-adapter's own probe and =maak
-webkit= the whole pipeline with WebKitGTK 6.0 (`ANANSI_ENGINE=webkit`), neither
-of them a requirement of the gate -- all of them run from the tree's own shell --
-`guix time-machine --channels=channels.scm -- shell -m manifest.scm`, or any shell
-with the same tools; `maak bench` writes artifacts; `maak gif`, `maak video` and `maak film` film the window, the live sites and the
-config (ADR-089, ADR-090): one session assembled as the short GIF a README
-embeds and the long H.264 video it plays, with `--feature` or `--scenes` (or
-`ANANSI_FILM_FEATURE=`) filming one feature alone; `maak doc-gifs` writes one
-clip per feature into `resources/docs/` and `maak reshot` re-records everything
-the tree publishes; `maak emacs` byte-compiles
-the Elisp client in a temporary directory (warnings are errors) and runs its ERT
-suite against an in-Emacs protocol double, so the client needs no core; =maak
-release= runs the ritual
-(M8-05): `release-check` compares the version copies (Cargo.toml, the core,
-guix.scm, the notes, the tag), `release-dry-run` writes the tarball, the
-CycloneDX SBOM, the notes and their manifest twice and requires identical bytes,
-`release` creates the tag and the notes, and `release-publish` pushes and
-creates the GitHub release; `maak install` builds a release with the engines this
-machine can build and installs the recipes' layout into a prefix
-(`ANANSI_PREFIX`, default `$HOME/.local`) through `scripts/install.scm`, while
-`maak install-smoke` installs `target/debug` into
-`reports/packaging/install-smoke` and asks the installed launcher its version,
-host version and `--doctor` on every `maak ci` (ADR-097); `maak api-docs`
-regenerates `docs/api.md` from the
-live module; `maak docs-consistency` reads the documents against the tree they
-describe -- links and images, ADR numbers, paths, tasks, variables, CLI flags,
-lost layout entries, the manual's tables, the engine capability matrix and the ADR
-headers -- and refuses a record the tree no longer supports.  `maak siblings`
-prints the pinned `lenkesamler` and `araneola` tags and fails when `manifest.scm`,
-`guix.scm`, `flake.nix` and `siblings/` disagree).
-Tests: `veritas` for Scheme, `cargo test` for Rust, Guile config tests in a
-single-threaded harness, the upstream sibling tests where we depend on a
-module.  Docs: `docs/design.md` for design, `docs/manual.md` for users,
-`docs/api.md` generated from the live `(anansi api)`, `docs/port-contract.md`
-for the values a port speaks, `docs/migration.md` for a v0.4 migration, ADRs
-for decisions, and the GitHub issues for the plan.  Versioning: browser
-and public Scheme API are semver from 1.0; internal modules, the IPC protocol,
-the window state line, the policy bundle and the engine-control wire have their
-own versions (docs/port-contract.md).
+Tooling: `maak.scm` is the only task file.  Every task runs from the tree's own
+shell, `guix time-machine --channels=channels.scm -- shell -m manifest.scm`, or
+any shell with the same tools.  The tasks, one line each:
+
+- `maak ci` formats, lints, builds and tests.
+- `maak conformance` runs the engine conformance suite against the scripted
+  double, `maak conformance-chromium` against real Chromium, and
+  `maak conformance-webkit` against real WebKitGTK 6.0.  Both real-engine tasks
+  print a named skip when their engine is absent.  `maak packaged-conformance`
+  runs the Chromium suite against the CEF distribution the packaging recipes
+  build (M8-06, ADR-088).
+- `maak cef-fetch` fetches the pinned CEF distribution into the cache root,
+  `maak cef` runs the real Chromium adapter when one is there, and `maak browse`
+  visits a page in it (`ANANSI_URL`, default Hacker News).  The engine is
+  `ANANSI_ENGINE`, default `chromium`; `ANANSI_ENGINE=webkit` runs
+  `maak browse` or `maak window` on WebKitGTK 6.0, and a name that is neither is
+  refused by name.
+- `maak webkit-probe` runs the WebKit adapter's own probe and `maak webkit` the
+  whole pipeline with WebKitGTK 6.0 (`ANANSI_ENGINE=webkit`).  Neither is a
+  requirement of the gate.
+- `maak bench` writes artifacts.
+- `maak gif`, `maak video` and `maak film` film the window, the live sites and
+  the config (ADR-089, ADR-090): one session assembled as the short GIF a README
+  embeds and the long H.264 video it plays, with `--feature` or `--scenes` (or
+  `ANANSI_FILM_FEATURE=`) filming one feature alone.
+- `maak doc-gifs` writes one clip per feature into `resources/docs/`, and
+  `maak reshot` re-records everything the tree publishes.
+- `maak emacs` byte-compiles the Elisp client in a temporary directory
+  (warnings are errors) and runs its ERT suite against an in-Emacs protocol
+  double, so the client needs no core.
+- `maak release` runs the ritual (M8-05): `release-check` compares the version
+  copies (Cargo.toml, the core, guix.scm, the notes, the tag), `release-dry-run`
+  writes the tarball, the CycloneDX SBOM, the notes and their manifest twice and
+  requires identical bytes, `release` creates the tag and the notes, and
+  `release-publish` pushes and creates the GitHub release.
+- `maak install` builds a release with the engines this machine can build and
+  installs the recipes' layout into a prefix (`ANANSI_PREFIX`, default
+  `$HOME/.local`) through `scripts/install.scm`.  `maak install-smoke` installs
+  `target/debug` into `reports/packaging/install-smoke` and asks the installed
+  launcher its version, host version and `--doctor` on every `maak ci`
+  (ADR-097).
+- `maak api-docs` regenerates `docs/api.md` from the live module.
+- `maak docs-consistency` reads the documents against the tree they describe
+  (links and images, ADR numbers, paths, tasks, variables, CLI flags, lost
+  layout entries, the manual's tables, the engine capability matrix and the ADR
+  headers) and refuses a record the tree no longer supports.
+
+`maak siblings` prints the pinned `lenkesamler` and `araneola` tags and fails
+when `manifest.scm`, `guix.scm`, `flake.nix` and `siblings/` disagree).  Tests:
+`veritas` for Scheme, `cargo test` for Rust, Guile config tests in a
+single-threaded harness, the upstream sibling tests where we depend on a module.
+
+Docs: `docs/design.md` for design, `docs/manual.md` for users, `docs/api.md`
+generated from the live `(anansi api)`, `docs/port-contract.md` for the values a
+port speaks, `docs/migration.md` for a v0.4 migration, ADRs for decisions, and
+the GitHub issues for the plan.
+
+Versioning: browser and public Scheme API are semver from 1.0; internal modules,
+the IPC protocol, the window state line, the policy bundle and the
+engine-control wire have their own versions (docs/port-contract.md).

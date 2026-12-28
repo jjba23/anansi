@@ -1,3 +1,15 @@
+anansi (1.1.29-1) unstable; urgency=medium
+
+  * Documentation release, with no change to the browser.
+  * The README shows a 256x256 copy of the logo (39,545 bytes) at 128 points,
+    states what anansi is in one sentence, and links the projects and standards
+    it names; the ADR row of the documentation table points at the index.
+  * 77 Markdown files are re-wrapped so no paragraph runs past four lines or
+    three sentences, and seven paragraphs whose `- item` runs had been flattened
+    into one sentence are bullet lists again.
+
+ -- Josep Bigorra <jjbigorra@gmail.com>  Mon, 28 Dec 2026 23:40:00 +0100
+
 anansi (1.1.28-1) unstable; urgency=medium
 
   * Page-end shortcuts in every scheme: scroll-to-top and scroll-to-end bound

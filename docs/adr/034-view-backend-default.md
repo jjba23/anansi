@@ -9,13 +9,14 @@
 
 ## Context
 
-README.md the display backends name three display backends and says the default is per
-platform and *measured*: `native` (the engine owns a child surface in the host
-window), `texture` (the engine renders off-screen and the host composites its
-frames) and `frame` (a serialised screen for tests and SSH). M0-11 asks for
-`native` versus `texture` on Linux — startup, first paint, input latency, scroll
-and video pacing, CJK IME, packaging size, host LOC — and for the chosen default
-to be written here.
+README.md the display backends name three display backends and says the default
+is per platform and *measured*: `native` (the engine owns a child surface in the
+host window), `texture` (the engine renders off-screen and the host composites
+its frames) and `frame` (a serialised screen for tests and SSH).
+
+M0-11 asks for `native` versus `texture` on Linux — startup, first paint, input
+latency, scroll and video pacing, CJK IME, packaging size, host LOC — and for
+the chosen default to be written here.
 
 What the tree actually has at M0, measured rather than assumed:
 
@@ -23,18 +24,21 @@ What the tree actually has at M0, measured rather than assumed:
   page, reports title/URL/load, evaluates script, accepts pointer/key/text/IME,
   produces frames, and plays video (`maak cef`);
 - the **two backends** implement the whole `ViewBackend` contract over a
-  recording surface. Their *bodies* — a child CEF view and a GPU composite —
-  are not built, because no M0 task owns that integration (M0-05 owes the seam
-  and says so in its `TODO(M0-06)`, and M0-06 closed with the OSR adapter);
+  recording surface.
+
+  Their *bodies* — a child CEF view and a GPU composite — are not built, because
+  no M0 task owns that integration (M0-05 owes the seam and says so in its
+  `TODO(M0-06)`, and M0-06 closed with the OSR adapter);
 - the **capability sets** are complete and differ in exactly the places the spec
   says they should.
 
 So the honest M0-11 is a bake-off of the facts that exist: the seam's cost under
 one identical workload, the capability difference that decides which backend can
 serve which chrome feature, the real engine's own numbers, the platform
-constraints under both Wayland and X11, and the packaging/size columns. The
-numbers below are `maak bakeoff` (`reports/bakeoff/bakeoff.json`) and `maak cef`
-(this session, Wayland, Chromium 158.0.6, debug build).
+constraints under both Wayland and X11, and the packaging/size columns.
+
+The numbers below are `maak bakeoff` (`reports/bakeoff/bakeoff.json`) and
+`maak cef` (this session, Wayland, Chromium 158.0.6, debug build).
 
 ## Measured
 
@@ -88,10 +92,11 @@ Size, from the same artifact:
 
 `native` cannot repaint a rectangle it is not told about and cannot scale one
 view away from the window's scale, so the chrome's own overlays (prompt, hints,
-tab strip) would need a second surface in the same window. `texture` can do all
-three and has the richer contract; what it lacks is an accessibility export,
-which ADR-021 already assigns to the host's a11y module (M7-03) rather than to a
-backend.
+tab strip) would need a second surface in the same window.
+
+`texture` can do all three and has the richer contract; what it lacks is an
+accessibility export, which ADR-021 already assigns to the host's a11y module
+(M7-03) rather than to a backend.
 
 Platform: CEF's windowed (child-view) mode needs a platform window handle, so on
 a Wayland session it runs under XWayland, with the scaling and IME consequences
@@ -106,10 +111,11 @@ and X11. This checkout was developed and measured on Wayland.
    M1's splits need, and its seam cost is indistinguishable from `native`'s.
 2. **`native` stays in the tree** as a first-class backend with its capability
    set, and becomes the X11 default only if a windowed CEF body is built and
-   beats the texture path on first paint and input latency *with numbers*. That
-   body is not a task in M0; adding it changes the engine↔view seam (the engine
-   needs a parent handle the current contract does not carry), so it is an ADR
-   first.
+   beats the texture path on first paint and input latency *with numbers*.
+
+   That body is not a task in M0; adding it changes the engine↔view seam (the
+   engine needs a parent handle the current contract does not carry), so it is
+   an ADR first.
 3. **`frame` stays the test/SSH backend** and is not in this decision's scope.
 4. The bake-off harness (`maak bakeoff`, `reports/bakeoff/bakeoff.json`) is the
    reproducible form of the numbers above and stays in the tree; the engine arm

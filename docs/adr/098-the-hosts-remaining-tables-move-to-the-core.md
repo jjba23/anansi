@@ -10,9 +10,11 @@
 
 ADR-095 set the rule: the host renders, transports, probes and schedules, and a
 user-facing table or rule is compiled by the core and carried to the host as
-data.  Its first slice moved the interaction sheet into face `:hover`
-attributes, the unsafe-extension list into the policy bundle's `downloads`
-section and the window's title beside the mode line.  #51 listed what remained:
+data.
+
+Its first slice moved the interaction sheet into face `:hover` attributes, the
+unsafe-extension list into the policy bundle's `downloads` section and the
+window's title beside the mode line.  #51 listed what remained:
 
 - the which-key panel's three drawing caps (`WHICH_KEY_MAX_CHARS`,
   `WHICH_KEY_MAX_ROWS`, `WHICH_KEY_MAX_LINES`);
@@ -55,14 +57,16 @@ way to change them without rebuilding the window.
 
 ### `prompt.rank` is retired
 
-The host's fuzzy scorer answered a method the core's prompt never called, and the
-core's own prompt matcher is the orderless one (`(anansi orderless)`): a second
-scorer that answers different match questions was a method that could only drift
-from what `M-x` and `consult` do.  The method is removed from
-`protocol/schema.json`, `anansi_ipc::Method`/`METHODS`, the host's dispatch and
-its tests and fixture corpus, and the host's `rank` module is gone; the
-`anansi-prompt-rank` crate remains as the host's internal, benchmarked scorer
-for a future index path, with no wire method and no runtime caller.
+The host's fuzzy scorer answered a method the core's prompt never called, and
+the core's own prompt matcher is the orderless one (`(anansi orderless)`): a
+second scorer that answers different match questions was a method that could
+only drift from what `M-x` and `consult` do.
+
+The method is removed from `protocol/schema.json`,
+`anansi_ipc::Method`/`METHODS`, the host's dispatch and its tests and fixture
+corpus, and the host's `rank` module is gone; the `anansi-prompt-rank` crate
+remains as the host's internal, benchmarked scorer for a future index path, with
+no wire method and no runtime caller.
 
 A prompt ranks in Scheme over the rows its sources answer; a source larger than
 one line belongs to the host index (`tree.search`) rather than to a wire scorer.
@@ -72,10 +76,12 @@ one line belongs to the host index (`tree.search`) rather than to a wire scorer.
 - **Keeping the caps as Rust constants named in ADR-095.**  Honest, but it left
   a visible part of the chrome unchangeable from Scheme in a browser whose
   promise is that the chrome is a value.
-- **Making the caps fields of the window state only.**  The window would still
-  have to default them and the core would not be their home; a config row is the
-  one place a user's choice already lives, and `keymap.changed`/`chrome.layout`
-  already carry the rest of the grammar and arrangement.
+- **Making the caps fields of the window state only.**
+
+  The window would still have to default them and the core would not be their
+  home; a config row is the one place a user's choice already lives, and
+  `keymap.changed`/`chrome.layout` already carry the rest of the grammar and
+  arrangement.
 - **Having the core call `prompt.rank`.**  It would put a blocking host round
   trip on the prompt's input path, and the method returns only a top-N list of
   ids where the prompt needs its whole match list to scroll and count; its
@@ -88,9 +94,12 @@ one line belongs to the host index (`tree.search`) rather than to a wire scorer.
 
 The window's remaining constants are the frame loop's own (the inset, the
 mode-line cap) and the toolkit's; the which-key panel and the tab strip are
-drawn entirely from core values.  `keymap.changed` and `chrome.layout` gain
-optional fields, so older peers keep working with the documented defaults and
-the protocol version does not move.  The host no longer answers `prompt.rank`;
-a request for it is `unknown-method`.  What the host still keeps is recorded in
-ADR-095's update: the frame loop, platform and engine facts, transport, and the
-download's name and directory (ADR-099).
+drawn entirely from core values.
+
+`keymap.changed` and `chrome.layout` gain optional fields, so older peers keep
+working with the documented defaults and the protocol version does not move.
+The host no longer answers `prompt.rank`; a request for it is `unknown-method`.
+
+What the host still keeps is recorded in ADR-095's update: the frame loop,
+platform and engine facts, transport, and the download's name and directory
+(ADR-099).

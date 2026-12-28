@@ -17,22 +17,29 @@ were open when M7-03 settled:
 
 - **Composition in a page.**  The IME wire, the host and both real adapters
   carried all three `ImeEvent` phases, but the window attached no input method.
+
   ADR-078 measured why a `GtkIMContext` handed to the key controller with
   `set_im_context` is not acceptable: GTK 4.22's multicontext and simple context
   both consume a printable key and emit `commit`, so the core's compiled keymap
   never saw `t`, and the shipped schemes' bare-letter bindings (`g`, `R`, `H`,
-  `L`) would go dead.  ADR-078 named the two ways forward — the page owning the
-  widget's method, or a two-pass protocol where the core's map is consulted
-  before the method — and left both to M7-04.
-- **A pre-edit in a WebKit page.**  ADR-075 recorded that `ImeEvent::Commit`
-  inserts through `InsertText` and that a pre-edit is accepted and not drawn,
-  because WebKitGTK 6.0 has no call that draws a composition from outside the
-  widget.
-- **The fractional-scale page path.**  The host presented every view at the
-  literal scale one (`window_scale()`), and off-screen WebKit rendered at the
-  widget's logical size and resampled the snapshot up to `device_size`, so any
-  scale other than one blurred the page.  ADR-050 made the window resizable but
-  left the high-DPI scale it receives to the same conversation.
+  `L`) would go dead.
+
+  ADR-078 named the two ways forward — the page owning the widget's method, or a
+  two-pass protocol where the core's map is consulted before the method — and
+  left both to M7-04.
+- **A pre-edit in a WebKit page.**
+
+  ADR-075 recorded that `ImeEvent::Commit` inserts through `InsertText` and that
+  a pre-edit is accepted and not drawn, because WebKitGTK 6.0 has no call that
+  draws a composition from outside the widget.
+- **The fractional-scale page path.**
+
+  The host presented every view at the literal scale one (`window_scale()`), and
+  off-screen WebKit rendered at the widget's logical size and resampled the
+  snapshot up to `device_size`, so any scale other than one blurred the page.
+
+  ADR-050 made the window resizable but left the high-DPI scale it receives to
+  the same conversation.
 - **Monitors and bidi.**  Nothing enumerated `GdkMonitor`s or reacted to their
   changes, and there was no bidirectional fixture, so the matrix's two rows were
   named skips rather than checks.
@@ -41,43 +48,61 @@ were open when M7-03 settled:
 
 This is ADR-078's second way, without a second keymap in the window:
 
-- **The host computes the claim set.**  `anansi_input::Router::claimed_next`
-  answers the canonical chords the grammar claims at the router's current state:
-  the leader always; in a normal mode the single-chord bindings, the single-chord
-  prefixes and the continuations of a pending prefix; nothing but the leader in
-  `insert` and `passthrough`.  `tests/routing.rs` walks a chord table against
-  `Router::route` and requires the set to agree on every chord in every state, so
-  the preview and the route cannot drift.  The host derives a
-  `anansi_chrome::KeyClaims` (`{all, chords}`) in `Browser::key_claims`: an open
-  prompt claims every key (`all`), a session with no keymap claims nothing.
-- **The claim set rides the window state.**  `WindowState` gains a `claims` field
-  (additive within state version 1; a state without one claims nothing, so an
-  older host and an older window still work) and the host refreshes the state
-  when the prefix changes (a prefix typed, a command finished, a prefix
-  cancelled, a new keymap, a prompt opened or closed) — including when which-key
-  is off and no panel would have been sent.  The window keeps the value and
-  nothing else: no bindings, no modes, no policy (ADR-048 stays true).
-- **The window filters the key by hand.**  `anansi-chrome` builds a
-  `GtkIMMulticontext` as the page area's client widget and offers each key to it
-  *inside* the key controller (`controller.current_event()` →
-  `filter_keypress`), never with `EventControllerKey::set_im_context`, so
-  `key-pressed` always fires.  A key whose canonical chord the claim set holds
-  never reaches the method: an active pre-edit is cancelled (`ImeEvent::Cancelled`
-  first) and the key goes up the pipe as `PageEvent::Key` for the host's router.
+- **The host computes the claim set.**
+
+  `anansi_input::Router::claimed_next` answers the canonical chords the grammar
+  claims at the router's current state: the leader always; in a normal mode the
+  single-chord bindings, the single-chord prefixes and the continuations of a
+  pending prefix; nothing but the leader in `insert` and `passthrough`.
+
+  `tests/routing.rs` walks a chord table against `Router::route` and requires
+  the set to agree on every chord in every state, so the preview and the route
+  cannot drift.
+
+  The host derives a `anansi_chrome::KeyClaims` (`{all, chords}`) in
+  `Browser::key_claims`: an open prompt claims every key (`all`), a session with
+  no keymap claims nothing.
+- **The claim set rides the window state.**
+
+  `WindowState` gains a `claims` field (additive within state version 1; a state
+  without one claims nothing, so an older host and an older window still work)
+  and the host refreshes the state when the prefix changes (a prefix typed, a
+  command finished, a prefix cancelled, a new keymap, a prompt opened or closed)
+  — including when which-key is off and no panel would have been sent.
+
+  The window keeps the value and nothing else: no bindings, no modes, no policy
+  (ADR-048 stays true).
+- **The window filters the key by hand.**
+
+  `anansi-chrome` builds a `GtkIMMulticontext` as the page area's client widget
+  and offers each key to it *inside* the key controller
+  (`controller.current_event()` → `filter_keypress`), never with
+  `EventControllerKey::set_im_context`, so `key-pressed` always fires.
+
+  A key whose canonical chord the claim set holds never reaches the method: an
+  active pre-edit is cancelled (`ImeEvent::Cancelled` first) and the key goes up
+  the pipe as `PageEvent::Key` for the host's router.
+
   Every other key is the method's to compose.
 - **The method's ordinary commits are typing.**  GTK's simple context consumes
   every printable key and commits its own character with no pre-edit around it
-  (ADR-078's measurement).  `ImeState` recognises that batch — no pre-edit, no
-  end, and the commit equals the character the key types — and passes it through
-  as the `PageEvent::Key` and `PageEvent::Text` it always was; a commit that
-  differs from the key's own character, or any pre-edit, becomes `ImeEvent`s and
-  the key itself is not sent.  So the regression guard ADR-078 left behind
-  (typing `t` reaches the page as a key press) still holds, and a composition
-  still produces pre-edit and commit events.
+  (ADR-078's measurement).
+
+  `ImeState` recognises that batch — no pre-edit, no end, and the commit equals
+  the character the key types — and passes it through as the `PageEvent::Key`
+  and `PageEvent::Text` it always was; a commit that differs from the key's own
+  character, or any pre-edit, becomes `ImeEvent`s and the key itself is not
+  sent.
+
+  So the regression guard ADR-078 left behind (typing `t` reaches the page as a
+  key press) still holds, and a composition still produces pre-edit and commit
+  events.
 - **A click, wheel or scroll cancels a composition** the same way a claimed key
   does, so a pre-edit is never left floating over a page the pointer moved away
-  from.  A composed key is not entered in the window's held-key list: the page
-  never saw its press, so there is no release to send.
+  from.
+
+  A composed key is not entered in the window's held-key list: the page never
+  saw its press, so there is no release to send.
 
 ## Decision 2 — WebKit's page owns the pre-edit drawing and the commit insertion
 
@@ -103,10 +128,12 @@ embedder's own input method:
 
 The `webkit6` crate exposes WebKit's `InputMethodContext` type but no
 subclassing helper, so the subtype is registered with
-`g_type_register_static_simple` over `webkit_input_method_context_get_type`,
-its class slots are filled in `class_init`, and its state lives in GObject qdata
-with a destroy notify.  WebKit persists the context with the view and ignores a
-commit when no editable element has the focus.
+`g_type_register_static_simple` over `webkit_input_method_context_get_type`, its
+class slots are filled in `class_init`, and its state lives in GObject qdata
+with a destroy notify.
+
+WebKit persists the context with the view and ignores a commit when no editable
+element has the focus.
 
 This closes ADR-075's "a pre-edit is accepted and not drawn" for WebKit in both
 shapes — the off-screen adapter the probe drives and the pane-hosted widget the
@@ -115,31 +142,44 @@ path as it was (it already implemented all three phases).
 
 ## Decision 3 — the display's scale travels from the window to the host, and pages render at device pixels
 
-- **The window reports what only it knows.**  Right after `ready` — and again
-  when the surface's scale or the display's monitor list changes — the window
-  writes `display <json>`: `DisplayInfo { scale, monitors }`, with the scale of
-  its `GdkSurface` (a fractional number on a Wayland output that asks for one)
-  and each `GdkMonitor`'s connector, model, geometry, scale and whether it
-  contains the layout's origin.  The host's reader turns it into
-  `WindowInput::Display` and `Browser::display_changed` keeps the model and the
-  `Scale` every attach, `set_view_rect` and present uses.
-- **A changed scale is a re-render, not a stretch.**  When the reported scale
-  differs from the one in force, the host tells every view's engine its
-  rectangle at the new scale and refreshes the window state; the engine renders
-  at the new device size and the next present carries it.  A session with no
-  window, and a host whose window has not said yet, still uses scale one.
-- **Off-screen WebKit renders at device pixels.**  A view attached at scale `s`
-  gets a widget of `device_size(rect, s)` and its page zoomed by `s` (times the
-  user's zoom), so the CSS viewport stays the logical rectangle and WebKit
-  rasterises every glyph and border at device resolution.  The snapshot texture
-  is then already the contract's device-pixel size and `texture_to_bitmap` does
-  not resample it.  `take_frame` checks the widget against the device target,
-  and `set_zoom` keeps the user's factor times the internal scale.
+- **The window reports what only it knows.**
+
+  Right after `ready` — and again when the surface's scale or the display's
+  monitor list changes — the window writes `display <json>`:
+  `DisplayInfo { scale, monitors }`, with the scale of its `GdkSurface` (a
+  fractional number on a Wayland output that asks for one) and each
+  `GdkMonitor`'s connector, model, geometry, scale and whether it contains the
+  layout's origin.
+
+  The host's reader turns it into `WindowInput::Display` and
+  `Browser::display_changed` keeps the model and the `Scale` every attach,
+  `set_view_rect` and present uses.
+- **A changed scale is a re-render, not a stretch.**
+
+  When the reported scale differs from the one in force, the host tells every
+  view's engine its rectangle at the new scale and refreshes the window state;
+  the engine renders at the new device size and the next present carries it.
+
+  A session with no window, and a host whose window has not said yet, still uses
+  scale one.
+- **Off-screen WebKit renders at device pixels.**
+
+  A view attached at scale `s` gets a widget of `device_size(rect, s)` and its
+  page zoomed by `s` (times the user's zoom), so the CSS viewport stays the
+  logical rectangle and WebKit rasterises every glyph and border at device
+  resolution.
+
+  The snapshot texture is then already the contract's device-pixel size and
+  `texture_to_bitmap` does not resample it.
+
+  `take_frame` checks the widget against the device target, and `set_zoom` keeps
+  the user's factor times the internal scale.
 - **A pane-hosted WebKit widget stays in logical points** because GTK applies
   the surface's scale to it; only the user's zoom reaches `set_zoom_level` in
-  that shape.  The host's snapshot path draws the device-pixel frame into the
-  logical pane under the scaled cairo context, which is one-to-one in device
-  pixels.
+  that shape.
+
+  The host's snapshot path draws the device-pixel frame into the logical pane
+  under the scaled cairo context, which is one-to-one in device pixels.
 
 ## Decision 4 — a monitor model, as a value the window fills and the host keeps
 
@@ -147,30 +187,37 @@ path as it was (it already implemented all three phases).
 geometry in logical points, a scale per monitor (`effective_scale` treats a
 non-display factor as one), a primary monitor (the one containing the origin, or
 the first one reported), and `monitor_at(rect)` / `scale_for(rect)` choosing the
-monitor a rectangle overlaps most with the primary as the fallback.  Unit tests
-build a two-monitor layout (1920×1080 at 1x beside 2560×1440 at 1.5x) and check
-the selection without a display.  The window fills the value from
-`GdkDisplay::monitors()`, and re-reports on the widget's scale-factor change, the
-surface's scale and enter/leave-monitor signals, the monitor list's
-items-changed, and a two-second backstop for a monitor that changes its own
-scale or geometry without the list changing.
+monitor a rectangle overlaps most with the primary as the fallback.
+
+Unit tests build a two-monitor layout (1920×1080 at 1x beside 2560×1440 at 1.5x)
+and check the selection without a display.
+
+The window fills the value from `GdkDisplay::monitors()`, and re-reports on the
+widget's scale-factor change, the surface's scale and enter/leave-monitor
+signals, the monitor list's items-changed, and a two-second backstop for a
+monitor that changes its own scale or geometry without the list changing.
 
 A second *physical* monitor is not present on the CI machine: the two-monitor
 model is the unit test, the window's enumeration is exercised with one monitor
 under a private Xvfb (`tests/windowed.rs` at scale one and `tests/monitors.rs`
 with `GDK_SCALE=2` naming scale two), and the host's rescale path is a browser
-test.  That limit is named rather than papered over.
+test.
+
+That limit is named rather than papered over.
 
 ## Decision 5 — a bidi fixture the WebKit probe lays out and composes into
 
 `resources/fixtures/bidi.html` is the fixture: a `dir="rtl"` row whose first
 logical span must sit to the right of the second, a mixed Hebrew/Latin/Arabic
 paragraph with digits, a `dir="auto"` Arabic paragraph whose computed direction
-must be `rtl`, an LTR pair, and a `dir="rtl"` input field.  `maak webkit-probe`
-passes its path as `ANANSI_BIDI` (the probe falls back to the tree-relative
-path); the probe loads it, asserts the computed directions and the visual order
-from `getBoundingClientRect`, and commits Arabic text into the RTL field through
-`Engine::ime`, so bidi layout and composition into a bidi field are one check.
+must be `rtl`, an LTR pair, and a `dir="rtl"` input field.
+
+`maak webkit-probe` passes its path as `ANANSI_BIDI` (the probe falls back to
+the tree-relative path); the probe loads it, asserts the computed directions and
+the visual order from `getBoundingClientRect`, and commits Arabic text into the
+RTL field through `Engine::ime`, so bidi layout and composition into a bidi
+field are one check.
+
 The chrome's own shaping claim is unchanged: `ChromeCapability::TextShaping`
 says what Pango gives; a page's bidi layout is the engine's.
 
@@ -197,9 +244,10 @@ storage clear (a fresh cache directory passes it).
 
 - ADR-078's window half is closed: the window attaches an input method again,
   and the core's compiled map is consulted before it, so the bare-letter
-  bindings stay live.  ADR-075's pre-edit limitation is closed for WebKit; a
-  commit now goes through WebKit's input method context rather than
-  `InsertText`.
+  bindings stay live.
+
+  ADR-075's pre-edit limitation is closed for WebKit; a commit now goes through
+  WebKit's input method context rather than `InsertText`.
 - The window state line gains one additive field (`claims`) and the window's
   output gains one additive line (`display`); both are named in
   `docs/port-contract.md`, and an older peer on either side keeps working.

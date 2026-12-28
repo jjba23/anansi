@@ -18,12 +18,15 @@ The first thing a macOS session needs is not a framework: it is the four
 directories the host resolves at start-up, the private modes the socket
 directory and socket carry, the two process calls the launcher makes (`exec` and
 `stop_request`), and the local socket the REPL client and the host speak over.
-All of those are POSIX calls macOS has, and the crate's `#![forbid(unsafe_code)]`
-does not stop any of them.  What the crate *cannot* reach without FFI and
-`unsafe` is the twelve services of the platform model: `NSPasteboard`,
-`UserNotifications`, `CFBundleURLTypes`, `NSTextInputClient`, `NSMenu`,
-`NSOpenPanel`, `CoreText`, `NSApp.effectiveAppearance`, `NSWorkspace`, the
-packaging signing hook and `LOCAL_PEERCRED`.
+
+All of those are POSIX calls macOS has, and the crate's
+`#![forbid(unsafe_code)]` does not stop any of them.
+
+What the crate *cannot* reach without FFI and `unsafe` is the twelve services of
+the platform model: `NSPasteboard`, `UserNotifications`, `CFBundleURLTypes`,
+`NSTextInputClient`, `NSMenu`, `NSOpenPanel`, `CoreText`,
+`NSApp.effectiveAppearance`, `NSWorkspace`, the packaging signing hook and
+`LOCAL_PEERCRED`.
 
 The open question was what macOS's path rules should be.  Linux's are XDG; Apple
 documents a different layout (`~/Library/Application Support`,
@@ -88,7 +91,9 @@ The path rules, in order:
 `--doctor` on a macOS build now prints resolved directories (in the Library
 layout) and the twelve unavailable services with their reasons; the host's path,
 private-filesystem, process and transport calls no longer refuse on the macOS
-crate.  The launcher's own runtime-directory rule still prefers
-`ANANSI_RUNTIME_DIR` and `XDG_RUNTIME_DIR` before the temporary directory and
-works unchanged on macOS.  What remains of M10 is M10-02's engines and window,
-M10-03's chrome default and M10-04's bundle, signing and runner.
+crate.
+
+The launcher's own runtime-directory rule still prefers `ANANSI_RUNTIME_DIR` and
+`XDG_RUNTIME_DIR` before the temporary directory and works unchanged on macOS.
+What remains of M10 is M10-02's engines and window, M10-03's chrome default and
+M10-04's bundle, signing and runner.

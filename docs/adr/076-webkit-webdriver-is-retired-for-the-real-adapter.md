@@ -9,15 +9,16 @@
 ## Context
 
 M9-04 had two halves.  The first landed in v0.43.0: a build without WebKitGTK
-still compiles (`webkit-runtime` is off by default) and `maak
-conformance-webkit` prints a named skip when `webkitgtk-6.0.pc` is absent.  The
-second — a `webkit-webdriver` fallback for a machine that can package
+still compiles (`webkit-runtime` is off by default) and
+`maak conformance-webkit` prints a named skip when `webkitgtk-6.0.pc` is absent.
+
+The second — a `webkit-webdriver` fallback for a machine that can package
 `WebKitWebDriver` but not the development files, or for a headless CI runner
-that wants a browser without a display — was left open as #40, with the
-question "does it earn its keep now that the real adapter has a conformance
-driver and a probe?" and `docs/host.md` 6.3's warning already written down:
-WebDriver exposes a subset (no content blockers, no native permission or
-download policy, no inspector control) and is a second browser stack.
+that wants a browser without a display — was left open as #40, with the question
+"does it earn its keep now that the real adapter has a conformance driver and a
+probe?" and `docs/host.md` 6.3's warning already written down: WebDriver exposes
+a subset (no content blockers, no native permission or download policy, no
+inspector control) and is a second browser stack.
 
 The spike in `reports/webdriver-spike/` asked WebKitWebDriver 2.50.3, on this
 machine's pinned Guix shell, the questions the issue names.  Its transcript is
@@ -64,24 +65,31 @@ named skip as the contract (this ADR).
 
 - **It is not headless.**  The one job a fallback was for — a runner with a
   browser and no display — is the job the spike refused: without a display the
-  session never opens.  A runner with `xvfb-run` can run the real adapter and
-  its probe, which reaches strictly more of the contract.
-- **It covers the smallest half of the capability table.**  Everything M9 was
-  measured on — content blockers, permissions, downloads and their
-  cancellation, the Web Inspector, the AT-SPI accessibility tree, headless PDF,
-  preloads, per-view sessions and ITP — has no WebDriver endpoint at all.  An
-  adapter behind it would pass the load/evaluate/find/type/screenshot rows of
+  session never opens.
+
+  A runner with `xvfb-run` can run the real adapter and its probe, which reaches
+  strictly more of the contract.
+- **It covers the smallest half of the capability table.**
+
+  Everything M9 was measured on — content blockers, permissions, downloads and
+  their cancellation, the Web Inspector, the AT-SPI accessibility tree, headless
+  PDF, preloads, per-view sessions and ITP — has no WebDriver endpoint at all.
+
+  An adapter behind it would pass the load/evaluate/find/type/screenshot rows of
   the conformance suite and refuse the rest by name, which is a second adapter
   whose every interesting row says no.
-- **A second browser stack is a second policy surface.**  WebDriver drives a
-  stock MiniBrowser whose content-blocker store, permission policy and download
-  handling are its own; the tree would have to re-implement M9-03's filter
-  store, permission queue and download destination policy on top of an API that
-  cannot express them.
-- **The gap it was meant to cover is already named.**  A machine with
-  WebKitGTK's runtime but not its development files can still build the tree
-  (`webkit-runtime` is off by default); what it cannot do is link the adapter,
-  and the conformance task and the probe say so in one sentence each.
+- **A second browser stack is a second policy surface.**
+
+  WebDriver drives a stock MiniBrowser whose content-blocker store, permission
+  policy and download handling are its own; the tree would have to re-implement
+  M9-03's filter store, permission queue and download destination policy on top
+  of an API that cannot express them.
+- **The gap it was meant to cover is already named.**
+
+  A machine with WebKitGTK's runtime but not its development files can still
+  build the tree (`webkit-runtime` is off by default); what it cannot do is link
+  the adapter, and the conformance task and the probe say so in one sentence
+  each.
 
 ## Consequences
 
@@ -102,9 +110,10 @@ named skip as the contract (this ADR).
 
 ## What this does not decide
 
-Nothing about the native widget question (#36, decided in ADR-080 in v1.1.0) or the GStreamer
-packaging gap ADR-075 records; no Chromium row.  If a later WebKitGTK ships a
-WebDriver that can answer permissions, content blockers and PDF, the question
-can be reopened from the spike's transcript — but it would still be a second
-stack with its own policy, and the real adapter would still be the one that
-`maak ci` trusts.
+Nothing about the native widget question (#36, decided in ADR-080 in v1.1.0) or
+the GStreamer packaging gap ADR-075 records; no Chromium row.
+
+If a later WebKitGTK ships a WebDriver that can answer permissions, content
+blockers and PDF, the question can be reopened from the spike's transcript — but
+it would still be a second stack with its own policy, and the real adapter would
+still be the one that `maak ci` trusts.

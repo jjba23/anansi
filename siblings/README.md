@@ -10,27 +10,31 @@ The two libraries anansi stands on, pinned rather than vendored (task M4-01).
 `pins.scm` is the truth: the tag and the full commit for each sibling, and the
 modules the wrappers import.  `manifest.scm`, `guix.scm` and `flake.nix` repeat
 the tag, and `maak siblings` fails when they disagree with `pins.scm`, when a
-checkout is at another commit, or when a checkout sits on another tag.  The
-check is a task because a rule nobody can run is a rule that holds until the
+checkout is at another commit, or when a checkout sits on another tag.
+
+The check is a task because a rule nobody can run is a rule that holds until the
 first hurried commit.
 
 # Rules
 
 1. **One wrapper per library.**  `anansi/internal/lenkesamler.scm` and
    `anansi/internal/araneola.scm` are the only modules that import them; the
-   rest of the core talks in anansi's own records.  Replacing, forking or
-   dropping a library is one file.
+   rest of the core talks in anansi's own records.
+
+   Replacing, forking or dropping a library is one file.
 2. **Pinned, not vendored.**  Tags are pinned in `pins.scm`, `manifest.scm`,
-   `guix.scm` and the flake, and `maak siblings` fails when they disagree.  We
-   do not copy code.
+   `guix.scm` and the flake, and `maak siblings` fails when they disagree.
+
+   We do not copy code.
 3. **Their CLIs are not our UI.**  We call modules, never shell out to either
    library, except the crawl, which is its own process because a crawl is a
    batch loop by design (ADR-037).
 4. **The bookmark file is theirs.**  We keep the `lenkesamler` shape
    byte-compatible: `(dir ...)` and `(url ...)` with `#:name`, `#:added` and
-   `#:tags`, and no anansi-only keys.  Visit counts and check results are
-   derived state in the index.  A test runs the real `lenkesamler` over our
-   file.
+   `#:tags`, and no anansi-only keys.
+
+   Visit counts and check results are derived state in the index.  A test runs
+   the real `lenkesamler` over our file.
 5. **The crawl's output is ours.**  `araneola` writes a sitemap; anansi's outline
    tree is the richer form, and the sitemap is one export of it.
 6. **No silent drift.**  A change we need goes upstream as a PR with a test; if it
@@ -62,9 +66,10 @@ maak siblings-test     # the upstream suites for the modules we consume
 Without a checkout both tasks say which sibling is missing and still check the
 pin files, so `maak ci` runs on a fresh machine with no network.  With a
 checkout, the check compares `HEAD` and the tag, and `maak siblings-test` runs
-`lenkesamler`'s Veritas suite and `araneola`'s own runner.  `maak ci` runs both
-after the lint and before the build, so a pin that drifts is a red gate rather
-than a surprise in a release.
+`lenkesamler`'s Veritas suite and `araneola`'s own runner.
+
+`maak ci` runs both after the lint and before the build, so a pin that drifts is
+a red gate rather than a surprise in a release.
 
 # Wrappers
 

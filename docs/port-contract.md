@@ -25,18 +25,21 @@ same three things, and none of them needs the core's Scheme:
 A port **may** also host the engine itself: the host starts the window with
 `--engine <name>` when the session's engine is one the window can host (Linux's
 WebKitGTK adapter is, since `v1.1.0`, ADR-080) and then drives it over the
-[engine-control wire](#the-engine-control-wire) on the same two pipes.  A port
-that hosts no engine is never sent one; a port that is given a name it cannot
-host refuses the session on open with an `error` line, naming what it can host.
+[engine-control wire](#the-engine-control-wire) on the same two pipes.
+
+A port that hosts no engine is never sent one; a port that is given a name it
+cannot host refuses the session on open with an `error` line, naming what it can
+host.
 
 The **engine** adapter is a separate contract (the engine capability matrix in `docs/architecture.md`
 and the `anansi-view` crate); the **core** is not reimplemented by a port.
 
 The policy bundle is the third value a port may read: the core compiles its
-policy into it and the host executes it (README.md, compiled policy).  A port that
-draws the chrome only needs the window state line; a port that also executes
-policy (for example one that hosts the keymap itself) reads
-[the policy bundle](#the-policy-bundle).
+policy into it and the host executes it (README.md, compiled policy).
+
+A port that draws the chrome only needs the window state line; a port that also
+executes policy (for example one that hosts the keymap itself) reads [the policy
+bundle](#the-policy-bundle).
 
 # Versioning and compatibility
 
@@ -51,33 +54,39 @@ Four contracts have a version of their own and they move independently:
 
 The rules are the same for each:
 
-- **A version is refused by name when it is not spoken.**  The host answers a
-  bundle of another version with a `PolicyError` sentence naming both numbers
-  (`the bundle is version 2, and this host speaks 1`); the window answers a state
-  of another version with `error ...` naming both numbers and the session ends;
-  the socket answers `unsupported-version`.  A receiver never guesses at a shape
-  it was not written for.
+- **A version is refused by name when it is not spoken.**
+
+  The host answers a bundle of another version with a `PolicyError` sentence
+  naming both numbers (`the bundle is version 2, and this host speaks 1`); the
+  window answers a state of another version with `error ...` naming both numbers
+  and the session ends; the socket answers `unsupported-version`.
+
+  A receiver never guesses at a shape it was not written for.
 - **An unknown field is ignored.**  A newer peer may add a field within a
   version's shape and an older peer keeps working (the socket's envelope rule,
-  the IPC, applied to the other two contracts).  The state line's fixture
-  test and the socket's corpus both prove this.
+  the IPC, applied to the other two contracts).
+
+  The state line's fixture test and the socket's corpus both prove this.
 - **A missing required field is a malformed refusal naming the field.**  An
   optional field has a documented default and a peer that predates it is not
   refused for omitting it.
 - **An enum value that is not in the vocabulary is refused by name**, never
   mapped to a neighbour: an unknown intercept action, content kind or moment, or
   an unknown chrome enum, is an error that says the value and the allowed set.
-- **A version bump means a port must change.**  Within a version, a change is
-  additive: a new optional field or a new enum member of a **refused-when-unknown**
-  vocabulary is a version bump, and this document moves with it.
+- **A version bump means a port must change.**
+
+  Within a version, a change is additive: a new optional field or a new enum
+  member of a **refused-when-unknown** vocabulary is a version bump, and this
+  document moves with it.
 
 # The window state line
 
 The host writes one JSON object per line, UTF-8, newline-delimited, on the
 window program's standard input.  The line is one value: the chrome the bar and
-the page area draw, and the frame's panes.  It is a **declarative** state -- a
-backend draws it and decides none of it (the same rule as `ChromeBackend` in
-`host/crates/chrome`).  The canonical example is
+the page area draw, and the frame's panes.
+
+It is a **declarative** state -- a backend draws it and decides none of it (the
+same rule as `ChromeBackend` in `host/crates/chrome`).  The canonical example is
 `protocol/fixtures/window-state.jsonl`, and a test pins that fixture byte for
 byte to the writer's output.
 
@@ -97,9 +106,11 @@ byte to the writer's output.
 `claims` is the first pass of the window's two-pass input method.  `all` is true
 when an open prompt owns the keyboard; `chords` is a sorted array of canonical
 chord spellings (`g`, `C-x`, `C-c` while `C-x` is pending, `ESC`) that the host
-derived from its router.  The window keeps only this set: a key whose chord is
-in it cancels any composition and travels as a `key` input; every other key may
-be composed by the window's input method.
+derived from its router.
+
+The window keeps only this set: a key whose chord is in it cancels any
+composition and travels as a `key` input; every other key may be composed by the
+window's input method.
 
 ## The chrome state
 
@@ -145,10 +156,13 @@ A **PromptRow** is `{id, title, detail, annotation, marked, attributes}`: `id` a
 `title` are strings (required); `detail` and `annotation` default to the empty
 string, `marked` to `false`, and `attributes` to an object of string pairs.
 
-A **which_key** panel is `{prefix, rows: [{key, command, group}], max-chars, max-rows, max-lines}`: the pending
-prefix (for example `C-x`), and for each next chord its `key`, the `command` it
-runs (empty for a group), and whether it opens another prefix (`group`).  The
-three drawing caps are additive within version 1 (ADR-098): absent means 72
+A **which_key** panel is
+`{prefix, rows: [{key, command, group}], max-chars, max-rows, max-lines}`: the
+pending prefix (for example `C-x`), and for each next chord its `key`, the
+`command` it runs (empty for a group), and whether it opens another prefix
+(`group`).
+
+The three drawing caps are additive within version 1 (ADR-098): absent means 72
 characters per row, 12 rows and 14 lines; the core's `keymap.changed` carries
 them, and a panel with no caps draws within the defaults.
 
@@ -157,16 +171,19 @@ the two sheets are CSS text the core rendered from its faces.  `theme: system`
 means "follow the platform's preference"; a backend that has no preference uses
 `light`.
 
-`layout` is `{interface, strip-position, strip-width, strip-title-max-chars, strip-close-glyph}`:
+`layout` is
+`{interface, strip-position, strip-width, strip-title-max-chars, strip-close-glyph}`:
 `interface` is `browser` or `emacs`, `strip-position` is `horizontal`, `left`,
 `right` or `off`, `strip-width` is the vertical strip's width in columns (10
-through 60), `strip-title-max-chars` is the most characters a tab title asks
-for before it is ellipsized (8 through 200; absent means 32), and
+through 60), `strip-title-max-chars` is the most characters a tab title asks for
+before it is ellipsized (8 through 200; absent means 32), and
 `strip-close-glyph` is the glyph the close mark draws (absent means `×`; both
-carry the core's config, ADR-098).  The window draws the arrangement the core
-states: a horizontal strip above the page, a vertical one beside it, or none at
-all; the Emacs interface hides the strip unless the core's layout names one, and
-the core's face stylesheet draws its inverse mode line.
+carry the core's config, ADR-098).
+
+The window draws the arrangement the core states: a horizontal strip above the
+page, a vertical one beside it, or none at all; the Emacs interface hides the
+strip unless the core's layout names one, and the core's face stylesheet draws
+its inverse mode line.
 
 ## The panes
 
@@ -182,11 +199,13 @@ Each pane is one engine view placed in the frame's logical points:
 | `cursor` | string or omitted | the pointer shape the pane's page asked for, as a CSS/cursor-theme name (`pointer`, `text`, ...); omitted means the default arrow (ADR-093) |
 | `frame` | object or `null` | `{serial, width, height}` when the engine has painted one, `null` before the first paint |
 
-A pane's `frame` names a **frame serial** and its size in device pixels; it never
-carries pixels.  A pane's `buffer` is the core's buffer id (the same id
-`view.create` carries, updated by `view.show`); it is additive and optional
-within version 1, and a window uses it to draw the accent that marks a split
-whose panes show different pages.
+A pane's `frame` names a **frame serial** and its size in device pixels; it
+never carries pixels.
+
+A pane's `buffer` is the core's buffer id (the same id `view.create` carries,
+updated by `view.show`); it is additive and optional within version 1, and a
+window uses it to draw the accent that marks a split whose panes show different
+pages.
 
 ## Enumerations
 
@@ -206,28 +225,32 @@ The window program writes lines on standard output, in this order:
 1. `ready` once it is on screen, or `error <sentence>` when it could not open.
    A host waits for the first line and ends the session on `error`.
 2. `display <json>` the display the window is on, right after `ready` and again
-   whenever it changes (ADR-084): ={"scale": <number>, "monitors": [{"connector",
-   "model", "x", "y", "width", "height", "scale", "primary"}]}`.  =scale` is the
-   scale of the window's surface (fractional on a Wayland output that asks for
-   one); the host attaches, re-rects and presents every page at it.  Each
-   monitor's geometry is in logical points and `primary` marks the one containing
-   the layout's origin.
+   whenever it changes (ADR-084): ={"scale": <number>, "monitors":
+   [{"connector", "model", "x", "y", "width", "height", "scale",
+   "primary"}]}`.  =scale` is the scale of the window's surface (fractional on a
+   Wayland output that asks for one); the host attaches, re-rects and presents
+   every page at it.
+
+   Each monitor's geometry is in logical points and `primary` marks the one
+   containing the layout's origin.
 3. `closed` when the user closed the window.
 4. `input <json>` for one page input event ([Page input](#page-input)).
 5. `prompt <json-string>` with a prompt row's id when a click chose a row, or
    `prompt outside` when it hit the chrome outside every row.
 6. `tab <json>` with a clicked tab: `{"tab": <id>, "action": "activate"}` for a
    primary click or `{"tab": <id>, "action": "close"}` for a middle click,
-   naming the core's tab id the `tab.strip` row carried.  The core owns tab order
-   and which tab is active, so the window reports the click and the host sends it
-   to the core as a `tab.click` event; the core applies it through the same switch
-   and close paths the keyboard commands use.
+   naming the core's tab id the `tab.strip` row carried.
+
+   The core owns tab order and which tab is active, so the window reports the
+   click and the host sends it to the core as a `tab.click` event; the core
+   applies it through the same switch and close paths the keyboard commands use.
 7. `size <json>` with the page area's logical size,
    `{"width": <points>, "height": <points>}`, whenever the allocation changes.
-   The host sends it to the core as a `window.resized` event and the core resizes
-   its frame with `resize-frame!`, answering with its views' new rectangles
-   through `view.show`; a window whose page area grows therefore gives the panes
-   the space instead of centring the old frame in empty room.
+
+   The host sends it to the core as a `window.resized` event and the core
+   resizes its frame with `resize-frame!`, answering with its views' new
+   rectangles through `view.show`; a window whose page area grows therefore
+   gives the panes the space instead of centring the old frame in empty room.
 
 A line the host does not know is ignored, so a newer window may write more
 without breaking an older host; an `input` line that is not valid JSON is a wire

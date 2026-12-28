@@ -11,13 +11,15 @@
 
 M9's exit criteria say "Load, type, scroll, video, find, zoom, print, download
 and a permission prompt work through the same commands as Chromium; IME,
-fractional scaling and DMA-BUF are verified".  Three of those claims had no
-WebKit-side check when v0.51.0 shipped: video (the capability is `negotiated`
-because WebKitGTK plays through the system's GStreamer pipelines), IME (the
-adapter accepts `Commit` through `InsertText` and ignores `Preedit`/`Cancelled`,
-and the chrome window had no `GtkIMContext`), and fractional scaling (the
-snapshot is resampled to `device_size(rect, scale)`, which was exercised at 1.0
-and 2.0 but never with a click at a fractional scale).
+fractional scaling and DMA-BUF are verified".
+
+Three of those claims had no WebKit-side check when v0.51.0 shipped: video (the
+capability is `negotiated` because WebKitGTK plays through the system's
+GStreamer pipelines), IME (the adapter accepts `Commit` through `InsertText` and
+ignores `Preedit`/`Cancelled`, and the chrome window had no `GtkIMContext`), and
+fractional scaling (the snapshot is resampled to `device_size(rect, scale)`,
+which was exercised at 1.0 and 2.0 but never with a click at a fractional
+scale).
 
 What this machine's pinned Guix shell actually holds decided what could be
 proven here:
@@ -35,36 +37,48 @@ proven here:
 
 ## Decision
 
-- **The probe asks before it plays.**  `webkit-probe` navigates to a page with
-  no video source, evaluates `document.createElement('video').canPlayType('video/webm; codecs="vp8"')`,
-  and when the answer is empty prints a named skip naming GStreamer's matroska
-  and vpx plugins and keeps `EngineCapability::Video` `negotiated` — it does not
+- **The probe asks before it plays.**
+
+  `webkit-probe` navigates to a page with no video source, evaluates
+  `document.createElement('video').canPlayType('video/webm; codecs="vp8"')`, and
+  when the answer is empty prints a named skip naming GStreamer's matroska and
+  vpx plugins and keeps `EngineCapability::Video` `negotiated` — it does not
   load a page whose `<video src>` would take the web process down on this
-  machine.  On a WebKitGTK with the plugins the check loads the generated VP8
-  WebM (the same fixture `maak cef` generates) and requires `readyState` 4 and
-  an advancing `currentTime`.  `maak webkit-probe` generates the fixture with
-  `ffmpeg` and passes it in `ANANSI_VIDEO`.
-- **An IME commit is checked at the adapter, and a pre-edit is named.**  The
-  probe focuses a field and calls `ime(Commit("にほん"))` and requires the field
-  to hold the committed text; a following `Preedit` and `Cancelled` must leave
-  it unchanged.  That second requirement is the named limitation: the adapter
-  does not draw an uncommitted composition in the page (it is not the GTK widget
-  whose input method context owns one), and `InsertText` is how a commit lands.
-- **Fractional scaling is checked for the frame size and the hit test.**  A
-  second view attaches at 800×600, scale 1.25, loads a page with a button at a
+  machine.
+
+  On a WebKitGTK with the plugins the check loads the generated VP8 WebM (the
+  same fixture `maak cef` generates) and requires `readyState` 4 and an
+  advancing `currentTime`.
+
+  `maak webkit-probe` generates the fixture with `ffmpeg` and passes it in
+  `ANANSI_VIDEO`.
+- **An IME commit is checked at the adapter, and a pre-edit is named.**
+
+  The probe focuses a field and calls `ime(Commit("にほん"))` and requires the
+  field to hold the committed text; a following `Preedit` and `Cancelled` must
+  leave it unchanged.
+
+  That second requirement is the named limitation: the adapter does not draw an
+  uncommitted composition in the page (it is not the GTK widget whose input
+  method context owns one), and `InsertText` is how a commit lands.
+- **Fractional scaling is checked for the frame size and the hit test.**
+
+  A second view attaches at 800×600, scale 1.25, loads a page with a button at a
   known logical point, and requires a frame and resampled bitmap of exactly
   `device_size(rect, scale)` (1000×750); a click at that logical point must
   still reach the button (`document.title` becomes `clicked`); a resize to
-  640×480 at scale 1.5 must deliver a 960×720 frame.  The named limitation is the
-  sharpness: the page is rendered at the widget's logical size (the Xvfb GTK
-  scale is 1) and `texture_to_bitmap` resamples it up to the device size, so a
-  fractional scale upscales the snapshot and blurs it — the same class of named
-  bug the Chromium arm of the M7-04 matrix carries.
-- **The storage probe waits for its origin's Cache API write.**  The check's
-  page now sets a `ready` marker after `cache.put` resolves and the probe waits
-  for it before clearing, so a stale cache profile from an earlier run cannot
-  make the second clear look non-empty (`data_name_matches_origin` matches the
-  host name across origins on one machine).
+  640×480 at scale 1.5 must deliver a 960×720 frame.
+
+  The named limitation is the sharpness: the page is rendered at the widget's
+  logical size (the Xvfb GTK scale is 1) and `texture_to_bitmap` resamples it up
+  to the device size, so a fractional scale upscales the snapshot and blurs it —
+  the same class of named bug the Chromium arm of the M7-04 matrix carries.
+- **The storage probe waits for its origin's Cache API write.**
+
+  The check's page now sets a `ready` marker after `cache.put` resolves and the
+  probe waits for it before clearing, so a stale cache profile from an earlier
+  run cannot make the second clear look non-empty (`data_name_matches_origin`
+  matches the host name across origins on one machine).
 
 ## What is parked
 

@@ -33,16 +33,18 @@
   (`cef-runtime`, `webkit-runtime`).
 - **capability**: a renderer or platform feature that may not exist; the UI
   negotiates it and tests assert its absence.
-- **preload** (document-start preload): a script the engine runs in every document
-  of a view before the page's own scripts start.  It is one engine capability
-  (`EngineCapability::Preload`, report name `preload`, ADR-065) and one trait
-  call (`set_preload_scripts`); WebKit runs it as a `WebKitUserScript` at `Start`,
-  Chromium answers the capability `no` and refuses a `document-start` content
-  rule by name.
+- **preload** (document-start preload): a script the engine runs in every
+  document of a view before the page's own scripts start.
+
+  It is one engine capability (`EngineCapability::Preload`, report name
+  `preload`, ADR-065) and one trait call (`set_preload_scripts`); WebKit runs it
+  as a `WebKitUserScript` at `Start`, Chromium answers the capability `no` and
+  refuses a `document-start` content rule by name.
 - **pane host**: an engine told to put each view's widget in the chrome window's
   page area instead of a window of its own (`WebKitEngine::host_in_panes`,
-  ADR-080).  Off-screen, every view has a window; in a pane host the widget is
-  the pane.
+  ADR-080).
+
+  Off-screen, every view has a window; in a pane host the widget is the pane.
 - **engine-control wire**: the lines a window that hosts an engine and the host
   exchange on the window's own pipe -- `engine` requests and answers by id,
   `engine-event` and `engine-download` lines pushed back (ADR-080,

@@ -19,6 +19,7 @@ Two modules were still internal while user-facing work needed them:
 `(anansi face)` owns the face vocabulary -- a mode that wants to restyle the
 chrome calls `defface` and `apply-appearance!` and renders the sheet with
 `faces-css` -- and `(anansi policy)` owns the compiled policy bundle as a value.
+
 The manual's own example for a mode that adds a face opened with
 `(use-modules (anansi face))`, which item 6 says it should not have to do.  The
 modules' exports are stable, documented procedures; the only thing missing was
@@ -34,8 +35,9 @@ and `(anansi policy)`.**
   surface's other re-exports follow.
 - `(anansi face)` contributes the face registry and record, their readers,
   `defface`, `define-default-faces!`, `apply-appearance!`, `faces-css`,
-  `describe-face-text` and `list-faces-text`.  A mode restyles the chrome
-  through the documented surface.
+  `describe-face-text` and `list-faces-text`.
+
+  A mode restyles the chrome through the documented surface.
 - `(anansi policy)` contributes the bundle's version, section names, readers,
   `make-policy`, `policy->alist`, `policy-diff`, `policy-changed?` and
   `policy-report`, so a mode or a test that reads or checks compiled policy does
@@ -63,8 +65,9 @@ and `(anansi policy)`.**
 ## Consequences
 
 The public surface grows by the 21 face names and the 19 policy names, and the
-API gate's list is the record of that promise.  A mode file imports `(anansi
-api)` alone to define a face, restyle the chrome, or inspect a policy bundle;
-the manual's examples and `docs/api.md` follow the live module.  Adding to a
-face or policy export later is now an API change that must move the surface,
-the spec and this record's successor together.
+API gate's list is the record of that promise.  A mode file imports
+`(anansi api)` alone to define a face, restyle the chrome, or inspect a policy
+bundle; the manual's examples and `docs/api.md` follow the live module.
+
+Adding to a face or policy export later is now an API change that must move the
+surface, the spec and this record's successor together.

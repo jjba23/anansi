@@ -24,13 +24,15 @@
 ## Object model
 
 - `buffer`: id, URL, title, load state, engine, modes, keymaps, a cursor into
-  the visit tree, session data, buffer-local variables.  Content, not a pane: a
-  buffer may be shown in more than one window and lives until its last window
-  closes (M1-01).
+  the visit tree, session data, buffer-local variables.
+
+  Content, not a pane: a buffer may be shown in more than one window and lives
+  until its last window closes (M1-01).
 - `window`: a pane showing one buffer, plus focus, scroll anchor and the handle
-  of the engine view that pane owns.  The view belongs to the pane, not the
-  buffer, because the same buffer can be shown twice and each pane needs its own
-  engine surface (M1-01).
+  of the engine view that pane owns.
+
+  The view belongs to the pane, not the buffer, because the same buffer can be
+  shown twice and each pane needs its own engine surface (M1-01).
 - `frame`: the split tree (leaf/split) that one tab shows, one focused window,
   its size and the rectangles its panes occupy; the host renders it (M1-01).
 - `tab`: a layout slot holding one frame, with a parent tab or group, a
@@ -40,29 +42,34 @@
 - `mode`: a value with a name, a documentation paragraph, an optional keymap of
   the same `define-key` grammar the schemes use, a whole-number priority, the
   events it declares and the capabilities it may ask for, and optional
-  `enable`/`disable` callbacks called with `(session buffer mode)`.  The session
-  owns the registry; a buffer records the names enabled on it.  Enabling
-  composes the scheme with the modes -- higher priority wins, a later enable
-  wins a tie -- and `describe-modes` reports every shadowed binding, prefix and
-  browser/page disagreement instead of dropping it (M3-01).
+  `enable`/`disable` callbacks called with `(session buffer mode)`.
+
+  The session owns the registry; a buffer records the names enabled on it.
+
+  Enabling composes the scheme with the modes -- higher priority wins, a later
+  enable wins a tie -- and `describe-modes` reports every shadowed binding,
+  prefix and browser/page disagreement instead of dropping it (M3-01).
 - `command`: name, argument spec, docstring, interactive spec,
   implementation.  One registry powers `M-x`, completion, `describe-*` and
   generated docs.
 - `hook`: a name that is an event, a documentation paragraph, handlers in the
-  order they were added, a per-second budget and a strict flag.  The registry is
-  the session's; an event's handlers run after the core applies it, a raising
-  handler is reported instead of aborting the event, and an over-budget hook is
-  reported and, in strict mode, disabled (M3-02).
-- `prompt`: synchronous or asynchronous sources, an orderless query whose
-  words match in any order, a ranked title/detail/annotation field order, a
-  total count before the limit, actions, attributes, multi-selection, preview.
+  order they were added, a per-second budget and a strict flag.
+
+  The registry is the session's; an event's handlers run after the core applies
+  it, a raising handler is reported instead of aborting the event, and an
+  over-budget hook is reported and, in strict mode, disabled (M3-02).
+- `prompt`: synchronous or asynchronous sources, an orderless query whose words
+  match in any order, a ranked title/detail/annotation field order, a total
+  count before the limit, actions, attributes, multi-selection, preview.
+
   `consult` is the one command that composes every source; `marginalia` is the
   annotation vocabulary a row carries (ADR-052).
 - `find`: one buffer's page search -- the query, the match-case and
   regular-expression options, and the engine's answer (its match count and the
-  ordinal of the match it is on).  It lives in the buffer's variables beside
-  `zoom`, because it is a property of the page and not of the pane, and the
-  count is the engine's (M2-04).
+  ordinal of the match it is on).
+
+  It lives in the buffer's variables beside `zoom`, because it is a property of
+  the page and not of the pane, and the count is the engine's (M2-04).
 - `visit`: one navigation node (id, parent, URL, canonical URL, title, time,
   engine, visit count).  A buffer's back/forward is a cursor over a path in
   the visit tree (the trees).
@@ -102,55 +109,70 @@ sketch:
 ## Configuration
 
 - **One key table is the inventory.**  A key-spec (Scheme name, type, default,
-  clamp, documentation) is the single source of defaults, validation names,
-  the starter config, completion choices and the manual.  Adding a key edits
-  one place.  `config/key-specs.scm` is that table; `core/anansi/config.scm`
-  validates a file against it and `--dump-default-config` renders the starter
-  file from the same rows.  The environment variables that preceded the file
-  (`ANANSI_KEYS`, `ANANSI_TAB_UNLOAD_IDLE`) remain the fallback for a run with
-  no file, not a second inventory: an explicit row wins over them, and a bad
-  value is refused with one sentence naming the variable.
+  clamp, documentation) is the single source of defaults, validation names, the
+  starter config, completion choices and the manual.
+
+  Adding a key edits one place.  `config/key-specs.scm` is that table;
+  `core/anansi/config.scm` validates a file against it and
+  `--dump-default-config` renders the starter file from the same rows.
+
+  The environment variables that preceded the file (`ANANSI_KEYS`,
+  `ANANSI_TAB_UNLOAD_IDLE`) remain the fallback for a run with no file, not a
+  second inventory: an explicit row wins over them, and a bad value is refused
+  with one sentence naming the variable.
 - **Scheme validates; the table owns defaults.**  The config module accepts the
   keys it knows, keeps unknown keys as diagnostics rather than errors,
-  normalises `'dark` and `"dark"`, and returns what the file **said**.  The
-  default is the row's `default` field, so each default has exactly one home;
-  the Rust decoder in `host/crates/anansi-host/src/config_cli.rs` decodes the
-  launcher's flags and resolves the platform path, then starts the core -- it
-  does not restate a setting or a default.
+  normalises `'dark` and `"dark"`, and returns what the file **said**.
+
+  The default is the row's `default` field, so each default has exactly one
+  home; the Rust decoder in `host/crates/anansi-host/src/config_cli.rs` decodes
+  the launcher's flags and resolves the platform path, then starts the core --
+  it does not restate a setting or a default.
 - **`anansi!` composes.**  Repeated calls overlay, last write wins.
-  `(anansi-include "fragment.scm")` resolves relative to the including
-  file and refuses cycles; `#:allow-other-keys` keeps a newer file loadable.
+
+  `(anansi-include "fragment.scm")` resolves relative to the including file and
+  refuses cycles; `#:allow-other-keys` keeps a newer file loadable.
+
   The file is evaluated in a fresh module with those two forms and ordinary
   Scheme, but no browser or session bindings, so a configuration mistake cannot
-  run browser code.  An unknown key or
-  a bad value is a finding that leaves the default in place, which is what lets
-  `--check-config` report a newer file without preventing an older browser from
-  starting.
+  run browser code.
+
+  An unknown key or a bad value is a finding that leaves the default in place,
+  which is what lets `--check-config` report a newer file without preventing an
+  older browser from starting.
 - **Reload is source evaluation, not `load`.**  Guile's `load` caches compiled
-  copies by a one-second timestamp.  The core reads the file, resets the
-  config module, sets the config path for includes, evaluates the source, and
-  swaps settings only on success.  A failed reload keeps the old
-  configuration and names the form that raised.
+  copies by a one-second timestamp.
+
+  The core reads the file, resets the config module, sets the config path for
+  includes, evaluates the source, and swaps settings only on success.  A failed
+  reload keeps the old configuration and names the form that raised.
 - **Reload preserves the session.**  Buffers, windows, scroll positions, the
-  open prompt and history stay; only policy changes.  A file monitor on the
-  file (not its directory) triggers a debounced reload: the core stamps the
-  file's modification time and size on a half-second tick, and the session
-  reloads when a second tick sees the same stamp, so a file still being written
-  is read once.  `M-x reload-config` asks for the same reload by hand.
+  open prompt and history stay; only policy changes.
+
+  A file monitor on the file (not its directory) triggers a debounced reload:
+  the core stamps the file's modification time and size on a half-second tick,
+  and the session reloads when a second tick sees the same stamp, so a file
+  still being written is read once.
+
+  `M-x reload-config` asks for the same reload by hand.
 - **Diagnostics are a feature.**  `--check-config` prints findings and exits
   non-zero; `--dump-default-config` writes a starter file from the key table;
-  `--print-config` prints resolved values; `*Messages*` shows the same.  The
-  first three are M3-04 and connect no socket; the `*Messages*` half arrived with
-  the reload in M3-05, as the session's capped log that `M-x messages` shows.
+  `--print-config` prints resolved values; `*Messages*` shows the same.
+
+  The first three are M3-04 and connect no socket; the `*Messages*` half arrived
+  with the reload in M3-05, as the session's capped log that `M-x messages`
+  shows.
 - **Paths are a capability.**  Config/data/cache/runtime dirs come from the
   platform crate's path rules (`anansi-platform`, `Paths`), which the launcher
-  and the host resolve through the `Platform` trait.  Each one has an
-  environment override -- `ANANSI_CONFIG_DIR`, `ANANSI_DATA_DIR`,
-  `ANANSI_CACHE_DIR`, `ANANSI_RUNTIME_DIR` -- then its XDG variable, then the
-  home-relative default, and a process with no home is a named error rather than
-  a directory under the current one.  `--config <file>` names the configuration
-  file itself.  No `/usr/share` literal and no home-directory guess anywhere in
-  the core.
+  and the host resolve through the `Platform` trait.
+
+  Each one has an environment override -- `ANANSI_CONFIG_DIR`,
+  `ANANSI_DATA_DIR`, `ANANSI_CACHE_DIR`, `ANANSI_RUNTIME_DIR` -- then its XDG
+  variable, then the home-relative default, and a process with no home is a
+  named error rather than a directory under the current one.
+
+  `--config <file>` names the configuration file itself.  No `/usr/share`
+  literal and no home-directory guess anywhere in the core.
 - **The running image is the documentation.**  `C-h f`, `C-h k`, `C-h m` and
   `describe-variable` read docstrings from the live module; `docs/api.md` is
   generated from the live module, never parsed from source text.
@@ -163,61 +185,84 @@ none), a payload and an ordering.  The tree is the truth; the SQLite database
 is an index of it.
 
 - **Visit tree (history).**  A node is one navigation: =(id parent url title at
-  engine visits)= in v0, with the canonical URL added by M4-04.  Navigating from a page makes the new node
-  a child of the current node; going back and then elsewhere creates a
-  sibling branch, so both remain.  A buffer's back/forward is a cursor over a
-  path in the tree; `C-x h` renders the subtree, and the prompt offers
-  "subtree", "siblings", "path to root" and "visited from here".  M1-08 built
-  the in-memory tree with the v0 fields `(url title at engine visits)` -- the
-  engine as a symbol -- the cursor on the buffer, `back`/`forward` walking it,
-  and `C-x h` composing the path and branch rows.  M4-04 added `canonical` and
-  the sibling merge that raises `visits` without adding a node; M4-02 added the
-  file with its digest, and M4-03 the index and the `tree.append` delta that
-  feeds it.  The prompt sources over the tree are still a later task's, and the
-  index answers search today while the prompt reads the live tree.
+  engine visits)= in v0, with the canonical URL added by M4-04.
+
+  Navigating from a page makes the new node a child of the current node; going
+  back and then elsewhere creates a sibling branch, so both remain.
+
+  A buffer's back/forward is a cursor over a path in the tree; `C-x h` renders
+  the subtree, and the prompt offers "subtree", "siblings", "path to root" and
+  "visited from here".
+
+  M1-08 built the in-memory tree with the v0 fields
+  `(url title at engine visits)` -- the engine as a symbol -- the cursor on the
+  buffer, `back`/`forward` walking it, and `C-x h` composing the path and branch
+  rows.
+
+  M4-04 added `canonical` and the sibling merge that raises `visits` without
+  adding a node; M4-02 added the file with its digest, and M4-03 the index and
+  the `tree.append` delta that feeds it.
+
+  The prompt sources over the tree are still a later task's, and the index
+  answers search today while the prompt reads the live tree.
 - **Bookmark tree.**  A node is a folder or a link, exactly the `lenkesamler`
-  model: =(dir "Name" (url "https://…" #:name "…" #:added "2026-02-11"
-  #:tags '(lisp web)) …)=.  The file is the truth, and it is a bookmarks file
-  `lenkesamler` itself reads and writes.
+  model: =(dir "Name" (url "https://…" #:name "…" #:added "2026-02-11" #:tags
+  '(lisp web)) …)=.
+
+  The file is the truth, and it is a bookmarks file `lenkesamler` itself reads
+  and writes.
 - **Outline tree.**  A node is a page found by crawling one site:
-  `(url title depth discovered-from)`.  It is what a crawl produces, what a
-  sitemap export writes, and what a prompt offers as "pages on this site".
+  `(url title depth discovered-from)`.
+
+  It is what a crawl produces, what a sitemap export writes, and what a prompt
+  offers as "pages on this site".
 
 Rules that apply to all three:
 
 1. **The canonical form is an s-expression.**  A tree serialises as a versioned
-   adjacency list: a `anansi-history` (or `anansi-outline`) form holding
-   nodes with explicit ids and parents, written atomically (temporary file,
-   then rename).  Bookmarks are the one exception, and deliberately so: their
-   canonical form is the `lenkesamler` bookmarks module itself, a
-   `define-module` whose `lenkesamler-bookmarks` variable holds the
-   `dir`/`url` tree.  Both are diffable, hand-editable, and readable by
-   another program.
-2. **SQLite is a derived index.**  The same nodes live in one table per tree
+   adjacency list: a `anansi-history` (or `anansi-outline`) form holding nodes
+   with explicit ids and parents, written atomically (temporary file, then
+   rename).
+
+   Bookmarks are the one exception, and deliberately so: their canonical form is
+   the `lenkesamler` bookmarks module itself, a `define-module` whose
+   `lenkesamler-bookmarks` variable holds the `dir`/`url` tree.
+
+   Both are diffable, hand-editable, and readable by another program.
+2. **SQLite is a derived index.**
+
+   The same nodes live in one table per tree
    (`visit(id, parent, url, canonical, title, visited_at, engine, visits)`,
    `bookmark(path, name, url, added, tags, checked_at, status, moved_to)`,
    `outline_node(store, node, parent, url, title, depth)`) plus an FTS5 table
-   over titles and URLs.  `anansi-host --rebuild-index` rebuilds it from the
-   history s-expression; `anansi --export-history` writes that s-expression back
-   out, and `bookmark-export` writes the bookmarks as the lenkesamler file.  The
-   visit index is fed as the person browses (`tree.append`); bookmark deltas are
-   not sent yet.
-3. **One writer per tree.**  The core owns the tree and writes the
-   s-expression.  The host owns the index and applies the node deltas it is
-   sent over IPC.  A rebuild is the only path that writes the index from a
-   file.
+   over titles and URLs.
+
+   `anansi-host --rebuild-index` rebuilds it from the history s-expression;
+   `anansi --export-history` writes that s-expression back out, and
+   `bookmark-export` writes the bookmarks as the lenkesamler file.
+
+   The visit index is fed as the person browses (`tree.append`); bookmark deltas
+   are not sent yet.
+3. **One writer per tree.**  The core owns the tree and writes the s-expression.
+
+   The host owns the index and applies the node deltas it is sent over IPC.  A
+   rebuild is the only path that writes the index from a file.
 4. **The round trip is a test.**  tree -> s-expression -> SQLite -> s-expression
    must be identical for a fixture of 10k nodes with branches, duplicate URLs,
    quotes and non-ASCII titles.
-5. **Sibling merge is keyed by the canonical URL.**  `araneola`'s
-   `canonical-url` gives the key used for merging (the same page reached by a
-   redirect or a reordered query is one sibling whose visit count is
-   incremented) and for index lookup.  A merge never moves an existing branch,
-   and the node still records the URL that was actually visited.
+5. **Sibling merge is keyed by the canonical URL.**
+
+   `araneola`'s `canonical-url` gives the key used for merging (the same page
+   reached by a redirect or a reordered query is one sibling whose visit count
+   is incremented) and for index lookup.
+
+   A merge never moves an existing branch, and the node still records the URL
+   that was actually visited.
 6. **Memory is bounded.**  The core holds the current session's trees in full
-   and pages the long tail in from the index.  Retention (age, depth,
-   per-buffer cap) is a policy applied by a background job, never by the input
-   path.
+   and pages the long tail in from the index.
+
+   Retention (age, depth, per-buffer cap) is a policy applied by a background
+   job, never by the input path.
 
 ```scheme
 ;; The canonical serialisation: an adjacency list, not nested s-expressions,
@@ -245,34 +290,42 @@ in the layout, and a frame is what a tab shows.
   group, a group, pinned and muted flags, and a lifecycle state: `live` (an
   engine view is attached), `unloaded` (buffer, cursor, modes and view handles
   kept, engine surface suspended, reloaded on activation) or `crashed` (crash
-  page; `R` reloads).  Unloading is the only real defence against memory, so it
-  is a command, a policy (idle time, per-workspace cap) and a visible state in
-  the strip.
+  page; `R` reloads).
+
+  Unloading is the only real defence against memory, so it is a command, a
+  policy (idle time, per-workspace cap) and a visible state in the strip.
 - **A tab group** is a named, coloured, collapsible interior node that owns
   tabs.  It carries no engine state, so moving a tab into or out of a group
   never reloads a page.
 - **The tab tree**: tabs form a forest per workspace.  A tab opened from a link,
   from `target`_blank=, or by a command is a **child** of the tab it came from.
+
   That single rule is what makes tree tabs useful: the tree is the record of
   where a page came from, and closing a parent can take its subtree with it.
-  Groups and parent tabs are the same kind of node to the strip, the prompt
-  and the keyboard, which is why "tab groups" and "tree tabs" are one feature
-  here, not two.
+
+  Groups and parent tabs are the same kind of node to the strip, the prompt and
+  the keyboard, which is why "tab groups" and "tree tabs" are one feature here,
+  not two.
 - **Presentation** has four layouts: `horizontal` (top; tree flattened, groups
   drawn as coloured runs), `vertical-left` and `vertical-right` (the tree
-  layout: indentation, collapse triangles, drag to re-parent, resizable
-  width), and `off` (buffers and frames only).  The strip is chrome state and
-  is drawn from the same declarative diff as the mode line.
+  layout: indentation, collapse triangles, drag to re-parent, resizable width),
+  and `off` (buffers and frames only).
+
+  The strip is chrome state and is drawn from the same declarative diff as the
+  mode line.
 - **A buffer may be shown in more than one window**; it lives until its last
   view closes.  A tab's frame has one focused window, and that window's buffer
   is what the tab's title and the strip's selection show.
-- **Tabs and buffers are independent.**  A split's panes may show the same buffer
-  (`split-buffer same`, the default) or independent buffers (=split-buffer
-  independent=, or `new-buffer`, `open-url-new-buffer` and `switch-buffer-here`),
-  and navigating away from a shared buffer forks a new buffer for the focused
-  pane so the panes and tabs it was sharing keep their page.  Each `view.show`
-  names the pane's buffer id, and the window highlights a split whose panes show
-  different buffers with the accent border.
+- **Tabs and buffers are independent.**
+
+  A split's panes may show the same buffer (`split-buffer same`, the default) or
+  independent buffers (=split-buffer independent=, or `new-buffer`,
+  `open-url-new-buffer` and `switch-buffer-here`), and navigating away from a
+  shared buffer forks a new buffer for the focused pane so the panes and tabs it
+  was sharing keep their page.
+
+  Each `view.show` names the pane's buffer id, and the window highlights a split
+  whose panes show different buffers with the accent border.
 
 Commands and keys (Emacs `tab-bar`, so muscle memory transfers):
 
@@ -295,31 +348,39 @@ Commands and keys (Emacs `tab-bar`, so muscle memory transfers):
 M1-09 delivered the v0 subset of this section: a workspace holding a forest of
 tabs, each tab owning one frame; the parent/child relation built by `tab-new`,
 by a page's `target`_blank=/popup request and by the `open-new-tab-policy`
-setting; pinning of roots; a horizontal strip composed as rows with one revision;
-and the six commands `tab-new`, `tab-close`, `tab-next`, `tab-previous`,
-`tab-move` and `tab-pin` under `C-x t` in the emacs scheme.  A switch hides the
-tab being left with `view.hide` and shows and focuses the new tab's views, so a
-hidden tab keeps its layout, its views and their scroll.  The strip reaches the
-host as one `tab.strip` snapshot only when a rendered row differs from the last
-snapshot, and a new tab's views are created hidden and shown only by the switch
-that makes the tab current.  M1-10 adds `tab-unload` under `C-x t U` and a
-per-tab lifecycle: `live`, `unloaded` or `crashed` travels in the strip row,
-`tab-unload` sends `view.suspend` and keeps every view handle, activation sends
-`view.resume` for those handles and reloads their stored pages, and navigation
-derives the state from the page so leaving a crash page makes the tab live
-again.  The idle policy is core-owned: the event loop wakes every second and
-suspends hidden, unpinned, live tabs past `ANANSI_TAB_UNLOAD_IDLE` seconds
-(1800 by default, `off` disables), marking them unloaded in one strip snapshot.
+setting; pinning of roots; a horizontal strip composed as rows with one
+revision; and the six commands `tab-new`, `tab-close`, `tab-next`,
+`tab-previous`, `tab-move` and `tab-pin` under `C-x t` in the emacs scheme.
+
+A switch hides the tab being left with `view.hide` and shows and focuses the new
+tab's views, so a hidden tab keeps its layout, its views and their scroll.
+
+The strip reaches the host as one `tab.strip` snapshot only when a rendered row
+differs from the last snapshot, and a new tab's views are created hidden and
+shown only by the switch that makes the tab current.
+
+M1-10 adds `tab-unload` under `C-x t U` and a per-tab lifecycle: `live`,
+`unloaded` or `crashed` travels in the strip row, `tab-unload` sends
+`view.suspend` and keeps every view handle, activation sends `view.resume` for
+those handles and reloads their stored pages, and navigation derives the state
+from the page so leaving a crash page makes the tab live again.
+
+The idle policy is core-owned: the event loop wakes every second and suspends
+hidden, unpinned, live tabs past `ANANSI_TAB_UNLOAD_IDLE` seconds (1800 by
+default, `off` disables), marking them unloaded in one strip snapshot.
+
 The first tick only sets each tab's baseline, so a freshly started session
 evicts nothing.  `v1.1.19` adds the reopen stack's first slice (ADR-094): a
 close pushes the tab's address, its parent's id and its pin onto a twenty-deep
 stack, and `tab-reopen` (`C-x t u`) pops it into a new tab under that parent.
+
 Not yet built from the design below: groups and group commands, `tab-switch`,
 rename, a subtree's close and reopen, detach, collapse, `tab-strip-position`,
-the per-workspace cap, favicons and the vertical strip layouts.  Closing a tab
-with children or the last tab is refused by name until M2-08's subtree close
-exists, and `tab-move` moves among siblings by a whole-number offset rather than
-re-parenting.
+the per-workspace cap, favicons and the vertical strip layouts.
+
+Closing a tab with children or the last tab is refused by name until M2-08's
+subtree close exists, and `tab-move` moves among siblings by a whole-number
+offset rather than re-parenting.
 
 Rules:
 
@@ -335,8 +396,10 @@ Rules:
    s-expression tree with its groups, collapse state, pinning and strip
    layout, and restored lazily: layout first, pages on activation.
 5. **Closing is undoable.**  The closed subtree goes on the reopen stack, so
-   `tab-reopen` restores the branch, not one tab.  Closing a parent asks once
-   (configurable) and never silently discards children.
+   `tab-reopen` restores the branch, not one tab.
+
+   Closing a parent asks once (configurable) and never silently discards
+   children.
 6. **Keyboard first.**  Every strip operation has a command and a key; the strip
    is never the only way to reach a tab, and `tab-switch` shows the tree path
    so a collapsed node is still reachable by name.
@@ -373,36 +436,44 @@ deleting the database loses no visit, bookmark or outline.
 
 Delivered in M3-07 as `(anansi repl)`.  The socket is a Unix socket named
 `repl.sock` beside the IPC socket, mode `0600`, opened only when the `repl` row
-or `ANANSI_REPL` asks; a line of Scheme in, a line of JSON out.  Marshaling is
-structural rather than a call the evaluator makes: the socket's thread only
-queues, and `repl-drain!` on the event loop evaluates every queued form against
-the session, so **every** call is on the main loop and none can race it.  Forms are
-evaluated in a per-session module holding `(anansi api)` and `session`, which is
-what makes a definition outlive the form that made it.  `C-x C-e` is
-`eval-expression`, which reads the form in the session's single-line input prompt
-and leaves it and its answer in the `*REPL*` buffer (an internal row page at
-`anansi:repl`).  Two limits are known: the socket is bound at start-up, so a
-reload cannot move it, and a form that never returns holds the loop.
+or `ANANSI_REPL` asks; a line of Scheme in, a line of JSON out.
+
+Marshaling is structural rather than a call the evaluator makes: the socket's
+thread only queues, and `repl-drain!` on the event loop evaluates every queued
+form against the session, so **every** call is on the main loop and none can
+race it.
+
+Forms are evaluated in a per-session module holding `(anansi api)` and
+`session`, which is what makes a definition outlive the form that made it.
+
+`C-x C-e` is `eval-expression`, which reads the form in the session's
+single-line input prompt and leaves it and its answer in the `*REPL*` buffer (an
+internal row page at `anansi:repl`).
+
+Two limits are known: the socket is bound at start-up, so a reload cannot move
+it, and a form that never returns holds the loop.
 
 ## The editor client endpoint
 
 The editor client wire (ADR-049, ADR-083) is a second opt-in socket the core
 serves, built in M13's first slice: `(anansi client)` binds `client.sock` beside
 the IPC socket, mode `0600`, when the `client` row or `ANANSI_CLIENT` asks, and
-publishes the launcher-minted token mode `0600` as `client.token`.  It has its own
-protocol version (1): a `client.hello` carrying the token and version is answered
-by `hello-ack`, and a wrong token or version closes the connection.  The four
-methods are a projection of the chrome state (`client.state`), the live command
-registry and keymap (`client.registry`), a search over the visit tree, bookmarks
-and buffers (`client.search`) and a command run through the same
+publishes the launcher-minted token mode `0600` as `client.token`.  It has its
+own protocol version (1): a `client.hello` carrying the token and version is
+answered by `hello-ack`, and a wrong token or version closes the connection.
+
+The four methods are a projection of the chrome state (`client.state`), the live
+command registry and keymap (`client.registry`), a search over the visit tree,
+bookmarks and buffers (`client.search`) and a command run through the same
 `call-interactively` a keypress reaches (`client.command`).  Two projections are
-pushed back after a change, `client.state` and `client.registry`, each coalescible:
-a client has one pending slot per projection and a newer snapshot replaces an
-unwritten older one, so the loop never waits on a socket.  The socket's threads
-only read and write; the event loop owns the session and answers every request,
-and its maintenance interval drops to one millisecond while a client is attached.
-The Emacs caller lives in `editors/emacs/` and `maak emacs` proves the wire against
-an in-Emacs protocol double.
+pushed back after a change, `client.state` and `client.registry`, each
+coalescible: a client has one pending slot per projection and a newer snapshot
+replaces an unwritten older one, so the loop never waits on a socket.
+
+The socket's threads only read and write; the event loop owns the session and
+answers every request, and its maintenance interval drops to one millisecond
+while a client is attached.  The Emacs caller lives in `editors/emacs/` and
+`maak emacs` proves the wire against an in-Emacs protocol double.
 
 ## The hackability contract
 
@@ -414,10 +485,12 @@ Hackability is a promise with tests, not "the source is available".
    docstrings and tests.
 3. **Operate**: the REPL can inspect and change everything a command can.
 4. **Discover**: every command is in `M-x`, every key in `C-h k`, every mode in
-   `C-h m`.  A command without a docstring fails the docs gate, and so does a
-   docstring a user cannot read in one line: the gate applies Emacs's checkdoc
-   rules to the **live** registry -- first line capitalised, one complete
-   sentence, at most 79 columns -- and to every export of `anansi/api`.
+   `C-h m`.
+
+   A command without a docstring fails the docs gate, and so does a docstring a
+   user cannot read in one line: the gate applies Emacs's checkdoc rules to the
+   **live** registry -- first line capitalised, one complete sentence, at most
+   79 columns -- and to every export of `anansi/api`.
 5. **Reload**: a save preserves buffers, windows, history, prompt and reading
    position, inside the 100 ms budget.
 6. **No private APIs**: user code imports `anansi/api` only.

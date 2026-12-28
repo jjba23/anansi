@@ -67,18 +67,23 @@ s-expressions, and each is read with its own version number (see below).
 - The form is `anansi!`, not `navigisto!`; a file that still says `navigisto!` is
   refused by name (`Unbound variable: navigisto!`), which is the docs gate's own
   contract: an unknown name is a finding, never a silent default.
-- **The file is now sandboxed.**  A v0.4 config could evaluate any Scheme.  A
-  config is configuration, not browser code: forms that would run a process
+- **The file is now sandboxed.**  A v0.4 config could evaluate any Scheme.
+
+  A config is configuration, not browser code: forms that would run a process
   (`system`, `open-pipe`), change a file (`delete-file`, `rename-file`), open a
   file other than an include, read from input ports, reach the module system
   (`eval`, `load`, `resolve-module`), use the network or the dynamic linker are
   refused with a sentence, and `--check-config` exits non-zero naming the form.
+
   Move such work out of the config (a mode or a script is the place for it).
-- **Includes are confined.**  `anansi-include` takes a path relative to the
-  including file and inside the configuration root (the directory of the top
-  level file you named); an absolute path, a `..` that leaves the root, and a
-  symlink pointing outside are refused with both paths named.  A v0.4 config
-  that included an absolute path must be rewritten relative.
+- **Includes are confined.**
+
+  `anansi-include` takes a path relative to the including file and inside the
+  configuration root (the directory of the top level file you named); an
+  absolute path, a `..` that leaves the root, and a symlink pointing outside are
+  refused with both paths named.
+
+  A v0.4 config that included an absolute path must be rewritten relative.
 - Unknown settings were already reported rather than fatal and still are.
 
 # The public Scheme surface
@@ -86,11 +91,12 @@ s-expressions, and each is read with its own version number (see below).
 `(anansi api)` is the only stable import (invariant 10), as `(navigisto api)` was.
 Since v0.4:
 
-- **removed**: `navigisto-version` (renamed `anansi-version`).  No other public
-  name was removed: the export list is otherwise strictly additive (133 names
-  added, covering the window, tab and visit-tree records, the prompt, the keymap,
-  the modes and hooks, bookmarks, the crawl and the job registry, downloads, the
-  privacy store, passwords and the proxy).
+- **removed**: `navigisto-version` (renamed `anansi-version`).
+
+  No other public name was removed: the export list is otherwise strictly
+  additive (133 names added, covering the window, tab and visit-tree records,
+  the prompt, the keymap, the modes and hooks, bookmarks, the crawl and the job
+  registry, downloads, the privacy store, passwords and the proxy).
 - **commands**: none were removed; 37 were added (tabs, find, modes, jobs,
   bookmarks, the crawl and the sitemap, downloads, the privacy and password
   commands, the proxy commands, save-page, and the engine capability matrix's named refusals).

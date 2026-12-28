@@ -36,9 +36,10 @@
 
 **Experimental.** anansi runs: two real engines behind one contract, a Guile
 core that owns the browser state and reloads from source while the window stays
-up, and a Rust host that owns the platform.  The last tag is `v1.1.28`; the
-[release notes](docs/release-notes.md) say what each tag added and the
-[roadmap](docs/roadmap.md) says what is next.
+up, and a Rust host that owns the platform.
+
+The last tag is `v1.1.29`; the [release notes](docs/release-notes.md) say what
+each tag added and the [roadmap](docs/roadmap.md) says what is next.
 
 ### What works today
 
@@ -58,16 +59,20 @@ up, and a Rust host that owns the platform.  The last tag is `v1.1.28`; the
   once.
 - **From Emacs**: an opt-in editor client endpoint on `client.sock` (mode 0600,
   token-checked, its own protocol version) projects the session and runs
-  commands by name.  [`editors/emacs/`](editors/emacs) is the client: a session
-  buffer, `completing-read` over the live registry and `client.search`, URL
-  opening, tab switching, an [Org](https://orgmode.org/) tab outline and Org
-  links.  `maak emacs` byte-compiles it and runs its ERT suite against a
-  protocol double, with no core needed.
+  commands by name.
+
+  [`editors/emacs/`](editors/emacs) is the client: a session buffer,
+  `completing-read` over the live registry and `client.search`, URL opening, tab
+  switching, an [Org](https://orgmode.org/) tab outline and Org links.
+
+  `maak emacs` byte-compiles it and runs its ERT suite against a protocol
+  double, with no core needed.
 - **Compose and scale**: the window's input method is two-pass (the core's
   compiled keymap first, then GTK's context), and WebKit draws the pre-edit and
-  inserts the commit through its own input method context.  The window reports
-  its display's scale and monitors so pages render at device pixels, and the
-  probe lays out a bidi fixture (ADR-084).
+  inserts the commit through its own input method context.
+
+  The window reports its display's scale and monitors so pages render at device
+  pixels, and the probe lays out a bidi fixture (ADR-084).
 - **Pages**: find in page with match counts, zoom, downloads, save as PDF or BMP,
   a configurable context menu (a pointer menu by default, or an Emacs +
   [Vertico](https://github.com/minad/vertico) bottom prompt), reader mode,
@@ -75,18 +80,21 @@ up, and a Rust host that owns the platform.  The last tag is `v1.1.28`; the
   [KeePassXC](https://keepassxc.org/)-backed password fill, per-view proxy
   contexts ([Tor](https://www.torproject.org/)), clearing one origin's data,
   request and content rules, and a site crawl into an outline and a sitemap.
-- **Engines**: [Chromium](https://bitbucket.org/chromiumembedded/cef) through CEF
-  and [WebKitGTK 6.0](https://webkitgtk.org/) as the supported two, plus the
+- **Engines**: [Chromium](https://bitbucket.org/chromiumembedded/cef) through
+  CEF and [WebKitGTK 6.0](https://webkitgtk.org/) as the supported two, plus the
   experimental [Servo](https://servo.org/) (`libservo` 0.9, opt-in and never a
-  release gate), all behind one `Engine` contract.  One feature picks a build
-  (`chromium`, `webkit`, `servo` or `all-engines`) and `anansi --capabilities`
-  prints every row of the engine capability matrix with the evidence behind it.
+  release gate), all behind one `Engine` contract.
+
+  One feature picks a build (`chromium`, `webkit`, `servo` or `all-engines`) and
+  `anansi --capabilities` prints every row of the engine capability matrix with
+  the evidence behind it.
 - **A real window**: [GTK 4](https://docs.gtk.org/gtk4/) chrome (tab strip, mode
   line, echo area, prompt, which-key panel) with `native`, `texture` and `frame`
-  view backends and a headless frame backend for tests.  What the window shows is
-  the core's: the stylesheet is its faces (hover states included), and the mode
-  line and the window's title come from the core.  No user-facing table is
-  written in Rust (ADR-095).
+  view backends and a headless frame backend for tests.
+
+  What the window shows is the core's: the stylesheet is its faces (hover states
+  included), and the mode line and the window's title come from the core.  No
+  user-facing table is written in Rust (ADR-095).
 - **Install and check**: Guix and Nix packages, and `maak install` from a
   checkout (no package manager, into `$HOME/.local` or `ANANSI_PREFIX`);
   `maak install-smoke` keeps the install layout in the gate; `maak` tasks for
@@ -95,13 +103,15 @@ up, and a Rust host that owns the platform.  The last tag is `v1.1.28`; the
 
 ### What is not here yet
 
-- **1.0**: Linux is the tier-1 platform.  macOS and Windows have a platform crate
-  each and no port yet: since `v1.1.21` the macOS crate answers its Library
-  directories and the POSIX capabilities and refuses its twelve framework
-  services by name (ADR-096), while Windows is still a compile-checked stub.  The
-  Emacs Lisp client has its first slice since `v1.1.9` (ADR-049, ADR-083) and
-  the rest of M13 (a non-Emacs client double, precise tab and buffer activation
-  by id, argument collection) is open.
+- **1.0**: Linux is the tier-1 platform.  macOS and Windows have a platform
+  crate each and no port yet: since `v1.1.21` the macOS crate answers its
+  Library directories and the POSIX capabilities and refuses its twelve
+  framework services by name (ADR-096), while Windows is still a compile-checked
+  stub.
+
+  The Emacs Lisp client has its first slice since `v1.1.9` (ADR-049, ADR-083)
+  and the rest of M13 (a non-Emacs client double, precise tab and buffer
+  activation by id, argument collection) is open.
 - **Chromium**: no document-start preloads; DevTools opens CEF's own window since
   `v1.1.11`, and the page's accessibility tree comes from CEF's accessibility
   handler since `v1.1.8`.
@@ -126,8 +136,10 @@ the weaver of stories; the browser is named for him.  It has three parts:
   commands, hooks, prompts, history, bookmarks, sessions, and a live REPL;
 - **real engines** render the web: Chromium through CEF on the Linux tier, and
   WebKitGTK 6.0 as the supported second engine behind the same renderer
-  contract.  There is no HTML parser, CSS engine, text layout or compositor of
-  our own, and no browser policy branches on which engine is rendering the page.
+  contract.
+
+  There is no HTML parser, CSS engine, text layout or compositor of our own, and
+  no browser policy branches on which engine is rendering the page.
 
 The full vision is in [the design](docs/design.md); the release line and the
 ordered next tasks are in [the roadmap](docs/roadmap.md).
@@ -152,22 +164,26 @@ program their browser than fill in a settings page.
 | About 3.5 GB of disk | the pinned CEF runtime | not needed for `maak demo` or `maak ci` |
 | [`libservo`](https://docs.rs/servo/latest/servo/) 0.9, optional | only for the experimental Servo engine (`--features servo`) | compiled from the pinned crates on first build; no display and no system library; `maak ci` never builds it (ADR-082) |
 
-No engine other than Chromium is required to build.  WebKitGTK 6.0 has an
-adapter on Linux (M9, `v0.43.0`) and none elsewhere yet: `v0.44.0` closed
-devtools, permissions, document-start preloads and download cancellation,
-`v0.45.0` added a headless PDF writer, `v0.46.0` the page's accessibility tree
-read from the session's [AT-SPI](https://docs.gtk.org/atspi2/) bus (ADR-067),
-`v0.47.0` the block rule that matches the host it names (ADR-068), and `v0.48.0`
-tracking prevention for every view's session (ADR-069).  Chromium's permission
-requests cross to the core as `view.permission-request` and come back as
-`view.permission-decision` since `v1.1.7` (M6-01c, #30), with real-browser
-checks for deny, grant and a stored decision; its page accessibility tree is
-CEF's own windowless AX tree since `v1.1.8` (ADR-081), read over the AT-SPI bus
-by a screen-reader smoke test.  The rest are named refusals rather than
-silences.  macOS and Windows are planned ports (ADR-096), the Emacs client is
-post-1.0, and Servo stays experimental: `libservo` 0.9 on a software rendering
-surface, several capabilities refused by name, and a CI job that is never a gate
-(ADR-082).
+No engine other than Chromium is required to build.
+
+WebKitGTK 6.0 has an adapter on Linux (M9, `v0.43.0`) and none elsewhere yet:
+`v0.44.0` closed devtools, permissions, document-start preloads and download
+cancellation, `v0.45.0` added a headless PDF writer, `v0.46.0` the page's
+accessibility tree read from the session's
+[AT-SPI](https://docs.gtk.org/atspi2/) bus (ADR-067), `v0.47.0` the block rule
+that matches the host it names (ADR-068), and `v0.48.0` tracking prevention for
+every view's session (ADR-069).
+
+Chromium's permission requests cross to the core as `view.permission-request`
+and come back as `view.permission-decision` since `v1.1.7` (M6-01c, #30), with
+real-browser checks for deny, grant and a stored decision; its page
+accessibility tree is CEF's own windowless AX tree since `v1.1.8` (ADR-081),
+read over the AT-SPI bus by a screen-reader smoke test.
+
+The rest are named refusals rather than silences.  macOS and Windows are planned
+ports (ADR-096), the Emacs client is post-1.0, and Servo stays experimental:
+`libservo` 0.9 on a software rendering surface, several capabilities refused by
+name, and a CI job that is never a gate (ADR-082).
 
 ## Install
 
@@ -183,14 +199,19 @@ guix time-machine --channels=channels.scm -- install -f guix.scm
 ```
 
 `guix.scm` installs the three binaries, the core and the configuration
-vocabulary on Guile's site path, a desktop entry, and a wrapper for the launcher.
+vocabulary on Guile's site path, a desktop entry, and a wrapper for the
+launcher.
+
 The wrapper names the store's core, interpreter, and (since M8-06, ADR-088) the
 pinned CEF distribution its `anansi-cef` input built, so `anansi` runs and
-reports Chromium from anywhere with no cache and no network.  The `time-machine`
-is not decoration: the package needs Rust 1.92 or newer, and the pin in
-`channels.scm` is the toolchain the gate itself runs in.  `maak guix-package`
-builds it and smokes the result: the installed launcher's version, the host's
-version, the doctor report, and `anansi --engines` answering Chromium available.
+reports Chromium from anywhere with no cache and no network.
+
+The `time-machine` is not decoration: the package needs Rust 1.92 or newer, and
+the pin in `channels.scm` is the toolchain the gate itself runs in.
+
+`maak guix-package` builds it and smokes the result: the installed launcher's
+version, the host's version, the doctor report, and `anansi --engines` answering
+Chromium available.
 
 ### As a Nix package
 
@@ -239,12 +260,15 @@ one word:
 | all three | `cargo build -p anansi-host --features all-engines` | `maak build-all-engines` |
 
 `chromium`, `webkit` and `servo` are aliases of `cef-runtime`, `webkit-runtime`
-and `servo-runtime`. `maak build-chromium` needs the pinned CEF distribution
-(below), `maak build-webkit` needs `webkitgtk-6.0.pc` on pkg-config's path,
+and `servo-runtime`.
+
+`maak build-chromium` needs the pinned CEF distribution (below),
+`maak build-webkit` needs `webkitgtk-6.0.pc` on pkg-config's path,
 `maak build-servo` compiles `libservo` 0.9 from the pinned crates, and each task
-names its missing prerequisite before cargo starts. `maak servo` and
-`maak servo-probe` drive the experimental engine through the whole pipeline and
-its own probe; `maak ci` builds none of them.
+names its missing prerequisite before cargo starts.
+
+`maak servo` and `maak servo-probe` drive the experimental engine through the
+whole pipeline and its own probe; `maak ci` builds none of them.
 
 ### Getting a CEF distribution (real Chromium only)
 
@@ -255,11 +279,13 @@ this section is about a *checkout*.
 maak cef-fetch
 ```
 
-It fills the standard cache, `~/.cache/anansi/cef`, verifies the pinned
-archive, and copies the runtime beside the binaries. A second run over a
-complete cache downloads nothing. The CEF tasks look in `ANANSI_CEF`, then
-`CEF_PATH`, then that cache. See [ADR-041](docs/adr/041-cef-distribution.md) for
-why the distribution is pinned and fetched rather than vendored, and
+It fills the standard cache, `~/.cache/anansi/cef`, verifies the pinned archive,
+and copies the runtime beside the binaries.  A second run over a complete cache
+downloads nothing.  The CEF tasks look in `ANANSI_CEF`, then `CEF_PATH`, then
+that cache.
+
+See [ADR-041](docs/adr/041-cef-distribution.md) for why the distribution is
+pinned and fetched rather than vendored, and
 [ADR-088](docs/adr/088-the-pinned-cef-runtime-is-a-package-the-installed-tree-finds.md)
 for the packaged path.
 
@@ -283,19 +309,23 @@ maak bench-webkit-native   # the windowed WebKit session's latency, gated (#48)
 `ANANSI_ENGINE` chooses the engine `maak browse` and `maak window` drive: it
 defaults to `chromium`, `ANANSI_ENGINE=webkit` puts WebKitGTK 6.0 behind the
 same window and page surface, and a name that is neither `chromium` nor `webkit`
-is refused by name. `maak webkit` drives the same launcher, host and core as
-`maak browse`, with `ANANSI_ENGINE=webkit`; set `ANANSI_ENGINE=webkit` yourself
-to run any other task against WebKit.
+is refused by name.
+
+`maak webkit` drives the same launcher, host and core as `maak browse`, with
+`ANANSI_ENGINE=webkit`; set `ANANSI_ENGINE=webkit` yourself to run any other
+task against WebKit.
 
 Every command that builds the tree, `maak demo` and `maak ci` included, needs
 GTK 4.18's development files; `maak window` also needs a fetched CEF
 distribution, and `maak webkit`, `maak webkit-probe`, `maak conformance-webkit`,
 `maak bench-webkit` and `maak bench-webkit-native` need WebKitGTK 6.0's
 development files, as does `ANANSI_ENGINE=webkit` on `maak browse` or
-`maak window`. A display is not needed to build.  A task that cannot run prints
-the reason and exits successfully, and a skip is never silent: a machine with no
-CEF distribution, no `webkitgtk-6.0.pc` or no Tor daemon on `127.0.0.1:9050`
-skips by name rather than passing.
+`maak window`.
+
+A display is not needed to build.  A task that cannot run prints the reason and
+exits successfully, and a skip is never silent: a machine with no CEF
+distribution, no `webkitgtk-6.0.pc` or no Tor daemon on `127.0.0.1:9050` skips
+by name rather than passing.
 
 The full command list, the key schemes and the modes are in the
 [manual](docs/manual.md).
@@ -363,19 +393,22 @@ Before your first patch:
 3. Read [the hacking guide](docs/hacking.md): how a task is taken, how a command
    is added, and what the gate refuses.
 
-The work queue is the
-[GitHub milestones and issues](https://github.com/jjba23/anansi/milestones),
-not a file in this tree. A task is one pull request named after its id
-(`m6-01-...`). If a task is blocked, ambiguous or bigger than a week, write the
-question down in an issue or an ADR rather than guessing.
+The work queue is the [GitHub milestones and
+issues](https://github.com/jjba23/anansi/milestones), not a file in this tree.
+
+A task is one pull request named after its id (`m6-01-...`). If a task is
+blocked, ambiguous or bigger than a week, write the question down in an issue or
+an ADR rather than guessing.
 
 `maak ci` runs formatting, linting, the docs gate, the build and both test
-suites. `maak conformance-chromium` and `maak conformance-webkit` drive the real
-engines and name their skip when the pinned distribution or `webkitgtk-6.0.pc` is
-absent. A change a viewer would see (a command, a key, a face, an engine
-behaviour) also re-records the film above: `maak reshot` writes the long video,
-the short GIF and the manual's per-feature clips, and
-[the hacking guide](docs/hacking.md) has the checklist a release follows.
+suites.  `maak conformance-chromium` and `maak conformance-webkit` drive the
+real engines and name their skip when the pinned distribution or
+`webkitgtk-6.0.pc` is absent.
+
+A change a viewer would see (a command, a key, a face, an engine behaviour) also
+re-records the film above: `maak reshot` writes the long video, the short GIF
+and the manual's per-feature clips, and [the hacking guide](docs/hacking.md) has
+the checklist a release follows.
 
 ## License
 
@@ -385,5 +418,7 @@ anansi stands on two sibling Guile projects:
 [`lenkesamler`](https://github.com/jjba23/lenkesamler) (bookmarks: one file,
 many formats, dead-link checking) and
 [`araneola`](https://github.com/jjba23/araneola) (crawl, robots.txt, URL
-canonicalisation, sitemap). Both are MIT, both are consumed as pinned libraries
-through `anansi/internal/*` wrappers, and neither is copied into this tree.
+canonicalisation, sitemap).
+
+Both are MIT, both are consumed as pinned libraries through `anansi/internal/*`
+wrappers, and neither is copied into this tree.

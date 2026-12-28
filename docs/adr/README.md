@@ -85,10 +85,12 @@ reference into an empty page knows what it meant:
   is replaceable behind the IPC, `027` Scheme compiles policy, `028` separate
   budgets no feature may cross, `030` Chromium is required and CEF is the
   portable embedding, `035` the tree and its index have one writer, `040` the
-  chrome state's revision.  What was decided is in the chapters that cite them
-  (`docs/architecture.md` the invariants and the architecture, `docs/core.md` the core,
-  `docs/host.md` the host, `docs/quality.md` the performance chapter); no file was ever
-  written for them here.
+  chrome state's revision.
+
+  What was decided is in the chapters that cite them (`docs/architecture.md` the
+  invariants and the architecture, `docs/core.md` the core, `docs/host.md` the
+  host, `docs/quality.md` the performance chapter); no file was ever written for
+  them here.
 - **`ADR-073`, `ADR-074` and `ADR-077`** were numbers skipped while M9's
   measurements were being recorded: the decisions they were reserved for were
   recorded under their neighbours (`ADR-072`, `ADR-075`, `ADR-076`, `ADR-078`) or,
@@ -96,11 +98,15 @@ reference into an empty page knows what it meant:
 
 # Adding a record
 
-Take the next unused number, write `docs/adr/<number>-<slug>.md` with the status,
-date, milestone and related records at the top, state the options that were
-rejected and why, and add the row to the table above.  A record that amends an
-earlier one says so in its header and appends an update to the earlier file rather
-than rewriting it: the log is a history, not a snapshot.  A decision that has
-shipped is `accepted`; `proposed` is for one taken but not built yet (no record in
-this tree is proposed today: ADR-049, the editor client, was accepted when its
-first slice landed in `v1.1.9`, and ADR-083 records the endpoint's shape).
+Take the next unused number, write `docs/adr/<number>-<slug>.md` with the
+status, date, milestone and related records at the top, state the options that
+were rejected and why, and add the row to the table above.
+
+A record that amends an earlier one says so in its header and appends an update
+to the earlier file rather than rewriting it: the log is a history, not a
+snapshot.
+
+A decision that has shipped is `accepted`; `proposed` is for one taken but not
+built yet (no record in this tree is proposed today: ADR-049, the editor client,
+was accepted when its first slice landed in `v1.1.9`, and ADR-083 records the
+endpoint's shape).

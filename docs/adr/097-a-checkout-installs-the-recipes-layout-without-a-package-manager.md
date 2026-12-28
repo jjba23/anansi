@@ -9,18 +9,21 @@
 
 ## Context
 
-`guix.scm` and `default.nix` install the same tree into a store, and `maak
-guix-package` / `maak nix-package` smoke it.  A person with Rust, Guile and GTK
-4.18 and neither package manager still had to read those recipes and copy the
-layout by hand, and a change to the layout could drift without any gate failing
-on a machine that has neither `guix` nor `nix`.
+`guix.scm` and `default.nix` install the same tree into a store, and
+`maak guix-package` / `maak nix-package` smoke it.
+
+A person with Rust, Guile and GTK 4.18 and neither package manager still had to
+read those recipes and copy the layout by hand, and a change to the layout could
+drift without any gate failing on a machine that has neither `guix` nor `nix`.
 
 The layout is more than three files: the two binaries the launcher starts
 (ADR-043), the Guile core and the configuration vocabulary on Guile's site path,
 the pinned siblings record, the desktop entry, the icon, the AppStream metadata
-and the documents.  A local install also has one thing a store install gets from
-its packager: a wrapped launcher whose interpreter and load paths are right, and
-CEF's resources beside the binaries without copying a gigabyte of them.
+and the documents.
+
+A local install also has one thing a store install gets from its packager: a
+wrapped launcher whose interpreter and load paths are right, and CEF's resources
+beside the binaries without copying a gigabyte of them.
 
 ## Decision
 
@@ -49,17 +52,22 @@ bin/<CEF resource names>         links into the CEF distribution, when found
   were linked.
 - **The interpreter** has to load `(json)`; the script asks that question once
   and refuses with a sentence naming the interpreter when it cannot.
-- **The siblings are wrapped too.**  The recipes' store builds patch a RUNPATH,
-  so their `anansi-host` and `anansi-window` run directly; a local binary has no
-  such RUNPATH, so the script installs `.real` binaries and two tiny wrappers
-  that export the CEF directory on `LD_LIBRARY_PATH` and `exec` the real
-  program.  The `exec` keeps the process id the launcher supervises.
+- **The siblings are wrapped too.**
+
+  The recipes' store builds patch a RUNPATH, so their `anansi-host` and
+  `anansi-window` run directly; a local binary has no such RUNPATH, so the
+  script installs `.real` binaries and two tiny wrappers that export the CEF
+  directory on `LD_LIBRARY_PATH` and `exec` the real program.
+
+  The `exec` keeps the process id the launcher supervises.
 - **The core is compiled ahead of time** through `scripts/compile-core.sh` (the
   rule the recipes share) unless `--no-compile` is passed; the wrapper points
   `GUILE_LOAD_COMPILED_PATH` at the cache.
 - **CEF is discovered, not required.**  `ANANSI_CEF`, then `CEF_PATH`, then
   `~/.cache/anansi/cef`; its resources are symlinked beside the binaries (as the
-  recipes link into the store), never copied.  `--no-cef` skips the discovery.
+  recipes link into the store), never copied.
+
+  `--no-cef` skips the discovery.
 - **`maak install`** builds a release with `--locked` and the engines this
   machine can build -- `anansi-host/cef-runtime` when a CEF distribution is
   present, `anansi-host/webkit-runtime` when `pkg-config` finds
@@ -84,7 +92,9 @@ bin/<CEF resource names>         links into the CEF distribution, when found
   that is no longer the installed one.
 - **Wrapping `anansi-host` and `anansi-window` in the store recipes too.**  The
   store builds already patch RUNPATH; a wrapper there would be a second process
-  for no reason.  The local wrapper is the one case without RUNPATH.
+  for no reason.
+
+  The local wrapper is the one case without RUNPATH.
 - **Copying CEF's resources.**  The runtime is over a gigabyte; the links are
   the same answer the recipes chose (ADR-088).
 - **A distribution-repository package.**  Debian/RPM/Arch/Void/Flatpak remain
@@ -92,10 +102,13 @@ bin/<CEF resource names>         links into the CEF distribution, when found
 
 ## Consequences
 
-`maak install` installs a runnable browser from any checkout with Rust, Guile and
-GTK, with whichever engines the machine can build, and prints the prefix's bin
-directory to add to `PATH`.  `maak ci` now proves the layout on a machine with
-neither package manager, so a file the recipes install and the script forgets
-fails the gate at `install-smoke` instead of being found by a user.  The two
-package recipes remain the source for store packages, and `maak guix-package` /
-`maak nix-package` remain their smoke tests.
+`maak install` installs a runnable browser from any checkout with Rust, Guile
+and GTK, with whichever engines the machine can build, and prints the prefix's
+bin directory to add to `PATH`.
+
+`maak ci` now proves the layout on a machine with neither package manager, so a
+file the recipes install and the script forgets fails the gate at
+`install-smoke` instead of being found by a user.
+
+The two package recipes remain the source for store packages, and
+`maak guix-package` / `maak nix-package` remain their smoke tests.

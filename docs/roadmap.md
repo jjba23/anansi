@@ -21,7 +21,7 @@ The [milestone list](https://github.com/jjba23/anansi/milestones) is the
 progress view.  A tracking issue opens with the goal, the task checklist and
 the exit criteria; each task issue holds its scope and its "done when".
 
-# The active plan (2026-12-28, v1.1.28)
+# The active plan (2026-12-28, v1.1.29)
 
 M9 is closed; the Linux 1.0 blockers in M6/M7/M8 are what stands between this
 tree and 1.0.0.
@@ -44,10 +44,12 @@ issue is the authority on its own scope and "done when".
 (M9-06, the page's accessibility tree) in `v0.46.0` (ADR-067), #37 (M9-08,
 request rules beyond block) in `v0.47.0` (ADR-068), #39 (M9-03, the content
 blocker's store, sessions and ITP) in `v0.48.0` (ADR-069), #38 (M9-09, the
-WebKit budgets) in `v0.51.0` (ADR-072), #41 (M9-10) and #40 (M9-04) in
-`v0.53.0` (ADR-075, ADR-076, ADR-078), and #36 (M9-07, the native widget) in
-`v1.1.0` (ADR-080).  Every one of M9's ten task lines is closed and #18's exit
-criteria are verified; the milestone's release is 1.1.0.
+WebKit budgets) in `v0.51.0` (ADR-072), #41 (M9-10) and #40 (M9-04) in `v0.53.0`
+(ADR-075, ADR-076, ADR-078), and #36 (M9-07, the native widget) in `v1.1.0`
+(ADR-080).
+
+Every one of M9's ten task lines is closed and #18's exit criteria are verified;
+the milestone's release is 1.1.0.
 
 ## Close the Linux 1.0 blockers beside M9 (M6/M7/M8)
 
@@ -88,64 +90,99 @@ them is a 1.0 blocker:
 [#21](https://github.com/jjba23/anansi/issues/21) (M12, experimental Servo) was
 started early as an opt-in experiment (ADR-082): `anansi-engine-servo` drives
 `libservo` 0.9 on a software rendering surface behind the off-by-default
-`servo-runtime` feature, marked experimental in `--engines` and `--doctor`, never
-a release gate; the CI Servo job is non-blocking and `maak servo-probe` is its
-evidence.  Beside it `anansi-host` names one feature preset per engine --
-`chromium`, `webkit`, `servo` or `all-engines` -- with the `maak build-chromium`,
+`servo-runtime` feature, marked experimental in `--engines` and `--doctor`,
+never a release gate; the CI Servo job is non-blocking and `maak servo-probe` is
+its evidence.
+
+Beside it `anansi-host` names one feature preset per engine -- `chromium`,
+`webkit`, `servo` or `all-engines` -- with the `maak build-chromium`,
 `build-webkit`, `build-servo` and `build-all-engines` tasks; the default build
-and the gate still carry no engine.  What is still M12's is the next slice:
-multiprocess, devtools, native find and the other gaps ADR-082 names.
+and the gate still carry no engine.
+
+What is still M12's is the next slice: multiprocess, devtools, native find and
+the other gaps ADR-082 names.
+
+## Settled in v1.1.29: the docs read easier
+
+A documentation release, with no change to the browser.  The README shows
+`resources/anansi-squircle-small.png`, a 256x256 copy of the 1024x1024 logo at
+39,545 bytes instead of 1,995,876, displayed at 128 points; its header states
+what anansi is in one sentence and links Guile, Emacs, GTK 4, CEF, WebKitGTK,
+Servo, nyxt, Vertico, Org, KeePassXC, Tor, AT-SPI, GStreamer, SQLite, Wayland,
+X11, `guile-json`, pkg-config, veritas and the spider the browser is named for;
+and the ADR row of the documentation table points at the index.
+
+Every chapter, ADR and README was re-wrapped: long paragraphs break at sentence
+boundaries and re-wrap at the house 80 columns, so no paragraph runs past four
+lines or three sentences (paragraphs 2,924 to 5,251, the longest 40 lines to
+13), and seven paragraphs whose `- item` runs had been flattened into one
+sentence are bullet lists again.  The pass is text-preserving, leaves tables,
+code fences, headings and blockquotes alone, and does not touch the generated
+`docs/api.md`.
 
 ## Settled in v1.1.28: page ends in every scheme, and an opaque prompt panel
 
 `scroll-to-top` and `scroll-to-end` are new core commands and are bound in every
-scheme: `HOME`/`END` in emacs, cua and vi; `M-<`/`M->` in emacs, `C-HOME`/`C-END`
-in cua, and `gg`/`G` in vi.  They evaluate one page script calling
-`window.scrollTo` on the document's scrolling element and keep the horizontal
-position; a window with no page or no view refuses by name.  The host's chord
-normalisation no longer adds `S-` to a shifted single character (`H`, `!`,
-`M-<`), so those bindings and the existing uppercase ones route as documented.
+scheme: `HOME`/`END` in emacs, cua and vi; `M-<`/`M->` in emacs,
+`C-HOME`/`C-END` in cua, and `gg`/`G` in vi.
+
+They evaluate one page script calling `window.scrollTo` on the document's
+scrolling element and keep the horizontal position; a window with no page or no
+view refuses by name.
+
+The host's chord normalisation no longer adds `S-` to a shifted single character
+(`H`, `!`, `M-<`), so those bindings and the existing uppercase ones route as
+documented.
+
 The prompt box carries the `anansi-prompt` class and the new `prompt` face gives
 it an opaque light or dark surface with border, padding and radius, included in
 the frosted-glass surfaces; `protocol/fixtures/keys-emacs.json` and
-`policy.json` are regenerated and the palette golden is re-recorded.  `maak
-reshot` re-recorded the demo film and doc clips with the solid prompt panel.
+`policy.json` are regenerated and the palette golden is re-recorded.
+
+`maak reshot` re-recorded the demo film and doc clips with the solid prompt
+panel.
 
 ## Settled in v1.1.27: anansi is packaged for Void Linux and Debian
 
 `packaging/void/anansi/template` is an xbps-src recipe and
 `packaging/debian/anansi/debian/` a debhelper source package, both building the
 WebKitGTK engine and installing the recipes' layout through
-`scripts/install.scm` with `--destdir` (and `--guild` for Debian's
-`guild-3.0`).  The Debian package carries `control`, `rules`, `changelog`,
-`copyright`, `watch`, `upstream/metadata` and an autopkgtest `smoke`; the Void
-template names the GTK 4, WebKitGTK 6.0, libsoup 3, SQLite, Guile and
-guile-json dependencies in Void's spellings and leaves Chromium to the separate
-CEF package (`cef.scm`/`cef.nix`, ADR-088).  `scripts/install.scm` gains
-`--destdir` and `--guild`, and `docs/repository.md` lists `packaging/`.
-Inclusion in the distributions' own archives (#44) remains open.
+`scripts/install.scm` with `--destdir` (and `--guild` for Debian's `guild-3.0`).
+The Debian package carries `control`, `rules`, `changelog`, `copyright`,
+`watch`, `upstream/metadata` and an autopkgtest `smoke`; the Void template names
+the GTK 4, WebKitGTK 6.0, libsoup 3, SQLite, Guile and guile-json dependencies
+in Void's spellings and leaves Chromium to the separate CEF package
+(`cef.scm`/`cef.nix`, ADR-088).
+
+`scripts/install.scm` gains `--destdir` and `--guild`, and `docs/repository.md`
+lists `packaging/`.  Inclusion in the distributions' own archives (#44) remains
+open.
 
 ## Settled in v1.1.26: the published film is re-recorded
 
 `maak reshot` re-recorded every published film after v1.1.25's chrome changes:
 `resources/anansi-demo.gif` (short cut) and `resources/anansi-demo.mp4` (long
 cut), and all fifteen per-feature clips under `resources/docs/`, each with its
-manifest and SHA-256 refreshed.  The new recordings show the DevTools row in the
-context menu, the M-x prompt as a bottom overlay, and the resized core frame
-filling the window so the split panes in `buffers` take the space the old
-1280×800 frame left empty.
+manifest and SHA-256 refreshed.
+
+The new recordings show the DevTools row in the context menu, the M-x prompt as
+a bottom overlay, and the resized core frame filling the window so the split
+panes in `buffers` take the space the old 1280×800 frame left empty.
 
 ## Settled in v1.1.25: the panel, the prompt and the frame agree with the window
 
-The right-click context menu offers DevTools (`context:devtools`).  The ordinary
-prompt is now a bottom-aligned overlay over the page rather than a row in the
-bottom bar, so a ten-row M-x palette or buffer list no longer grows the window
-or leaves empty room; the windowed test shows and closes a palette at an
-unchanged window size.  ADR-050's amendment wires the resize path the ADR left
-open: the window reports its page area's logical size as `size` lines, the host
-forwards the coalescible `window.resized` event, and the core applies it with
-`resize-frame!`, so buffers and splits fill the window instead of leaving the
-old 1280×800 frame centred in empty space.
+The right-click context menu offers DevTools (`context:devtools`).
+
+The ordinary prompt is now a bottom-aligned overlay over the page rather than a
+row in the bottom bar, so a ten-row M-x palette or buffer list no longer grows
+the window or leaves empty room; the windowed test shows and closes a palette at
+an unchanged window size.
+
+ADR-050's amendment wires the resize path the ADR left open: the window reports
+its page area's logical size as `size` lines, the host forwards the coalescible
+`window.resized` event, and the core applies it with `resize-frame!`, so buffers
+and splits fill the window instead of leaving the old 1280×800 frame centred in
+empty space.
 
 ## Settled in v1.1.24: the pane-hosted session's remaining controls are proved
 
@@ -156,11 +193,13 @@ visible in the pane's pixels, a denied and allowed microphone request through
 `apply_permission`, a download report crossing as a pushed `engine-download`
 line with its bytes under `ANANSI_DOWNLOAD_DIR`, and a window refused
 `--engine <name>` for an engine it cannot host failing its open with a sentence.
+
 The window's poll timer now reads the host's busy cell through a shared
 `Rc<Cell<bool>>` before borrowing the host, so a print operation's nested GTK
 loop skips the tick instead of borrowing `EngineHost` a second time; the refusal
-sentence is built by `not_hostable` and unit-tested without a display.  The
-README also shows `resources/anansi-squircle.png`, a 1024x1024 RGBA squircle
+sentence is built by `not_hostable` and unit-tested without a display.
+
+The README also shows `resources/anansi-squircle.png`, a 1024x1024 RGBA squircle
 made from `resources/anansi-big.jpeg`; `resources/anansi.png` (the hicolor icon)
 is unchanged.
 
@@ -174,11 +213,13 @@ retired from the protocol, the host dispatch and the benchmark, because the
 core's prompt ranks with `(anansi orderless)` and a larger source belongs to the
 host index (`tree.search`).  ADR-099 settles the download-naming question the
 other way from a round trip: the name and directory stay the host's, because the
-engine's destination callback is synchronous and the user-facing unsafe-extension
-rule is already the bundle's `downloads` section.  ADR-100 re-exports the whole
-`(anansi face)` and `(anansi policy)` vocabularies from `(anansi api)`, so a
-mode imports the one documented module.  ADR-095's update records the host's
-remaining list; #44 and the macOS framework services remain open.
+engine's destination callback is synchronous and the user-facing
+unsafe-extension rule is already the bundle's `downloads` section.
+
+ADR-100 re-exports the whole `(anansi face)` and `(anansi policy)` vocabularies
+from `(anansi api)`, so a mode imports the one documented module.  ADR-095's
+update records the host's remaining list; #44 and the macOS framework services
+remain open.
 
 ## Settled in v1.1.22: a checkout installs itself
 
@@ -188,16 +229,18 @@ ADR-097 adds the install path a checkout with neither Guix nor Nix was missing:
 with wrappers, the site tree and its compiled cache, the config vocabulary, the
 siblings record, desktop entry, PNG icon, AppStream metadata, docs, and links to
 a discovered CEF distribution's resources -- and refuses a missing binary, a
-relative prefix or a Guile that cannot load `(json)` by name.  `maak install`
-builds a release with the engines this machine can build (Chromium when a CEF
-distribution is present, WebKit when `webkitgtk-6.0.pc` is, neither otherwise)
-and runs the script; `maak install-smoke` installs `target/debug` into
-`reports/packaging/install-smoke` and asks the installed version, host-version
-and `--doctor` questions inside `maak ci`.  The two recipes also install a PNG
-icon (a hicolor lookup expects png or svg, not `anansi.jpeg`) and
-`docs/manual.md`.  #44 (a distribution-repository package beyond Guix and Nix)
-remains open: this release improves the source and local install paths, not a
-repository recipe.
+relative prefix or a Guile that cannot load `(json)` by name.
+
+`maak install` builds a release with the engines this machine can build
+(Chromium when a CEF distribution is present, WebKit when `webkitgtk-6.0.pc` is,
+neither otherwise) and runs the script; `maak install-smoke` installs
+`target/debug` into `reports/packaging/install-smoke` and asks the installed
+version, host-version and `--doctor` questions inside `maak ci`.
+
+The two recipes also install a PNG icon (a hicolor lookup expects png or svg,
+not `anansi.jpeg`) and `docs/manual.md`.  #44 (a distribution-repository package
+beyond Guix and Nix) remains open: this release improves the source and local
+install paths, not a repository recipe.
 
 ## Settled in v1.1.21: the macOS platform answers, and the packaged core is compiled
 
@@ -209,12 +252,14 @@ temporary directory since macOS has no `XDG_RUNTIME_DIR`) and implements the
 private filesystem, `exec`, `stop_request` and the local `AF_UNIX` transport;
 its twelve macOS-framework services (clipboard, notifications, URL scheme,
 single instance, IME, menus, file dialogs, fonts, dark mode, power events,
-signing hooks and `LOCAL_PEERCRED`) still refuse by name.  The packaging the
-tree had named as outstanding moves too: `scripts/compile-core.sh` compiles the
-Guile core ahead of time into `lib/guile/3.0/site-ccache` for both `guix.scm`
-and `default.nix`, `resources/anansi.metainfo.xml` installs AppStream metadata
-under `share/metainfo/`, and `scripts/release.scm` reads its digest from
-whichever of `sha256sum`, `shasum -a 256` or `openssl dgst -sha256` answers, so
+signing hooks and `LOCAL_PEERCRED`) still refuse by name.
+
+The packaging the tree had named as outstanding moves too:
+`scripts/compile-core.sh` compiles the Guile core ahead of time into
+`lib/guile/3.0/site-ccache` for both `guix.scm` and `default.nix`,
+`resources/anansi.metainfo.xml` installs AppStream metadata under
+`share/metainfo/`, and `scripts/release.scm` reads its digest from whichever of
+`sha256sum`, `shasum -a 256` or `openssl dgst -sha256` answers, so
 `maak release` runs on macOS.  #44, a distribution-repository package beyond
 Guix and Nix, remains open: what landed is a better pair of source recipes and a
 release ritual that no longer needs coreutils.
@@ -223,30 +268,40 @@ release ritual that no longer needs coreutils.
 
 ADR-095 sets the line: the host renders, transports, probes and schedules, and a
 user-facing table or rule is compiled by the core and carried as data.  Three
-things moved across it.  The window's interaction stylesheet became a `:hover`
-attribute of the face it belongs to, so `(anansi face)` renders the resting and
-the hover state of an element in one sheet and `native.rs` keeps none.  The
-unsafe-extension list `(anansi download)` refuses to open a download with travels
-in the policy bundle's new eighth section, `downloads` (version 2), and the
-host's download table installs it on `policy.set` instead of judging by its own
-copy.  And the window's title is the core's text: `chrome.mode-line` carries an
+things moved across it.
+
+The window's interaction stylesheet became a `:hover` attribute of the face it
+belongs to, so `(anansi face)` renders the resting and the hover state of an
+element in one sheet and `native.rs` keeps none.
+
+The unsafe-extension list `(anansi download)` refuses to open a download with
+travels in the policy bundle's new eighth section, `downloads` (version 2), and
+the host's download table installs it on `policy.set` instead of judging by its
+own copy.
+
+And the window's title is the core's text: `chrome.mode-line` carries an
 optional `title` (the focused page's title and the browser's name), the host
-carries it on the window state and the window applies it.  What stays in Rust is
-named as the frame loop's own, a platform or engine fact, or a pre-bundle
-default; #51 tracks the remaining host tables (the which-key panel's caps, the
-strip's drawing constants, a download's name, the prompt's ranking).
+carries it on the window state and the window applies it.
+
+What stays in Rust is named as the frame loop's own, a platform or engine fact,
+or a pre-bundle default; #51 tracks the remaining host tables (the which-key
+panel's caps, the strip's drawing constants, a download's name, the prompt's
+ranking).
 
 ## Settled in v1.1.19: the page comes to the keyboard, and the workflow is a workflow again
 
-ADR-094 makes what a page shows reachable from the keyboard: `(anansi hint)` owns
-the label alphabet (702 labels), the hints and headings records, the page scripts
-and the parsers; `hint` labels every visible link, button and form control and
-follows the label you type, `hint-new-tab` does the same over the links alone and
-opens one in a new tab, and `jump-heading` offers the page's headings and scrolls
-to the chosen one.  The labels are painted by the page, the prompt's close removes
-them, and a page that changed answers `stale` rather than being clicked.
-`describe-bindings` prints the grammar in force, and `tab-reopen` (`C-x t u`)
-pops the twenty-deep reopen stack `tab-close` fills -- M2-08's first slice.
+ADR-094 makes what a page shows reachable from the keyboard: `(anansi hint)`
+owns the label alphabet (702 labels), the hints and headings records, the page
+scripts and the parsers; `hint` labels every visible link, button and form
+control and follows the label you type, `hint-new-tab` does the same over the
+links alone and opens one in a new tab, and `jump-heading` offers the page's
+headings and scrolls to the chosen one.
+
+The labels are painted by the page, the prompt's close removes them, and a page
+that changed answers `stale` rather than being clicked.  `describe-bindings`
+prints the grammar in force, and `tab-reopen` (`C-x t u`) pops the twenty-deep
+reopen stack `tab-close` fills -- M2-08's first slice.
+
 `.github/workflows/ci.yml` is a valid workflow again: `continue-on-error` is not
 legal on a job that calls a reusable workflow and had failed every run in zero
 seconds with no jobs since v1.1.8, so the Servo job is opt-in through the
@@ -256,89 +311,106 @@ repository variable `ANANSI_SERVO_CI`.
 
 The README's figure is the animated GIF in Markdown image syntax, linking the
 long MP4 (ADR-089's update): GitHub's Markdown sanitizer strips a raw `<video>`
-tag, so the front page had shown the caption and the links and no film.  And
-ADR-092 drops the section numbering: the 46 numbered headings of `design.md`,
-`architecture.md`, `core.md`, `host.md`, `quality.md` and `repository.md` are
-unnumbered, every "Section N.M" citation in the tree (chapters, ADRs, README,
-docstrings, source comments, `protocol/schema.json`, `maak.scm`) names the
-heading instead ("the engine capability matrix", "the hackability contract,
-item 4", "the IPC"), and `scripts/docs-consistency.scm` loses its
-numbered-heading rule; the chapter preambles and the README say the chapters are
-cited by name.
+tag, so the front page had shown the caption and the links and no film.
+
+And ADR-092 drops the section numbering: the 46 numbered headings of
+`design.md`, `architecture.md`, `core.md`, `host.md`, `quality.md` and
+`repository.md` are unnumbered, every "Section N.M" citation in the tree
+(chapters, ADRs, README, docstrings, source comments, `protocol/schema.json`,
+`maak.scm`) names the heading instead ("the engine capability matrix", "the
+hackability contract, item 4", "the IPC"), and `scripts/docs-consistency.scm`
+loses its numbered-heading rule; the chapter preambles and the README say the
+chapters are cited by name.
 
 ## Settled in v1.1.16: every document is Markdown
 
 ADR-091 converts the org documents of the tree to Markdown: the chapters under
 `docs/`, the ADR index, the fixture and golden notes, the sibling pins and the
 generated API reference (`docs/api.md`).  No `.org` file is tracked; a link's
-text is the document's title rather than its file name; `scripts/docs-consistency.scm`
-reads `.md` documents and Markdown links and images only (the Org link reader is
-gone, the layout block is a fenced code block, tables are read as pipe tables);
-`scripts/docs-gate.scm` generates the API reference as Markdown and
-`scripts/release.scm` reads `docs/release-notes.md` directly; the
-docs-consistency fixture tests append Markdown links, images, table cells and
-index rows.  Release history in `docs/release-notes.md` keeps the file names its
-old entries quoted.
+text is the document's title rather than its file name;
+`scripts/docs-consistency.scm` reads `.md` documents and Markdown links and
+images only (the Org link reader is gone, the layout block is a fenced code
+block, tables are read as pipe tables); `scripts/docs-gate.scm` generates the
+API reference as Markdown and `scripts/release.scm` reads
+`docs/release-notes.md` directly; the docs-consistency fixture tests append
+Markdown links, images, table cells and index rows.
+
+Release history in `docs/release-notes.md` keeps the file names its old entries
+quoted.
 
 ## Settled in v1.1.15: the film shows the chrome, faster, and the README is Markdown
 
 ADR-090 gains an update: the film covers the browser's own interface and holds
-each scene for less.  The scene table grows from 29 to 40 and the short cut from
-13 to 19, with scenes for the tab strip walked page by page (`tabs-cycle`,
-recorded) and a tab opened through M-x's `tab-new`, the preset prompt and the
-shapes it applies (`emacs-vertical`: tabs down the left and the inverse mode
-line; `chrome-glass`: browser chrome, CUA keys, frosted surfaces), the frosted
-glass at 50% over a live page with the same pointer menu opaque beside it,
-`C-x 3` and the four windmove chords walking three panes (`split-nav`,
-recorded).  Motion scenes are three, the long cut's extra is a third of a second
-and every hold is shorter; the film checks the prompt really shows the rows a
-typed line names before pressing Return (retrying a mis-typed line up to three
-times), which fixes the find scene that had filmed "Lpsi" and no match.  The
-features `preset`, `glass` and `vertical` join the clip set, so `maak doc-gifs`
-writes fifteen clips and the manual embeds `preset.gif`, `glass.gif` and
-`vertical.gif`.  The README is `README.md` -- Markdown, with the video figure and
-the links converted -- and `scripts/docs-consistency.scm` reads it and checks its
-Markdown links (the org documents followed in `v1.1.16`, ADR-091).
+each scene for less.
+
+The scene table grows from 29 to 40 and the short cut from 13 to 19, with scenes
+for the tab strip walked page by page (`tabs-cycle`, recorded) and a tab opened
+through M-x's `tab-new`, the preset prompt and the shapes it applies
+(`emacs-vertical`: tabs down the left and the inverse mode line; `chrome-glass`:
+browser chrome, CUA keys, frosted surfaces), the frosted glass at 50% over a
+live page with the same pointer menu opaque beside it, `C-x 3` and the four
+windmove chords walking three panes (`split-nav`, recorded).
+
+Motion scenes are three, the long cut's extra is a third of a second and every
+hold is shorter; the film checks the prompt really shows the rows a typed line
+names before pressing Return (retrying a mis-typed line up to three times),
+which fixes the find scene that had filmed "Lpsi" and no match.
+
+The features `preset`, `glass` and `vertical` join the clip set, so
+`maak doc-gifs` writes fifteen clips and the manual embeds `preset.gif`,
+`glass.gif` and `vertical.gif`.  The README is `README.md` -- Markdown, with the
+video figure and the links converted -- and `scripts/docs-consistency.scm` reads
+it and checks its Markdown links (the org documents followed in `v1.1.16`,
+ADR-091).
 
 ## Settled in v1.1.14: the film browses, moves, and the manual gets clips
 
-ADR-090 amends the film ADR-089 settled: the demo film visits live sites
-(Hacker News, the Wikipedia article on GNU Guile, SRFI, guix.gnu.org,
-example.org), records a scroll frame by frame on the host's frame clock, and
-writes one GIF per feature from a single session (`--by-feature DIR`) so
-`docs/manual.md` can embed the clip a paragraph cannot carry.  The README's
-figure is the long video (74 s, 29 scenes, 1280x1080) with the short GIF beside
-it; the manual embeds twelve 720-wide clips in `resources/docs/`; `maak film`,
-`maak doc-gifs` and `maak reshot` are the tasks a release's media needs, and
-`docs/hacking.md`'s checklist says when a visible change calls for them.  The
-film is no longer reproducible to the byte -- the pages are live -- so each
+ADR-090 amends the film ADR-089 settled: the demo film visits live sites (Hacker
+News, the Wikipedia article on GNU Guile, SRFI, guix.gnu.org, example.org),
+records a scroll frame by frame on the host's frame clock, and writes one GIF
+per feature from a single session (`--by-feature DIR`) so `docs/manual.md` can
+embed the clip a paragraph cannot carry.
+
+The README's figure is the long video (74 s, 29 scenes, 1280x1080) with the
+short GIF beside it; the manual embeds twelve 720-wide clips in
+`resources/docs/`; `maak film`, `maak doc-gifs` and `maak reshot` are the tasks
+a release's media needs, and `docs/hacking.md`'s checklist says when a visible
+change calls for them.
+
+The film is no longer reproducible to the byte -- the pages are live -- so each
 output's manifest records the commit, the sites and the tools.
 
 ## Settled in v1.1.13: the pinned CEF runtime is a package (#43)
 
 M8-06 ([#43](https://github.com/jjba23/anansi/issues/43), ADR-088) was the last
-in-tree packaging blocker for 1.0: both package recipes left the
-`cef-runtime` feature off, so an **installed** anansi answered WebKit and no
-Chromium -- the pinned runtime reached only a developer's cache, through
-`maak cef-fetch`.  It is now a package of its own, `anansi-cef` in `cef.scm` and
-`cef.nix`: the same archive by SHA-256, unpacked into the layout the bindings
-read (`<root>/158.0.6/cef_linux_x86_64/` with its `archive.json`), with its
-licence and credits under `share/doc/anansi-cef`.  `guix.scm` and `default.nix`
-take it as an input, compile the Chromium adapter in, set `CEF_PATH` for the
-build and export `ANANSI_CEF` from the launcher's wrapper, and the runtime's
-resources are installed beside the binaries as links into the store path, so an
-installed `anansi --engines` answers chromium available with no cache and no
-network.  The packaging smoke asks that fourth question; the new
+in-tree packaging blocker for 1.0: both package recipes left the `cef-runtime`
+feature off, so an **installed** anansi answered WebKit and no Chromium -- the
+pinned runtime reached only a developer's cache, through `maak cef-fetch`.
+
+It is now a package of its own, `anansi-cef` in `cef.scm` and `cef.nix`: the
+same archive by SHA-256, unpacked into the layout the bindings read
+(`<root>/158.0.6/cef_linux_x86_64/` with its `archive.json`), with its licence
+and credits under `share/doc/anansi-cef`.
+
+`guix.scm` and `default.nix` take it as an input, compile the Chromium adapter
+in, set `CEF_PATH` for the build and export `ANANSI_CEF` from the launcher's
+wrapper, and the runtime's resources are installed beside the binaries as links
+into the store path, so an installed `anansi --engines` answers chromium
+available with no cache and no network.
+
+The packaging smoke asks that fourth question; the new
 `maak packaged-conformance` drives the Chromium conformance suite against the
 distribution the recipes built, with the sandbox on; `maak ci` stays
 browserless, and `maak cef-fetch` stays for checkouts.
 
 ## Settled in v1.1.12: eased scrolling and page keys
 
-The host eases unmodified wheel notches and `view.command` `scroll` over its
-16 ms frame clock while trackpad gestures and modified wheels stay direct
-(ADR-087).  The core gains `scroll-page-down` and `scroll-page-up`, bound to
-`C-v` / `M-v` in Emacs and `PGDN` / `PGUP` in every scheme, and prompts gain the
+The host eases unmodified wheel notches and `view.command` `scroll` over its 16
+ms frame clock while trackpad gestures and modified wheels stay direct
+(ADR-087).
+
+The core gains `scroll-page-down` and `scroll-page-up`, bound to `C-v` / `M-v`
+in Emacs and `PGDN` / `PGUP` in every scheme, and prompts gain the
 completion-list movement, paging, abort and reverse-find keys.
 
 ## Settled in v1.1.11: configurable context menu and Chromium DevTools
@@ -346,6 +418,7 @@ completion-list movement, paging, abort and reverse-find keys.
 The `context-menu` setting chooses `traditional` (the default: a pointer menu at
 the click that follows the mouse) or `emacs` (the Vertico-style bottom prompt)
 for a right click, while `M-x context-menu` stays the ordinary prompt (ADR-085).
+
 Chromium's devtools row is `yes`: `M-x devtools` calls CEF's `ShowDevTools` and
 waits for the native DevTools window (ADR-086).  The README demo GIF was
 regenerated with both menu styles and the DevTools window.
@@ -354,49 +427,60 @@ regenerated with both menu styles and the DevTools window.
 
 [#48](https://github.com/jjba23/anansi/issues/48) asked whether the windowed
 WebKit shape ADR-080 ships could be measured on its real path and whether it
-earns a budget row.  `maak bench-webkit-native` builds
+earns a budget row.
+
+`maak bench-webkit-native` builds
 `host/crates/chrome/examples/webkit_native_bench.rs` and `anansi-window` in
 release, opens the real `anansi-window --engine webkit` over a private Xvfb,
-reads the pane's pixels through Xlib, and writes `reports/bench/webkit-native.json`
-for first frame, input to paint and one `evaluate` round trip across the
-engine-control wire.  On 2026-12-17 (WebKitGTK 2.50.3) the release run measured
-p95 251.3 ms, 32.4 ms and 6.4 ms; the three rows sit in `config/budgets.scm`'s
+reads the pane's pixels through Xlib, and writes
+`reports/bench/webkit-native.json` for first frame, input to paint and one
+`evaluate` round trip across the engine-control wire.
+
+On 2026-12-17 (WebKitGTK 2.50.3) the release run measured p95 251.3 ms, 32.4 ms
+and 6.4 ms; the three rows sit in `config/budgets.scm`'s
 `webkit-native-scenarios` under ceilings 1000/160/40 ms,
 `scripts/budget-gate.scm` gains `--webkit-native` (seeded by `maak budget-seed`,
 proved in `host/crates/anansi-host/tests/budget.rs`), the CI WebKit budgets job
 runs it beside `maak bench-webkit`, and named skips cover a runner without
-WebKitGTK, a display, `Xvfb` or libX11.  What stays outside the number is named
-in the artifact's gap list: GTK's own frame clock, the core's keymap and command
-routing, fractional scale and multiple monitors, and network pages.
+WebKitGTK, a display, `Xvfb` or libX11.
+
+What stays outside the number is named in the artifact's gap list: GTK's own
+frame clock, the core's keymap and command routing, fractional scale and
+multiple monitors, and network pages.
 
 ## Settled in v1.1.9: the editor client's first slice and M7-04
 
-M7-04 ([#11](https://github.com/jjba23/anansi/issues/11), ADR-084) settles
-M7's last open task: the window's input method is two-pass (the host sends the
-core's claimed chords with every window state, so the window's
-`GtkIMMulticontext` sees only unclaimed keys and the core's bare-letter bindings
-stay live), WebKit draws the pre-edit and inserts the commit through a
-page-owned `WebKitInputMethodContext`, the window reports its surface's scale
-and monitors (`display <json>`) so pages render at device pixels rather than
-resampled bitmaps, and `resources/fixtures/bidi.html` is the bidi fixture the
-probe lays out.  The X11 and Wayland composition checks, the `GDK_SCALE=2`
-monitor check and the probe's pre-edit, crispness and bidi checks are in the
-tree; a physical second monitor and a real ibus/fcitx service stay named,
-machine-local limits.
+M7-04 ([#11](https://github.com/jjba23/anansi/issues/11), ADR-084) settles M7's
+last open task: the window's input method is two-pass (the host sends the core's
+claimed chords with every window state, so the window's `GtkIMMulticontext` sees
+only unclaimed keys and the core's bare-letter bindings stay live), WebKit draws
+the pre-edit and inserts the commit through a page-owned
+`WebKitInputMethodContext`, the window reports its surface's scale and monitors
+(`display <json>`) so pages render at device pixels rather than resampled
+bitmaps, and `resources/fixtures/bidi.html` is the bidi fixture the probe lays
+out.
 
-The first slice of [#22](https://github.com/jjba23/anansi/issues/22) (M13) landed
-as `v1.1.9` (ADR-083): the core serves an opt-in editor client endpoint on its own
-socket (mode 0600, a separate protocol version, a launcher-minted token published
-mode 0600), with `client.hello`, `client.state`, `client.registry`,
-`client.command` and `client.search` plus the two coalescible projections
-(`client.state` and `client.registry`, one pending slot each, replaced never
-queued).  The Emacs client in `editors/emacs/` mirrors the session state, runs the
-live registry through `completing-read`, opens URLs, switches tabs, writes an Org
-outline of the tab tree and an Org link to the focused page, and searches history
-and bookmarks through `client.search`; `maak emacs` byte-compiles it and runs its
-ERT suite against an in-process protocol double.  What is still M13's is the rest
-of its task list: a non-Emacs client double, precise tab/buffer activation by id,
-argument collection, and the client-wire fuzz corpus.
+The X11 and Wayland composition checks, the `GDK_SCALE=2` monitor check and the
+probe's pre-edit, crispness and bidi checks are in the tree; a physical second
+monitor and a real ibus/fcitx service stay named, machine-local limits.
+
+The first slice of [#22](https://github.com/jjba23/anansi/issues/22) (M13)
+landed as `v1.1.9` (ADR-083): the core serves an opt-in editor client endpoint
+on its own socket (mode 0600, a separate protocol version, a launcher-minted
+token published mode 0600), with `client.hello`, `client.state`,
+`client.registry`, `client.command` and `client.search` plus the two coalescible
+projections (`client.state` and `client.registry`, one pending slot each,
+replaced never queued).
+
+The Emacs client in `editors/emacs/` mirrors the session state, runs the live
+registry through `completing-read`, opens URLs, switches tabs, writes an Org
+outline of the tab tree and an Org link to the focused page, and searches
+history and bookmarks through `client.search`; `maak emacs` byte-compiles it and
+runs its ERT suite against an in-process protocol double.
+
+What is still M13's is the rest of its task list: a non-Emacs client double,
+precise tab/buffer activation by id, argument collection, and the client-wire
+fuzz corpus.
 
 ## Then the post-1.0 line
 
@@ -408,6 +492,7 @@ control rather than a renderer; its first slice is `v1.1.9`'s).
 
 | Tag | What it is | Installable |
 | --- | --- | --- |
+| `1.1.29` | the docs read easier: `resources/anansi-squircle-small.png` (256x256, 39,545 bytes) is the logo the README shows, at 128 points; the README states what anansi is in one sentence and links the projects and standards it names, with the ADR row pointing at `docs/adr/README.md`; 77 Markdown files are re-wrapped so no paragraph runs past four lines or three sentences (2,924 to 5,251 paragraphs, the longest 40 lines to 13) and seven flattened `- item` runs are bullet lists again; text-preserving, with no change to the browser | yes |
 | `1.1.28` | page ends and an opaque prompt panel: `scroll-to-top` / `scroll-to-end` bound to `HOME` / `END` in every scheme (`M-<` / `M->` in emacs, `C-HOME` / `C-END` in cua, `gg` / `G` in vi); the host stops adding a second `S-` to shifted characters, fixing `M-<`/`M->` and existing capitals; the prompt box gains the `anansi-prompt` class and the `prompt` face (opaque in both themes, part of frosted glass), with regenerated key/policy fixtures, refreshed palette golden and re-recorded film | yes |
 | `1.1.27` | Void and Debian packaging: `packaging/void/anansi/template` (xbps-src, cargo build style with WebKitGTK) and `packaging/debian/anansi/debian/` (debhelper control, rules, changelog, copyright, watch, metadata, autopkgtest smoke), both installing the recipes' layout through `scripts/install.scm --destdir`; `scripts/install.scm` gains `--destdir` and `--guild` | yes |
 | `1.1.26` | the published film is re-recorded on v1.1.25's chrome: `resources/anansi-demo.gif` (short cut), `resources/anansi-demo.mp4` (long cut) and all fifteen per-feature clips under `resources/docs/` are rebuilt by `maak reshot` with refreshed manifests and SHA-256s; the new clips show the DevTools context-menu row, the M-x overlay prompt and the resized frame filling the window | yes |
@@ -494,21 +579,23 @@ control rather than a renderer; its first slice is `v1.1.9`'s).
 | `1.4.0` | M12: Servo, experimental | experimental |
 | `1.5.0` | M13: the Emacs Lisp client | yes |
 
-M0–M5 are done and their issues are closed or never opened, and M9 is done
-(#36 closed in `v1.1.0`, ADR-080).  What is left before 1.0.0 is the Linux
-blockers beside it: M6 has #2 open (with #28 for the runner image); Chromium's
-permission handler (#30, M6-01c) settled in `v1.1.7`; M7 has every task
-settled -- #10 (M7-03, accessibility) in `v1.1.8` and #11 (M7-04) with ADR-084
--- with #42 closed in `v0.54.0` (its
-client-wire half tracked in #22); M8 has #13
-open with its remaining work split into #43 (settled in `v1.1.13`, ADR-088) and
+M0–M5 are done and their issues are closed or never opened, and M9 is done (#36
+closed in `v1.1.0`, ADR-080).
+
+What is left before 1.0.0 is the Linux blockers beside it: M6 has #2 open (with
+#28 for the runner image); Chromium's permission handler (#30, M6-01c) settled
+in `v1.1.7`; M7 has every task settled -- #10 (M7-03, accessibility) in `v1.1.8`
+and #11 (M7-04) with ADR-084 -- with #42 closed in `v0.54.0` (its client-wire
+half tracked in #22); M8 has #13 open with its remaining work split into #43
+(settled in `v1.1.13`, ADR-088) and
 #44, and its packaging smoke waits on the runner image (#28); ADR-080's one
 named gap, #45 (a per-view accessible name so the native shape exports the page
-tree), is closed.  Outside the 1.0 line, M12's first slice (#21, the experimental Servo
-adapter) landed in `v1.1.8` as an opt-in experiment (ADR-082), and the engine
-build presets came with it.  The full
-release history is
-in the [GitHub releases](https://github.com/jjba23/anansi/releases).
+tree), is closed.  Outside the 1.0 line, M12's first slice (#21, the
+experimental Servo adapter) landed in `v1.1.8` as an opt-in experiment
+(ADR-082), and the engine build presets came with it.
+
+The full release history is in the [GitHub
+releases](https://github.com/jjba23/anansi/releases).
 
 # Taking a task
 
