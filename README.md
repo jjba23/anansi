@@ -180,10 +180,29 @@ real-browser checks for deny, grant and a stored decision; its page
 accessibility tree is CEF's own windowless AX tree since `v1.1.8` (ADR-081),
 read over the AT-SPI bus by a screen-reader smoke test.
 
-The rest are named refusals rather than silences.  macOS and Windows are planned
-ports (ADR-096), the Emacs client is post-1.0, and Servo stays experimental:
-`libservo` 0.9 on a software rendering surface, several capabilities refused by
-name, and a CI job that is never a gate (ADR-082).
+macOS and Windows are planned ports (ADR-096), the Emacs client baby steps is workingis, and Servo stays experimental for now.
+
+## Documentation
+
+|Document                                   |Answers                                                                 |
+|-------------------------------------------|------------------------------------------------------------------------|
+|[the manual](docs/manual.md)               |install, run, configure, keys, modes, troubleshoot                      |
+|[the design](docs/design.md)               |what we are building, for whom, non-goals and success criteria          |
+|[the architecture](docs/architecture.md)   |invariants, planes, processes, display, chrome, tiers, capabilities     |
+|[the core](docs/core.md)                   |the Guile core: object model, event loop, config, trees, tabs, REPL     |
+|[the host](docs/host.md)                   |the Rust host, IPC, key routing and the engine layer                    |
+|[the port contract](docs/port-contract.md) |the window state line, the page surface and the policy bundle, for ports|
+|[the API reference](docs/api.md)           |the public Scheme surface and its docstrings, generated (M8-04)         |
+|[quality](docs/quality.md)                 |budgets, security and privacy, testing and CI                           |
+|[the repository layout](docs/repository.md)|repository layout and the task runner                                   |
+|[the roadmap](docs/roadmap.md)             |the release line and links to the GitHub milestones                     |
+|[the hacking guide](docs/hacking.md)       |the gate, the conventions, your first patch                             |
+|[the glossary](docs/glossary.md)           |the words this project uses in a fixed sense                            |
+|[the ADR records](docs/adr/README.md)      |the decision records, one file each, and their index                    |
+|[the release notes](docs/release-notes.md) |what the current release added and what it still lacks                  |
+
+The chapters are cited by name rather than by number: a comment that says
+"the IPC" means the IPC chapter, wherever it now lives.
 
 ## Install
 
@@ -329,29 +348,6 @@ by name rather than passing.
 
 The full command list, the key schemes and the modes are in the
 [manual](docs/manual.md).
-
-## Documentation
-
-| Document | Answers |
-| --- | --- |
-| [the manual](docs/manual.md) | install, run, configure, keys, modes, troubleshoot |
-| [the design](docs/design.md) | what we are building, for whom, non-goals and success criteria |
-| [the architecture](docs/architecture.md) | invariants, planes, processes, display, chrome, tiers, capabilities |
-| [the core](docs/core.md) | the Guile core: object model, event loop, config, trees, tabs, REPL |
-| [the host](docs/host.md) | the Rust host, IPC, key routing and the engine layer |
-| [the port contract](docs/port-contract.md) | the window state line, the page surface and the policy bundle, for ports |
-| [the API reference](docs/api.md) | the public Scheme surface and its docstrings, generated (M8-04) |
-| [the migration notes](docs/migration.md) | what a v0.4 (navigisto) config, script or habit has to change |
-| [quality](docs/quality.md) | budgets, security and privacy, testing and CI |
-| [the repository layout](docs/repository.md) | repository layout and the task runner |
-| [the roadmap](docs/roadmap.md) | the release line and links to the GitHub milestones |
-| [the hacking guide](docs/hacking.md) | the gate, the conventions, your first patch |
-| [the glossary](docs/glossary.md) | the words this project uses in a fixed sense |
-| [the ADR records](docs/adr/README.md) | the decision records, one file each, and their index |
-| [the release notes](docs/release-notes.md) | what the current release added and what it still lacks |
-
-The chapters are cited by name rather than by number: a comment that says
-"the IPC" means the IPC chapter, wherever it now lives.
 
 ## Repository layout (abridged)
 
