@@ -29,7 +29,9 @@
 //!    matches anything, or miss one that is bound;
 //! 5. the `passthrough` chords are single chords and none of them is bound, and the
 //!    leader is one chord;
-//! 6. the which-key delay is no more than the five seconds the core's row allows.
+//! 6. the which-key delay is no more than the five seconds the core's row allows
+//!    and its three drawing caps (characters, rows, lines) are inside the bounds
+//!    of the core's config rows.
 //!
 //! Unknown *fields* are ignored rather than refused: the IPC's rule for the
 //! envelope -- "unknown fields are ignored, unknown methods are errors" -- is the
@@ -81,14 +83,54 @@ pub struct WhichKeySettings {
     /// How long the host waits before it shows them, in milliseconds.
     #[serde(default = "default_delay", rename = "delay-ms")]
     pub delay_ms: u64,
+    /// The most characters a which-key row may ask for before it wraps.
+    #[serde(default = "default_max_chars", rename = "max-chars")]
+    pub max_chars: u32,
+    /// The most choices the panel draws before it says how many it left out.
+    #[serde(default = "default_max_rows", rename = "max-rows")]
+    pub max_rows: u32,
+    /// The most lines the panel may draw, wrapped rows included.
+    #[serde(default = "default_max_lines", rename = "max-lines")]
+    pub max_lines: u32,
 }
 
 fn enabled_by_default() -> bool {
     true
 }
 
+/// Check one which-key drawing cap against the core's row bounds.
+fn check_which_key_limit(
+    field: &'static str,
+    value: u32,
+    minimum: u32,
+    maximum: u32,
+) -> Result<(), SnapshotError> {
+    if (minimum..=maximum).contains(&value) {
+        Ok(())
+    } else {
+        Err(SnapshotError::BadWhichKeyLimit {
+            field,
+            value,
+            minimum,
+            maximum,
+        })
+    }
+}
+
 fn default_delay() -> u64 {
     600
+}
+
+fn default_max_chars() -> u32 {
+    72
+}
+
+fn default_max_rows() -> u32 {
+    12
+}
+
+fn default_max_lines() -> u32 {
+    14
 }
 
 impl Default for WhichKeySettings {
@@ -96,6 +138,9 @@ impl Default for WhichKeySettings {
         Self {
             enabled: true,
             delay_ms: default_delay(),
+            max_chars: default_max_chars(),
+            max_rows: default_max_rows(),
+            max_lines: default_max_lines(),
         }
     }
 }
@@ -236,6 +281,9 @@ impl Snapshot {
         if self.which_key.delay_ms > 5000 {
             return Err(SnapshotError::BadWhichKeyDelay(self.which_key.delay_ms));
         }
+        check_which_key_limit("max-chars", self.which_key.max_chars, 8, 200)?;
+        check_which_key_limit("max-rows", self.which_key.max_rows, 1, 64)?;
+        check_which_key_limit("max-lines", self.which_key.max_lines, 1, 64)?;
         for (sequence, command) in &self.bindings {
             check_sequence(sequence)?;
             if command.is_empty() {
@@ -337,6 +385,17 @@ pub enum SnapshotError {
     EmptyCommand(String),
     /// The which-key delay is longer than the core's five-second maximum.
     BadWhichKeyDelay(u64),
+    /// One of the which-key drawing caps is outside the core's row's bounds.
+    BadWhichKeyLimit {
+        /// The field name, as the core and the schema spell it.
+        field: &'static str,
+        /// The value the snapshot carried.
+        value: u32,
+        /// The lowest value the core's row allows.
+        minimum: u32,
+        /// The highest value the core's row allows.
+        maximum: u32,
+    },
     /// The leader is not one chord.
     BadLeader {
         /// The leader as the snapshot spelled it.
@@ -393,6 +452,15 @@ impl std::fmt::Display for SnapshotError {
             Self::BadWhichKeyDelay(delay) => write!(
                 formatter,
                 "the which-key delay {delay} is more than the core's 5000 milliseconds"
+            ),
+            Self::BadWhichKeyLimit {
+                field,
+                value,
+                minimum,
+                maximum,
+            } => write!(
+                formatter,
+                "the which-key {field} {value} is outside the core's {minimum} through {maximum}"
             ),
             Self::BadLeader { leader, reason } => write!(
                 formatter,

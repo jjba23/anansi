@@ -53,18 +53,6 @@ fn every_envelope_round_trips_and_is_schema_valid() {
             params: json!({"buffer": "b7", "engine": "chromium"}),
         },
         Message::Request {
-            id: 46,
-            method: Method::PromptRank,
-            params: json!({
-                "query": "code",
-                "limit": 2,
-                "rows": [
-                    {"id": "bookmark-1", "title": "Codeberg", "detail": "a forge"},
-                    {"id": "history-1", "title": "Codeberg Docs"}
-                ]
-            }),
-        },
-        Message::Request {
             id: 47,
             method: Method::Quit,
             params: json!({}),

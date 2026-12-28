@@ -66,6 +66,9 @@
 | [ADR-095](095-the-host-keeps-no-table-of-its-own.md) | the host keeps no table of its own | accepted | 2026-12-27 | the hackability contract, after ADR-051 and ADR-052 |
 | [ADR-096](096-the-macos-platform-starts-with-the-library-layout-and-posix.md) | the macOS platform starts with the Library layout and the POSIX capabilities | accepted | 2026-12-28 | M10-01, the macOS platform services |
 | [ADR-097](097-a-checkout-installs-the-recipes-layout-without-a-package-manager.md) | a checkout installs the recipes' layout without a package manager | accepted | 2026-12-28 | M8-01, the local install path |
+| [ADR-098](098-the-hosts-remaining-tables-move-to-the-core.md) | the host's remaining tables move to the core, and prompt.rank is retired | accepted | 2026-12-28 | the host keeps no table of its own (#51, after ADR-095) |
+| [ADR-099](099-a-downloads-name-and-directory-stay-the-hosts.md) | a download's name and directory stay the host's | accepted | 2026-12-28 | #51 and M4-09 (the download table) |
+| [ADR-100](100-the-face-and-policy-vocabularies-join-the-public-surface.md) | the face and policy vocabularies join the public surface | accepted | 2026-12-28 | the hackability contract (item 6, no private APIs) |
 
 # The numbers that have no file
 

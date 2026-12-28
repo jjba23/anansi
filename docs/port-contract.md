@@ -82,7 +82,7 @@ backend draws it and decides none of it (the same rule as `ChromeBackend` in
 byte to the writer's output.
 
 ```json
-{"version":1,"chrome":{"mode_line":{"spans":[{"role":"load","text":"finished"},{"role":"title","text":"Example"},{"role":"url","text":"https://example.org/"}]},"echo":{"kind":"error","spans":[{"role":"echo","text":"the page failed to load"}]},"tabs":{"revision":0,"rows":[]},"prompt":null,"faces":{"theme":"system","light":"","dark":""},"layout":{"interface":"browser","strip-position":"horizontal","strip-width":20},"which_key":null},"panes":[{"view":640,"x":0,"y":0,"width":640,"height":800,"focused":true,"buffer":"b1","frame":{"serial":9,"width":640,"height":800}},{"view":640,"x":640,"y":0,"width":640,"height":800,"focused":false,"buffer":"b2","frame":null}]}
+{"version":1,"chrome":{"mode_line":{"spans":[{"role":"load","text":"finished"},{"role":"title","text":"Example"},{"role":"url","text":"https://example.org/"}]},"echo":{"kind":"error","spans":[{"role":"echo","text":"the page failed to load"}]},"tabs":{"revision":0,"rows":[]},"prompt":null,"faces":{"theme":"system","light":"","dark":""},"layout":{"interface":"browser","strip-position":"horizontal","strip-width":20,"strip-title-max-chars":32,"strip-close-glyph":"×"},"which_key":null},"panes":[{"view":640,"x":0,"y":0,"width":640,"height":800,"focused":true,"buffer":"b1","frame":{"serial":9,"width":640,"height":800}},{"view":640,"x":640,"y":0,"width":640,"height":800,"focused":false,"buffer":"b2","frame":null}]}
 ```
 
 ## Top level
@@ -110,7 +110,7 @@ be composed by the window's input method.
 | `tabs` | object | `{"revision":0,"rows":[]}` | the tab strip: `{revision, rows: [TabRow]}` |
 | `prompt` | object or `null` | `null` | the open prompt, or `null` |
 | `faces` | object | `{"theme":"system","light":"","dark":""}` | the core's stylesheets and the theme that chose them |
-| `layout` | object | `{"interface":"browser","strip-position":"horizontal","strip-width":20}` | the chrome's arrangement: the interface and the tab strip's placement |
+| `layout` | object | `{"interface":"browser","strip-position":"horizontal","strip-width":20,"strip-title-max-chars":32,"strip-close-glyph":"×"}` | the chrome's arrangement: the interface, the tab strip's placement and its drawing constants |
 | `which_key` | object or `null` | `null` | the pending-prefix panel, or `null` |
 
 A **span** is `{"role": <SpanRole>, "text": <string>}`.  The text is stored exactly
@@ -145,22 +145,28 @@ A **PromptRow** is `{id, title, detail, annotation, marked, attributes}`: `id` a
 `title` are strings (required); `detail` and `annotation` default to the empty
 string, `marked` to `false`, and `attributes` to an object of string pairs.
 
-A **which_key** panel is `{prefix, rows: [{key, command, group}]}`: the pending
+A **which_key** panel is `{prefix, rows: [{key, command, group}], max-chars, max-rows, max-lines}`: the pending
 prefix (for example `C-x`), and for each next chord its `key`, the `command` it
-runs (empty for a group), and whether it opens another prefix (`group`).
+runs (empty for a group), and whether it opens another prefix (`group`).  The
+three drawing caps are additive within version 1 (ADR-098): absent means 72
+characters per row, 12 rows and 14 lines; the core's `keymap.changed` carries
+them, and a panel with no caps draws within the defaults.
 
 `faces` is `{theme, light, dark}`: `theme` is `system`, `light` or `dark` and
 the two sheets are CSS text the core rendered from its faces.  `theme: system`
 means "follow the platform's preference"; a backend that has no preference uses
 `light`.
 
-`layout` is `{interface, strip-position, strip-width}`: `interface` is `browser`
-or `emacs`, `strip-position` is `horizontal`, `left`, `right` or `off`, and
-`strip-width` is the vertical strip's width in columns (10 through 60).  The
-window draws the arrangement the core states: a horizontal strip above the page,
-a vertical one beside it, or none at all; the Emacs interface hides the strip
-unless the core's layout names one, and the core's face stylesheet draws its
-inverse mode line.
+`layout` is `{interface, strip-position, strip-width, strip-title-max-chars, strip-close-glyph}`:
+`interface` is `browser` or `emacs`, `strip-position` is `horizontal`, `left`,
+`right` or `off`, `strip-width` is the vertical strip's width in columns (10
+through 60), `strip-title-max-chars` is the most characters a tab title asks
+for before it is ellipsized (8 through 200; absent means 32), and
+`strip-close-glyph` is the glyph the close mark draws (absent means `×`; both
+carry the core's config, ADR-098).  The window draws the arrangement the core
+states: a horizontal strip above the page, a vertical one beside it, or none at
+all; the Emacs interface hides the strip unless the core's layout names one, and
+the core's face stylesheet draws its inverse mode line.
 
 ## The panes
 
@@ -308,7 +314,7 @@ a JSON object with `version` and the eight sections in this order.
 | `chrome` | object | `{theme, light, dark}`: the same value a `faces.changed` event carries |
 | `content` | array | content rules: `{kind, mode, text? , url?, when?}` |
 | `capabilities` | array of strings | the capability names the enabled modes declared, sorted |
-| `downloads` | object | `{unsafe-extensions: [name]}`: the extensions the host never opens a download with, which is the core's `(anansi download)` rule (ADR-095).  A list that is empty or missing is refused by name |
+| `downloads` | object | `{unsafe-extensions: [name]}`: the extensions the host never opens a download with, which is the core's `(anansi download)` rule (ADR-095).  A list that is empty or missing is refused by name.  The download's safe file name and directory are the host's (ADR-099) |
 
 An **intercept** rule's `action` is one of:
 

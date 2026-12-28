@@ -8,11 +8,10 @@ files are complete conversations from handshake to quit; `valid-m2.jsonl` holds
 an ordinary prompt snapshot, four `prompt.input` edits (text, two keys -- `RET`
 and `PGDN` -- and a clicked row), a `view.context-menu` event with a link and a
 selection, a menu
-prompt snapshot with its frame anchor and a `hover` input, a close, one
-`prompt.rank` request and answer, and the find request and the `view.find-changed`
+prompt snapshot with its frame anchor and a `hover` input, a close, and the find
+request and the `view.find-changed`
 reports it
-causes, because the prompt events need no request and the ranking needs no open
-prompt.  `valid-m4.jsonl` is the derived index's traffic in one file: the
+causes, because the prompt events need no request.  `valid-m4.jsonl` is the derived index's traffic in one file: the
 `tree.append` events the core sends, the three queries and the rebuild the host
 answers, and the two refusals a store makes.  The same file ends with the
 download table's traffic (M4-09): two `download.progress` reports, one
@@ -128,12 +127,8 @@ different from a close: it is an open prompt with no match.  The schema also
 admits an anchor only on a prompt with style `menu` (ADR-085); both a menu
 prompt without an anchor and an ordinary prompt with one are rejected by the
 invalid corpus, and the host's M2 tests cover the refusals and the hover
-handling.  The last pair is
-M2-02's `prompt.rank` request and its answer: the core sent two cursorily
-matching rows (a word-start and a mid-word match), and the host answered the
-best ids and the scores the ported scorer gives them without copying a row's
-text back.  The scores are exact: a test pins the scorer's formula so a fixture
-does not quietly become fiction.  The last three pairs are M2-04's find: a
+handling.  `prompt.rank` was retired from the protocol (ADR-098), so no M2 pair
+carries it.  The last three pairs are M2-04's find: a
 `view.command` `find` for `anansi` and its empty answer (a find is accepted,
 not awaited); the two `view.find-changed` reports the engine sends while and
 after it counts; and a `find` whose `query` is empty with all three options
@@ -154,11 +149,9 @@ reliable, so unlike the view reports they may not be coalesced.
 
 # invalid-m2.jsonl
 
-Nine lines, each rejected for a different reason: a `prompt` with a negative
+Seven lines, each rejected for a different reason: a `prompt` with a negative
 `selected` index (the host's prompt deserializer must not receive a selection no
-row can satisfy); a `prompt.rank` with a zero `limit` (the method's range starts
-at one); a `prompt.rank` whose row `title` is a number, not text (the scorer
-must not be handed a row it cannot read); a `prompt.input` whose `kind` is
+row can satisfy); a `prompt.input` whose `kind` is
 `key` but whose `value` `Backspace`, which is not one of the five canonical
 key names the core handles; a `view.command` `find` with no `query`, because
 the query is what the command is; a `view.find-changed` whose `matches` is

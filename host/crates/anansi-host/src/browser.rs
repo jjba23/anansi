@@ -1258,7 +1258,7 @@ impl Browser {
                 .with_tabs(self.strip.clone())
                 .with_prompt(self.prompt.clone())
                 .with_faces(self.faces.clone())
-                .with_layout(self.layout)
+                .with_layout(self.layout.clone())
                 .with_which_key(self.which_key.clone())
                 .with_window_title(self.window_title.clone()),
             panes,
@@ -1978,18 +1978,26 @@ impl Browser {
 
     /// The panel for `prefix`, or `None` when the compiled map has nothing under
     /// it.
+    ///
+    /// The three drawing caps ride with the compiled map's `which-key` object
+    /// (ADR-098): the panel carries them to the window, which draws within them.
     fn which_key_panel(&self, prefix: &str) -> Option<WhichKey> {
-        let choices = self.router.as_ref()?.snapshot().prefix_choices(prefix);
+        let snapshot = self.router.as_ref()?.snapshot();
+        let choices = snapshot.prefix_choices(prefix);
         if choices.is_empty() {
             return None;
         }
-        Some(WhichKey::new(
-            prefix,
-            choices
-                .into_iter()
-                .map(|choice| WhichKeyRow::new(choice.key, choice.command, choice.group))
-                .collect(),
-        ))
+        let settings = snapshot.which_key;
+        Some(
+            WhichKey::new(
+                prefix,
+                choices
+                    .into_iter()
+                    .map(|choice| WhichKeyRow::new(choice.key, choice.command, choice.group))
+                    .collect(),
+            )
+            .with_limits(settings.max_chars, settings.max_rows, settings.max_lines),
+        )
     }
 
     /// End a half-typed key sequence because something other than the grammar
@@ -2979,7 +2987,7 @@ impl Browser {
     /// The chrome layout the core last stated (`chrome.layout`).
     #[must_use]
     pub fn layout(&self) -> ChromeLayout {
-        self.layout
+        self.layout.clone()
     }
 
     /// Apply the core's faces sheet: the theme and both stylesheets (M3-06).

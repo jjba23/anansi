@@ -23,7 +23,7 @@
 | memory, empty browser | <= 150 MB | cgroup/proc sampling |
 | memory, 20 tabs | documented, not promised | benchmark report |
 | engine crash recovery | <= 1 s to a usable buffer | e2e test |
-| prompt ranker, 100k rows | p95 <= 16 ms | host benchmark (inline method capped at 4,096 rows) |
+| prompt ranker, 100k rows | p95 <= 16 ms | host benchmark (internal scorer, not on the wire; ADR-098) |
 | visit append (core, with parent link) | p95 <= 1 ms | core benchmark |
 | tab switch (core + host show/hide) | p95 <= 50 ms | timestamp pair |
 | tab strip redraw, 100 tabs | p95 <= 16 ms | chrome benchmark |
@@ -173,12 +173,13 @@ pkg-config, GTK 4.18) instead of dying at the first shell command with
 
 The numbers recorded on 2026-12-14 (Void Linux, x86_64), from a warm run of
 `maak budget`: startup host-listening 35.1 ms and core-connect 56.1 ms; IPC round
-trip p95 0.008 ms; prompt ranking at 100k rows p95 4.77 ms (the ceiling is 16)
-and the `prompt.rank` handler p95 4.39 ms; the chrome render seam p95 0.001 ms
+trip p95 0.008 ms; prompt ranking at 100k rows p95 4.77 ms (the ceiling is 16;
+the wire handler retired with `prompt.rank`, ADR-098); the chrome render seam
+p95 0.001 ms
 (ceiling 1); present `native` p95 0.00008 ms and
 `texture` p95 0.00006 ms (the seam only -- a mock frame, not a renderer).  The
-`v0.31.0` run the same day, over the widened baseline (9 scenarios): startup
-34.4 / 54.8 ms, IPC 0.013 ms, prompt ranking 4.61 ms and its handler 3.97 ms,
+`v0.31.0` run the same day, over the widened baseline: startup
+34.4 / 54.8 ms, IPC 0.013 ms, prompt ranking 4.61 ms,
 chrome render 0.004 ms, and the three present seams `native` 0.00011 ms,
 `texture` 0.00011 ms and `frame` 0.00009 ms -- the `frame` number is the
 headless backend's presentation record (the `view-frame` crate, M6-04's first

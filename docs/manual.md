@@ -830,11 +830,17 @@ The pause is 600 milliseconds by default.  These rows change it:
 
 ;; Milliseconds from 0 through 5000.  0 shows the panel with the prefix key.
 (anansi! 'which-key-delay 250)
+
+;; The panel's three drawing caps: characters per row, rows, lines.
+(anansi! 'which-key-max-chars 80 'which-key-max-rows 20 'which-key-max-lines 24)
 ```
 
-The row is the toggle: it is read at start-up and by `M-x reload-config`, which
-applies both rows at once because they travel in the compiled keymap snapshot the
-host already routes with.  `M-x toggle-which-key` flips the row in a running
+The three `which-key-max-*` rows are the panel's drawing caps (ADR-098): they
+ride on the compiled keymap snapshot's `which-key` object and reach the window
+as data, so a mode or a theme can widen the panel without a rebuild.
+The rows are read at start-up and by `M-x reload-config`, which applies them at
+once because they travel in the compiled keymap snapshot the host already routes
+with.  `M-x toggle-which-key` flips the row in a running
 session and republishes the snapshot, the same instruction as a reload with that
 row changed.  The core owns the
 setting; the host owns the prefix state and the pause, so a half-typed key never
@@ -1370,10 +1376,10 @@ character (the traditional pointer menu ignores typing and `BS`); and `C-g` or
 
 ## What the stack does not do
 
-Matching runs in the core over the rows a source answers.  A source too large to
-scan in Scheme -- the derived index over a long history, for example -- belongs
-to the host's `prompt.rank` method (M2-02), which scores a query's characters in
-order; the prompt commands do not call it yet.  There is no regular-expression
+Matching runs in the core over the rows a source answers, with
+`(anansi orderless)`.  A source too large to scan in Scheme belongs to the
+host's derived index (`tree.search`, M4-03) rather than to a wire scorer:
+`prompt.rank` was retired (ADR-098).  There is no regular-expression
 style in the prompt: `find-in-page` has one, and a prompt is for finding a row,
 not for programming a parser.  The four names in this chapter -- orderless,
 marginalia, vertico, consult -- are the Emacs packages the behaviour is the
@@ -1741,12 +1747,17 @@ contract, not an OS sandbox).
 | `key-scheme` | `emacs`, `cua`, `vi` | `emacs` | the grammar the core compiles |
 | `which-key` | `#t` or `#f` | `#t` | show the keys under a half-typed prefix |
 | `which-key-delay` | integer 0-5000 | `600` | milliseconds before which-key shows them |
+| `which-key-max-chars` | integer 8-200 | `72` | the most characters a which-key row may ask for before it wraps |
+| `which-key-max-rows` | integer 1-64 | `12` | the most choices the which-key panel draws before it says how many it left out |
+| `which-key-max-lines` | integer 1-64 | `14` | the most lines the which-key panel may draw, wrapped rows included |
 | `tab-unload-idle` | whole seconds or `off` | `1800` | idle time before a hidden tab is unloaded |
 | `open-new-tab-policy` | `child`, `sibling`, `window` | `child` | where a page's new-tab request puts the tab |
 | `split-buffer` | `same`, `independent` | `same` | what a split gives its new pane: the same buffer or an independent copy |
 | `search-engine` | `duckduckgo`, `startpage`, `wikipedia`, `google` | `duckduckgo` | the engine `open` sends plain text to |
 | `strip-position` | `horizontal`, `left`, `right`, `off` | `horizontal` | where the tab strip is drawn |
 | `strip-width` | integer 10-60 | `20` | the vertical strip's width |
+| `strip-title-max-chars` | integer 8-200 | `32` | the most characters a tab title asks for before it is ellipsized |
+| `strip-close-glyph` | a string | `×` | the glyph the tab close mark draws; empty draws no mark |
 | `theme` | `light`, `dark`, `system` | `system` | the chrome theme |
 | `interface` | `browser`, `emacs` | `browser` | the chrome's arrangement |
 | `context-menu` | `traditional`, `emacs` | `traditional` | the right click menu: a pointer menu that follows the mouse, or the Emacs + Vertico bottom prompt |
@@ -1780,7 +1791,10 @@ cannot move or open it.
 
 `strip-position` and `strip-width` are drawn by the window: a horizontal strip
 sits above the page, a `left` or `right` strip is a vertical column beside it at
-the configured width, and `off` hides it.  `interface` chooses the chrome's
+the configured width, and `off` hides it.  `strip-title-max-chars` is how long a
+tab title may ask to be before the label ellipsizes, and `strip-close-glyph` is
+the character the close mark draws; both ride on `chrome.layout` to the window
+(ADR-098), so a mode or a theme names them.  `interface` chooses the chrome's
 arrangement: `browser` keeps the tab strip above the page, while `emacs` hides
 the strip unless the file names a `strip-position` row itself and draws the mode
 line inverse like an Emacs status bar.  `frosted-glass`, `blur`,
@@ -1869,7 +1883,7 @@ session.  It writes into the session's registry and publishes the new
 stylesheet:
 
 ```scheme
-(use-modules (anansi face))
+(use-modules (anansi api))
 
 (define (my-mode-enable session buffer mode)
   (defface (session-faces session) 'my-marked-link

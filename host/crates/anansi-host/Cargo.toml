@@ -219,9 +219,10 @@ anansi-platform = { path = "../platform" }
 anansi-platform-linux = { path = "../platform-linux", optional = true }
 anansi-platform-macos = { path = "../platform-macos", optional = true }
 anansi-platform-windows = { path = "../platform-windows", optional = true }
-# M2-02's fuzzy prompt ranking: the scorer, top-N selection and debouncer live
-# in their own crate so the host's request handler and the benchmark use the
-# same code the protocol method does.
+# M2-02's fuzzy prompt ranking crate: the scorer, top-N selection and debouncer
+# live in their own crate.  `prompt.rank` is retired from the protocol (ADR-098),
+# so the host's benchmark is its caller now; the core's prompt ranks with
+# orderless, and this is an internal scorer for a future index path.
 anansi-prompt-rank = { path = "../prompt-rank" }
 # M3-09's supervised children: spawn, coalesced progress, the time and URL
 # budgets, and cancellation by signal.  The crate knows what a job is; the host

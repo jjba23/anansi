@@ -91,8 +91,6 @@ pub enum Method {
     ViewCommand,
     /// `view.destroy`: release a view and everything the host holds for it.
     ViewDestroy,
-    /// `prompt.rank`: fuzzy-rank prompt rows and answer the best ones (M2-02).
-    PromptRank,
     /// `tree.subtree`: the branch under one node of the derived index (M4-03).
     TreeSubtree,
     /// `tree.siblings`: the other children of one node's parent (M4-03).
@@ -123,11 +121,10 @@ impl Method {
     /// The array is what `tests/codec.rs` compares against [`crate::METHODS`], so
     /// a method added to one list and not the other fails the suite instead of
     /// becoming a name that only one side can spell.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 14] = [
         Self::ViewCreate,
         Self::ViewCommand,
         Self::ViewDestroy,
-        Self::PromptRank,
         Self::TreeSubtree,
         Self::TreeSiblings,
         Self::TreeSearch,
@@ -148,7 +145,6 @@ impl Method {
             Self::ViewCreate => "view.create",
             Self::ViewCommand => "view.command",
             Self::ViewDestroy => "view.destroy",
-            Self::PromptRank => "prompt.rank",
             Self::TreeSubtree => "tree.subtree",
             Self::TreeSiblings => "tree.siblings",
             Self::TreeSearch => "tree.search",

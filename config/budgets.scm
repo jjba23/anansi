@@ -19,7 +19,7 @@
 ;; measurements this baseline was set beside are recorded in that section.
 ;;
 ;; *The paths stay separate.*  `startup.*', `ipc_round_trip' and
-;; `prompt_rank*' are the input and command side; `present.native',
+;; `prompt_rank' are the input and command side; `present.native',
 ;; `present.texture' and `present.frame' are the display backends' three frame backends,
 ;; each its own number, so a paint regression cannot hide behind a fast command or
 ;; the reverse.  `present.frame' is the serialised-screen backend: the row exists
@@ -63,9 +63,9 @@
   ("startup.launcher_to_core_ms" . 150.0)
   ;; The input/command side: one socket round trip at p95.
   ("ipc_round_trip.p95_ms" . 1.0)
-  ;; Prompt ranking, at 100k rows and through the wire-bound handler.
+  ;; The host's internal prompt scorer, at 100k rows (ADR-098: the wire method is
+  ;; retired and the core ranks with orderless).
   ("prompt_rank.p95_ms" . 16.0)
-  ("prompt_rank_handler.p95_ms" . 16.0)
   ;; The chrome seam: a state with ten tabs and a ten-row prompt built, compared
   ;; with the last one and rendered through the headless chrome.  Not GTK's paint.
   ("chrome_render.p95_ms" . 1.0)

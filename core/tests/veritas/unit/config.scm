@@ -104,9 +104,13 @@ thread, and the process id keeps two processes apart."
   (suite "the config file is Scheme with two forms, and a mistake is a finding"
     (test "the key-spec table is the one home of every default"
       (assert-equal #:expect '(key-scheme which-key which-key-delay
+                                          which-key-max-chars which-key-max-rows
+                                          which-key-max-lines
                                           tab-unload-idle open-new-tab-policy
                                           split-buffer search-engine
-                                          strip-position strip-width theme
+                                          strip-position strip-width
+                                          strip-title-max-chars strip-close-glyph
+                                          theme
                                           interface context-menu ui-preset frosted-glass blur
                                           chrome-opacity accent-color
                                           modes blocklist user-css repl client
@@ -129,6 +133,21 @@ thread, and the process id keeps two processes apart."
         (assert-equal #:expect 600
           #:got (config-value defaults 'which-key-delay)
           #:name "the keys appear after three fifths of a second")
+        (assert-equal #:expect 72
+          #:got (config-value defaults 'which-key-max-chars)
+          #:name "a which-key row asks for at most 72 characters")
+        (assert-equal #:expect 12
+          #:got (config-value defaults 'which-key-max-rows)
+          #:name "the panel draws at most twelve choices")
+        (assert-equal #:expect 14
+          #:got (config-value defaults 'which-key-max-lines)
+          #:name "and at most fourteen lines")
+        (assert-equal #:expect 32
+          #:got (config-value defaults 'strip-title-max-chars)
+          #:name "a tab title is ellipsized at 32 characters")
+        (assert-equal #:expect "×"
+          #:got (config-value defaults 'strip-close-glyph)
+          #:name "the close mark draws the multiplication sign")
         (assert-equal #:expect 1800
           #:got (config-value defaults 'tab-unload-idle)
           #:name "a hidden tab idles for half an hour")

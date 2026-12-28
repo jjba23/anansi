@@ -784,7 +784,9 @@ answer is one of four things, and all four name the keymap so that a reader know
   "ESC")
 
 (define* (keymap-snapshot keymap #:key (mode 'normal) (leader %leader)
-                          (which-key #t) (which-key-delay 600))
+                          (which-key #t) (which-key-delay 600)
+                          (which-key-max-chars 72) (which-key-max-rows 12)
+                          (which-key-max-lines 14))
   "Return @var{keymap} as the compiled snapshot the host executes.
 
 The result is an alist with the six fields the key routing gives a snapshot, in a
@@ -801,9 +803,11 @@ fixed order so that it serialises the same way twice:
 - @code{passthrough}: the chords the page keeps, sorted;
 - @code{leader}: the one chord the core receives in every mode;
 - @code{which-key}: whether the host shows the keys under a half-typed prefix,
-  and how many milliseconds it waits before it shows them.  This is the config's
-  presentation row travelling with the grammar it presents; the host still owns
-  the prefix state, because it is the host that holds a key between two keystrokes.
+  how many milliseconds it waits before it shows them, and the three drawing
+  caps the window keeps (characters per row, rows, lines; ADR-098).  This is
+  the config's presentation row travelling with the grammar it presents; the
+  host still owns the prefix state, because it is the host that holds a key
+  between two keystrokes.
 
 The two lists are *vectors* and not lists, because this is the value that goes on
 the wire: an alist is a JSON object to `(json)'s encoder and a vector is a JSON
@@ -836,6 +840,17 @@ event arrives (`session-dispatch` refuses it by name).
     (refuse 'keymap-snapshot
             "which-key-delay is a whole number of milliseconds from 0 through 5000, not ~s"
             which-key-delay))
+  (for-each
+   (lambda (entry)
+     (unless (and (integer? (cadr entry))
+               (>= (cadr entry) (caddr entry))
+               (<= (cadr entry) (cadddr entry)))
+       (refuse 'keymap-snapshot
+               "~a is a whole number from ~a through ~a, not ~s"
+               (car entry) (caddr entry) (cadddr entry) (cadr entry))))
+   (list (list "which-key-max-chars" which-key-max-chars 8 200)
+         (list "which-key-max-rows" which-key-max-rows 1 64)
+         (list "which-key-max-lines" which-key-max-lines 1 64)))
   (let ((typing? (memq mode '(insert passthrough))))
     (list (cons "mode" (symbol->string mode))
           (cons "bindings"
@@ -850,4 +865,7 @@ event arrives (`session-dispatch` refuses it by name).
           (cons "leader" (key-sequence->string leader))
           (cons "which-key"
                 (list (cons "enabled" which-key)
-                      (cons "delay-ms" which-key-delay))))))
+                      (cons "delay-ms" which-key-delay)
+                      (cons "max-chars" which-key-max-chars)
+                      (cons "max-rows" which-key-max-rows)
+                      (cons "max-lines" which-key-max-lines))))))

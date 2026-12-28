@@ -45,6 +45,24 @@ the checkout are talking about one thing.
 => "0.22.0"
 ```
 
+## `apply-appearance!`
+
+Rewrite `registry`'s faces for the configured appearance and return it.
+
+`glass?` turns on the frosted glass: every surface face's hex background
+becomes an `rgba(...)` colour whose alpha is `opacity` percent, and the
+surface faces gain `:backdrop-blur` with `blur` pixels unless they
+already name one.  `accent` is a CSS colour that replaces the accent
+faces' foreground, or `#f` (or the empty string) to keep the defaults.  `interface` is
+`browser` or `emacs`; the Emacs interface draws its mode line inverse
+so the status row reads the way an Emacs user expects.
+
+This is a transformation of the faces the registry already holds, not a second
+palette: `defface` stays the only place a face is defined, and a mode that
+redefines a face after this runs still wins.  Every argument is checked by name,
+so a bad blur radius or opacity is a sentence rather than a stylesheet GTK drops
+half of.
+
 ## `argument-kind-prompt`
 
 Return the words that name `kind` to a user, without punctuation.
@@ -661,6 +679,24 @@ The rule is the XDG one, because the file is state:
 machine with neither variable answers `#f`, and the caller decides whether
 that is a run without persistence or a refusal.
 
+## `defface`
+
+Define `name` in `registry` and return the face.
+
+`documentation` is the paragraph `describe-face' prints.  `class` is the
+CSS class a renderer draws the face with, or `#f` for a face that is only a
+value.  `light` and `dark` are attribute alists, each entry one of
+`:foreground`, `:background`, `:weight`, `:slant`,
+`:underline`, `:padding`, `:box` and `:border-radius`.
+`:hover` is the one entry whose value is another alist of those attributes:
+what the element does while the pointer is over it, rendered as
+`.class:hover` right after the face's own rule (ADR-095).
+
+A name that is already in the registry is replaced, which is what makes a mode's
+redefinition a restyle rather than a second face with the same name.  A face
+whose attributes are not this vocabulary is refused by name, because a typo in a
+face is a colour nobody sees and a sentence nobody reads.
+
 ## `define-command`
 
 Register a command and return it.
@@ -702,6 +738,17 @@ on which of them was defined last.
   open-url
   #:interactive '(url))
 ```
+
+## `define-default-faces!`
+
+Define the chrome's default faces in `registry` and return it.
+
+The set is the chrome the window draws -- the window, the tab strip, the mode
+line, the echo area and the prompt -- plus a few values a mode will want
+(`link', `region', `warning', `success', `shadow').  The colours are the light
+and dark sets a person expects from a browser: readable text on a quiet
+background, one accent colour for the current tab and a URL, and a red that is
+red in both themes.
 
 ## `define-hook`
 
@@ -835,6 +882,14 @@ useful answer.
          Interactively it asks for URL (url); M-x reads the answer after the
          command's name.
 ```
+
+## `describe-face-text`
+
+Return `face` as the lines `describe-face' prints.
+
+The first line is the name, the second the documentation, then one line per
+theme and the class the renderer draws it with.  It is text and not a value
+because what a person reads is the point of the command.
 
 ## `describe-key`
 
@@ -1040,6 +1095,89 @@ them on the same line -- `tab-new example.org`, `switch-engine webkit`
 Choosing an argument-taking command by name alone refuses by name and says what
 to type, which is as far as this core can go without an argument prompt.  Choose
 a row and it runs the same `call-interactively` a key or `M-x` runs.
+
+## `face-attributes`
+
+Return `face`'s attributes for `theme`, which is `light' or `dark'.
+
+## `face-attributes?`
+
+Return `#t` when `attributes` is an alist this module can render.
+
+`attributes` is an alist of attribute names to values, each name one of the
+vocabulary `defface' knows, each value of the right shape, and no name twice.
+
+## `face-class`
+
+Return the CSS class `face` is drawn with, or `#f`.
+
+The class is the renderer's hook and not a colour: the native backend already
+carries `anansi-url', `anansi-tab-active' and the rest, and this is the
+name that connects a face to one of them.  A face with no class is a value a
+mode can name and `describe-face' can explain; nothing draws it until a renderer
+asks for it.
+
+## `face-dark`
+
+Return `face`'s attributes for the dark theme, as an alist.
+
+## `face-documentation`
+
+Return `face`'s documentation paragraph.
+
+## `face-light`
+
+Return `face`'s attributes for the light theme, as an alist.
+
+## `face-name`
+
+Return `face`'s name, the symbol `defface' registered it under.
+
+The name is the face's whole public identity: `describe-face' looks it up,
+`list-faces' prints it, and a mode that redefines it replaces the one that was
+there.
+
+## `face-names`
+
+Return the names of every face `registry` holds, in definition order.
+
+## `face-registry-add!`
+
+Put `face` into `registry` under its name and return `face`.
+
+A face already registered under that name is replaced in place, so a redefinition
+keeps the order `list-faces` prints and a mode's own face survives a
+rebuild.  This is the writer `defface` and `apply-appearance!` both
+use: there is one place a face enters a registry.
+
+## `face-registry-faces`
+
+Return every face `registry` holds, in the order they were defined.
+
+## `face-registry-ref`
+
+Return the face `registry` holds under `name`, or `#f`.
+
+## `face-registry?`
+
+Return `#t` when `value` is a face registry.
+
+## `face?`
+
+Return `#t` when `value` is a face.
+
+## `faces-css`
+
+Return `registry`'s faces as the stylesheet for `theme`.
+
+One rule per face that has a class and at least one attribute, in definition
+order, so the stylesheet is a value a test can compare and a diff a person can
+read.  A face whose attributes carry `:hover` states what its element does while
+the pointer is over it, and that rule -- `.class:hover { ... }` -- follows the
+face's own rule in the sheet, so the window installs one stylesheet and keeps no
+interaction rules of its own (ADR-095).  A face with no class is not in the
+sheet: nothing draws it yet, and a rule for a class no widget carries would be
+dead CSS.
 
 ## `find-active`
 
@@ -1590,6 +1728,14 @@ Return `#t` when `value` is a keymap.
 A keymap is what `make-keymap` returns and what `key-scheme` answers;
 nothing else in the core is one.
 
+## `list-faces-text`
+
+Return one line per face in `registry`: its name and its documentation.
+
+The line is what `list-faces' writes to the echo area, so it is one row per face
+and no wrapping: a face's documentation is a paragraph, and the row is its first
+sentence.
+
 ## `load-privacy-file`
 
 Return the privacy store in `path`, or an empty store when it cannot be read.
@@ -1636,6 +1782,15 @@ ORIGIN is canonicalised with `(anansi privacy)'s `url-origin', so a path never
 makes a second login.  USERNAME and SECRET are one non-empty line each; NAME is
 the backend's display name and defaults to `web/SCHEME/HOST[:PORT]/USERNAME`.  The secret
 is returned by `credential-secret' for the fill script and by nothing else.
+
+## `make-face-registry`
+
+Return an empty face registry.
+
+A registry is a value, not a global: `defface' writes into the one it is handed,
+so a test starts from an empty one and the session holds the one its chrome
+reads.  `define-default-faces!' is what fills a session's registry, and a mode
+that redefines a face replaces the row rather than adding a second one.
 
 ## `make-find-state`
 
@@ -1809,6 +1964,22 @@ when the backend has no richer value).  Either may raise `password-error' with a
 sentence that says why, which is how a locked store is reported.  A `#f' SAVE
 makes the backend read-only; the save command refuses it by name rather than
 pretending the secret was stored.
+
+## `make-policy`
+
+Return a policy bundle with the sections the caller compiled.
+
+`keys` is the six-field keymap snapshot `keymap.changed' already carries;
+`events` a vector of event names; `prompt` the open prompt's descriptor
+(a title, its input and the selected row's index) or `#f`; `intercept`
+and `content` are vectors, empty until a mode compiles a rule; `chrome`
+is the theme and both stylesheets; `capabilities` a vector of the names
+the enabled modes declared; and `downloads` the extension list the host
+refuses to open a finished download with, as `(unsafe-extensions . #(...))`.
+
+Every section is checked, and a section that is not wire-ready is refused by
+name: a bundle with a symbol or a procedure in it would fail where nobody can
+read the sentence.
 
 ## `make-privacy-store`
 
@@ -2527,6 +2698,109 @@ one sentence instead of opening an empty prompt.
 ```
 (permissions session)
 ```
+
+## `policy->alist`
+
+Return `policy` as the alist the JSON encoder writes.
+
+The version comes first, then the eight sections in the spec's order, so a dump
+of the same bundle is the same text twice.  Every value is already wire-ready;
+`make-policy' is what keeps that true.
+
+## `policy-capabilities`
+
+Return the capability names the bundle carries, as a vector of strings.
+
+## `policy-changed?`
+
+Return `#t` when `before` and `after` are different bundles.
+
+## `policy-chrome`
+
+Return the bundle's chrome section: the theme and both stylesheets.
+
+## `policy-content`
+
+Return the content scripts the bundle carries, as a vector.
+
+## `policy-declared-capabilities`
+
+Return the capabilities the enabled `modes` declared, as a sorted vector.
+
+The names are the platform's vocabulary (`network', `filesystem', `clipboard',
+...; the testing and CI chapter), carried as strings because the bundle is data the host reads
+and not Scheme it evaluates.
+
+## `policy-diff`
+
+Return the sections that differ between `before` and `after`.
+
+The result is a list of section names in the spec's order, empty when the two
+bundles are equal.  A section is compared with `equal?', because every section
+is plain data by construction; a change that compares equal is a change the
+encoder would write the same, and the host could not see it either.
+
+## `policy-downloads`
+
+Return the bundle's downloads section: the extensions the host never opens.
+
+The list is `(unsafe-extensions . #(...))`, compiled from `(anansi
+download)'.  It is the core's rule travelling to the host so the host needs no
+copy of its own (ADR-095).
+
+## `policy-events`
+
+Return the event names the bundle forwards, as a vector of strings.
+
+## `policy-forwarded-events`
+
+Return the event names the host forwards, as a sorted vector of strings.
+
+The result is the protocol's host-to-core set.  The enabled `modes`'
+`#:events' declarations are checked against it: a mode may only name an event
+the protocol forwards, because a name the host has no route for would be a
+promise this section cannot keep.  A declaration does not grow the set today --
+the ten are the whole forwarding vocabulary -- and it can never shrink it: a
+mode that quietly stopped a report would be a browser where another mode's hook
+never fires.
+
+## `policy-intercept`
+
+Return the intercept rules the bundle carries, as a vector.
+
+## `policy-keys`
+
+Return the keymap snapshot the bundle's keys section carries.
+
+## `policy-prompt`
+
+Return the open prompt's descriptor the bundle carries, or `#f`.
+
+## `policy-report`
+
+Return `policy` as one line per section, for the echo area.
+
+It is the readable half of `--dump-policy': the same sections the host would
+execute, with counts where the full value would be thousands of characters
+(the stylesheets), so a person can see what a reload or a mode changed without
+the whole bundle scrolling past.  The script `scripts/policy-bundle.scm' prints
+the JSON for a reader who wants all of it.
+
+## `policy-section`
+
+Return `policy`'s section `name`, which is one of `policy-sections'.
+
+## `policy-sections`
+
+Return the bundle's section names, in the order a dump prints them.
+
+## `policy-version`
+
+Return the policy bundle's version: a whole number, 1 today.
+
+## `policy?`
+
+Return `#t` when `value` is a compiled policy bundle.
 
 ## `privacy-file-version`
 
@@ -4061,5 +4335,6 @@ accessors and a few macros the docs gate's rules do not require one
 from).  They are listed so the reference is complete and the gap is
 visible: `dokgen check' reports the same names.
 
+- `face-themes`
 - `proxy-kinds`
 - `ui-preset?`

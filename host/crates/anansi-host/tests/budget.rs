@@ -112,12 +112,11 @@ impl Drop for TemporaryDirectory {
 }
 
 /// The scenarios the baseline below names, one per extractor in the gate.
-const SCENARIOS: [(&str, f64); 7] = [
+const SCENARIOS: [(&str, f64); 6] = [
     ("startup.host_listening_ms", 100.0),
     ("startup.launcher_to_core_ms", 100.0),
     ("ipc_round_trip.p95_ms", 100.0),
     ("prompt_rank.p95_ms", 100.0),
-    ("prompt_rank_handler.p95_ms", 100.0),
     ("present.native.p95_ms", 100.0),
     ("present.texture.p95_ms", 100.0),
 ];
@@ -203,7 +202,6 @@ fn artifact(scale: f64) -> String {
         "{{\"startup\":{{\"host_listening_ms\":{value},\"launcher_to_core_ms\":{value}}},\
           \"ipc_round_trip\":{{\"p95_ms\":{value}}},\
           \"prompt_rank\":{{\"histogram\":{{\"p95_ms\":{value}}}}},\
-          \"prompt_rank_handler\":{{\"histogram\":{{\"p95_ms\":{value}}}}},\
           \"present\":[{{\"backend\":\"native\",\"histogram\":{{\"p95_ms\":{value}}}}},\
                        {{\"backend\":\"texture\",\"histogram\":{{\"p95_ms\":{value}}}}}],\
           \"gaps\":{{\"unmeasured\":[]}}}}"

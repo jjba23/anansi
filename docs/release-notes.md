@@ -1,3 +1,74 @@
+# v1.1.23 -- the host's remaining tables are the core's, and the face vocabulary is public
+
+This is `v1.1.23`.  It closes [#51](https://github.com/jjba23/anansi/issues/51),
+the queue ADR-095 left: the which-key panel's caps and the tab strip's drawing
+constants are core config rows carried to the window as data, `prompt.rank` is
+retired from the wire, the download-naming question is settled in its own ADR,
+and the face and policy vocabularies join `(anansi api)`.
+
+## The panel's caps and the strip's constants are the core's (ADR-098)
+
+- `(config key-specs)` gains `which-key-max-chars` (8–200, default 72),
+  `which-key-max-rows` (1–64, default 12), `which-key-max-lines` (1–64,
+  default 14), `strip-title-max-chars` (8–200, default 32) and
+  `strip-close-glyph` (a string, default `×`; empty draws no mark).
+- `keymap-snapshot` carries the three which-key caps in its `which-key` object
+  (`max-chars`, `max-rows`, `max-lines`) and refuses a value outside the rows'
+  bounds; `session-keymap-snapshot` reads them from the config, so a reload
+  republishes the map when a cap changes.  The host's `WhichKeySettings` decodes
+  and validates the same fields, the browser carries them on the `WhichKey`
+  panel and the window's label wraps and caps itself from the panel; the Rust
+  constants `WHICH_KEY_MAX_CHARS`, `WHICH_KEY_MAX_ROWS` and `WHICH_KEY_MAX_LINES`
+  are gone.
+- `chrome.layout` carries `strip-title-max-chars` and `strip-close-glyph`;
+  `ChromeLayout` defaults them for a state from before the fields and the native
+  window sets the label's ellipsize width and the close glyph's text from it;
+  `TAB_TITLE_MAX_CHARS` and `TAB_CLOSE_GLYPH` are gone, leaving only the
+  documented fallbacks for a pre-field state.
+- Both additions are optional within the protocol's version 1 and the window
+  state's version 1, so an older peer keeps working with the documented defaults;
+  `protocol/schema.json`, `protocol/fixtures/keys-emacs.json` and
+  `protocol/fixtures/window-state.jsonl` move with them, and the port contract's
+  tables name the new fields.
+
+## `prompt.rank` is retired (ADR-098)
+
+The host's fuzzy scorer answered a method the core's prompt never called and
+whose matcher was not the core's orderless one.  `prompt.rank` is removed from
+`protocol/schema.json`, `anansi_ipc::Method`/`METHODS`, the host's dispatch and
+its tests and fixture corpus; the host's `rank` module is deleted and the
+`prompt.rank` handler row leaves the benchmark and the budget baseline.  The
+`anansi-prompt-rank` crate stays as the host's internal, benchmarked scorer for a
+future index path, with no wire method.  A prompt ranks in Scheme over the rows
+its sources answer; a source larger than one line belongs to the host index
+(`tree.search`).
+
+## A download's name and directory stay the host's (ADR-099)
+
+The download-naming question #51 left open is settled without a new round trip:
+the engine's destination callback is synchronous, so asking the core while the
+bytes are pending would block the engine thread on the IPC pipe; the safe-name
+rewrite is a filesystem rule; and the user-facing table (the unsafe-extension
+list) is already the core's in the policy bundle's `downloads` section.  The
+host keeps the name and directory, and ADR-095's update records the reason.
+
+## The face and policy vocabularies join `(anansi api)` (ADR-100)
+
+`(anansi api)` re-exports every export of `(anansi face)` (the face registry,
+`defface`, `apply-appearance!`, `faces-css`, `describe-face-text` and the rest)
+and of `(anansi policy)` (the bundle constructor, readers, `policy->alist`,
+`policy-diff`, `policy-changed?` and `policy-report`), so a mode imports the one
+documented module to restyle the chrome or inspect compiled policy.  The
+Veritas API spec pins the enlarged list and `docs/api.md` is regenerated; the
+manual's face example imports `(anansi api)`.
+
+## What is still not here
+
+#44, a distribution-repository package beyond Guix and Nix, is still open.  The
+macOS crate still refuses its twelve framework services (M10), the Chromium
+conformance job still waits on its runner image (#28), and the film in
+`resources/` is still `v1.1.17`'s.
+
 # v1.1.22 -- a checkout installs itself, and the icon is an icon
 
 This is `v1.1.22`.  The packaging got the install path it was missing: a

@@ -144,6 +144,9 @@ fn the_cores_fixture_decodes_into_the_six_fields() {
     assert_eq!(snapshot.leader, "ESC");
     assert_eq!(snapshot.which_key, WhichKeySettings::default());
     assert_eq!(snapshot.which_key.delay_ms, 600);
+    assert_eq!(snapshot.which_key.max_chars, 72);
+    assert_eq!(snapshot.which_key.max_rows, 12);
+    assert_eq!(snapshot.which_key.max_lines, 14);
     assert_eq!(snapshot.engine_mode(), EngineMode::Normal);
 }
 
@@ -200,6 +203,60 @@ fn a_which_key_delay_longer_than_the_core_allows_is_refused() {
     );
     snapshot.which_key.delay_ms = 5000;
     assert!(snapshot.check().is_ok(), "the bound itself is allowed");
+}
+
+#[test]
+fn a_which_key_cap_outside_its_core_row_is_refused() {
+    let mut snapshot = checked_fixture();
+    snapshot.which_key.max_chars = 7;
+    assert_eq!(
+        snapshot.check(),
+        Err(SnapshotError::BadWhichKeyLimit {
+            field: "max-chars",
+            value: 7,
+            minimum: 8,
+            maximum: 200,
+        }),
+        "the host does not draw a row cap the core's row refuses"
+    );
+    snapshot.which_key.max_chars = 8;
+    snapshot.which_key.max_rows = 0;
+    assert_eq!(
+        snapshot.check(),
+        Err(SnapshotError::BadWhichKeyLimit {
+            field: "max-rows",
+            value: 0,
+            minimum: 1,
+            maximum: 64,
+        })
+    );
+    snapshot.which_key.max_rows = 12;
+    snapshot.which_key.max_lines = 65;
+    assert_eq!(
+        snapshot.check(),
+        Err(SnapshotError::BadWhichKeyLimit {
+            field: "max-lines",
+            value: 65,
+            minimum: 1,
+            maximum: 64,
+        })
+    );
+    snapshot.which_key.max_lines = 64;
+    assert!(
+        snapshot.check().is_ok(),
+        "the bounds themselves are allowed"
+    );
+}
+
+#[test]
+fn a_snapshot_carries_the_which_key_drawing_caps() {
+    let snapshot = Snapshot::from_json(
+        r#"{"mode":"normal","bindings":{},"prefixes":[],"passthrough":[],"leader":"ESC","which-key":{"enabled":true,"delay-ms":100,"max-chars":40,"max-rows":3,"max-lines":5}}"#,
+    )
+    .expect("a snapshot with explicit caps decodes");
+    assert_eq!(snapshot.which_key.max_chars, 40);
+    assert_eq!(snapshot.which_key.max_rows, 3);
+    assert_eq!(snapshot.which_key.max_lines, 5);
 }
 
 #[test]

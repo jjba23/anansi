@@ -96,7 +96,7 @@ anansi                launcher: paths, env, engine probe, restart policy
 │   ├── anansi-input      the compiled keymap router, chord snapshots
 │   ├── anansi-store      the derived SQLite index
 │   ├── anansi-jobs       spawns and supervises the job children
-│   ├── anansi-prompt-rank           the fuzzy scorer, top-N
+│   ├── anansi-prompt-rank           the fuzzy scorer, top-N (internal, not on the wire; ADR-098)
 │   ├── anansi-guile-safe            the audited libguile boundary
 │   └── anansi-platform, anansi-platform-linux   the Platform trait and the
 │                        Linux tier (the macOS and Windows crates are
@@ -201,11 +201,11 @@ events carried), because the core sent no chrome rows then.  M1-09's `tab.strip`
 M2-01's `prompt`/`prompt.close` and M3-06's `chrome.rows` now carry core-owned
 chrome state (the tab strip, the prompt and the echo area); the rest moves to
 the core with the chrome message that arrives beside modes (M1/M3).  The renderer does not change when it does: the state is the same shape
-either way.  Prompt **ranking** is not chrome state: a source too large to scan
-in Scheme sends up to 4,096 inline rows through `prompt.rank`, and the host
-returns ordered ids and scores that the core turns back into its own rows
-(M2-02); the line is the final byte bound, and a larger source belongs to the
-host index (M4-03).
+either way.  Prompt **ranking** is the core's: the prompt ranks over the rows its sources
+answer with `(anansi orderless)`, and a source larger than one line belongs to
+the host index (`tree.search`, M4-03).  The `prompt.rank` wire method is
+retired (ADR-098); the host's scorer crate remains an internal, benchmarked
+library and not a request.
 
 Chrome is not a toolkit.  It is a declarative tree from the core: rows of
 text and spans, mode lines, echo area, prompt list, hint badges, and the tab

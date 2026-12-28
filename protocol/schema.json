@@ -164,7 +164,7 @@
     "methodName": {
       "description": "Every method a request may name. The list is closed on purpose: an unknown method is answered with error kind \"unknown-method\", never guessed at or ignored, and a new method arrives by editing this enum and the $defs.methods table together in the same commit. A test asserts that the enum and the table agree with each other and with anansi_ipc::METHODS, so the three cannot drift.",
       "type": "string",
-      "enum": ["view.create", "view.command", "view.destroy", "prompt.rank", "tree.subtree", "tree.siblings", "tree.search", "tree.rebuild", "job.start", "job.cancel", "download.cancel", "download.open", "download.reveal", "policy.set", "quit"]
+      "enum": ["view.create", "view.command", "view.destroy", "tree.subtree", "tree.siblings", "tree.search", "tree.rebuild", "job.start", "job.cancel", "download.cancel", "download.open", "download.reveal", "policy.set", "quit"]
     },
     "eventName": {
       "description": "Every event in the protocol, in either direction. Like the method list, it is closed: an event name outside it is a malformed message, because a peer that has to ignore unknown events would never notice that the other side forgot to send a known one. Each event's direction is part of its declaration in $defs.events: the host reports view.load-changed, view.title-changed, view.url-changed, view.crashed, view.find-changed, a routed command, prompt input, a page's request for a new tab, a secondary click that asks for the context menu, a click on the tab strip, a supervised job's progress and end and a download's progress and end to the core, and the core tells the host where a view is, whether it has focus, which compiled keymap to route with, what its mode line, tab strip, prompt and echo area show, and what a reload or a mode changed through view.show, view.focus, keymap.changed, faces.changed, chrome.mode-line, chrome.rows, view.hide, view.suspend, view.resume, tab.strip, prompt and prompt.close (README.md, the IPC). The core also states what its trees gained through tree.append, so the host can write the derived index (host.md, the IPC; M4-03). The view reports, the job and download progress, the layout, the keymap, the mode line and the tab strip are coalescible because only the newest value is meaningful; command, prompt.input, tab.click, view.permission-request, view.permission-decision, job.finished, download.finished and tree.append are reliable, because a dropped keystroke is a command or character the user gave, a dropped tab click is a switch the person asked for, a dropped permission request or decision leaves a page waiting on a callback nobody answers, a dropped job or download end leaves a row that never goes away, and a dropped node is history the index never had. Fifteen travel host to core and fifteen core to host. A test asserts that this enum, the keys of $defs.events and anansi_ipc::EVENTS agree.",
@@ -285,17 +285,6 @@
           "then": {
             "properties": {
               "params": { "$ref": "#/$defs/methods/view.destroy/params" }
-            }
-          }
-        },
-        {
-          "if": {
-            "required": ["method"],
-            "properties": { "method": { "const": "prompt.rank" } }
-          },
-          "then": {
-            "properties": {
-              "params": { "$ref": "#/$defs/methods/prompt.rank/params" }
             }
           }
         },
@@ -807,78 +796,6 @@
           "description": "Empty. The view is gone or was already gone; there is nothing to report."
         }
       },
-      "prompt.rank": {
-        "description": "Rank prompt rows for a query and answer the best ones. The core owns prompt sources, actions and previews; this method only scores the rows the request carries, so the host never invents a row or remembers one between calls. A row matches when the query's characters appear in order in its title or detail (ASCII case-insensitive), and the hittir scorer rewards word starts, consecutive runs and shorter text. Rows are ranked by score, then by input order, and the answer is the first limit of them. An empty query is not a filter: it returns the first limit rows in input order. Coalescible work belongs to the sender: a caller that debounces sends only the query it still wants scored. The request is bounded by the one-mebibyte line and by the explicit row and limit bounds; this inline path is capped at 4,096 rows, and a larger source belongs to the host index (M4-03) rather than one line (M2-02). The row count is not a byte promise: the line remains the final bound. The ranker itself is measured at 100,000 rows in the host benchmark.",
-        "params": {
-          "type": "object",
-          "required": ["query", "limit", "rows"],
-          "properties": {
-            "query": {
-              "type": "string",
-              "maxLength": 4096,
-              "description": "The text the user has typed. An empty string matches every row equally."
-            },
-            "limit": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 1000,
-              "description": "The most rows the answer may contain; the core's prompt limit is normally much smaller."
-            },
-            "rows": {
-              "type": "array",
-              "maxItems": 4096,
-              "description": "The candidates the core's inline source offers, at most 4,096 of them. Their ids must be unique, because a prompt row's id is its identity across a refresh and a mark; the one-mebibyte line remains the final bound on their text, so a heavily detailed 4,096-row request can still be refused. A larger source belongs to the host index (M4-03).",
-              "items": {
-                "type": "object",
-                "required": ["id", "title"],
-                "properties": {
-                  "id": {
-                    "type": "string",
-                    "minLength": 1,
-                    "description": "The row's identity in the core's prompt."
-                  },
-                  "title": {
-                    "type": "string",
-                    "description": "The row's primary text; it may be empty when the row is matched by its detail."
-                  },
-                  "detail": {
-                    "type": "string",
-                    "description": "The row's secondary text, when it has one."
-                  }
-                }
-              }
-            }
-          },
-          "description": "The query, the top-N limit and the candidate rows."
-        },
-        "result": {
-          "type": "object",
-          "required": ["rows"],
-          "properties": {
-            "rows": {
-              "type": "array",
-              "maxItems": 1000,
-              "description": "The best rows in ranking order, at most limit of them. Each carries only the id the core already knows and the score, never a second copy of the row's text.",
-              "items": {
-                "type": "object",
-                "required": ["id", "score"],
-                "properties": {
-                  "id": {
-                    "type": "string",
-                    "minLength": 1,
-                    "description": "The id of a row the request carried."
-                  },
-                  "score": {
-                    "type": "integer",
-                    "description": "The row's hittir score; higher is better, and the values are comparable only within one answer."
-                  }
-                }
-              }
-            }
-          },
-          "description": "The ranked rows, best first."
-        }
-      },
       "tree.subtree": {
         "description": "Ask the derived index for the subtree under one visit, in pre-order: the node, then each child's whole subtree, children in the order the index keeps them (when each was visited, with the node id breaking a tie). It is one query with one vector answer, not a message per node, because that is the whole reason the index exists beside a tree the core already holds (host.md, the IPC). The index is derived, so a node it does not have is an empty answer and not an error: the core's tree is the truth and the host's copy may be one append behind it, and a prompt that asked about a node the buffer has already left should show nothing rather than fail. depth bounds the walk below the root -- 0 is the node alone, 1 its children too, absent the whole subtree -- so a caller that wants one level does not pay for the branch. This build answers the visit tree; a bookmark or an outline question is capability-missing with the tree's own sentence in the reason, because those nodes are not keyed by one integer id (M4-03).",
         "params": {
@@ -942,7 +859,7 @@
         }
       },
       "tree.search": {
-        "description": "Search one tree's titles and URLs for what a person typed, best match first, and answer the rows a prompt draws. This is the question prompt.rank's inline path cannot answer: a source larger than one line belongs to the host index rather than to a request that carries its rows (host.md, the IPC; M2-02, M4-03). The index searches with SQLite's FTS5 over the titles and the addresses, so a page is found by either; every word of the query is a prefix match and all of them must match, which is what makes a history prompt feel like typing. The order is the match's rank first -- the score, where a bigger number is a better match, comparable only within one answer as prompt.rank's are -- and then how often the page was visited and when, so two rebuilds of one file answer in one order and a search can be compared with itself. An empty query, or one with nothing in it to look for, is not a search: it answers no rows rather than every row. This build answers the visit tree; a bookmark or an outline question is capability-missing, naming the tree (M4-03).",
+        "description": "Search one tree's titles and URLs for what a person typed, best match first, and answer the rows a prompt draws. This is the host index's question: a source larger than one line belongs to the index rather than to one message that carries its rows (host.md, the IPC; M4-03). The index searches with SQLite's FTS5 over the titles and the addresses, so a page is found by either; every word of the query is a prefix match and all of them must match, which is what makes a history prompt feel like typing. The order is the match's rank first -- the score, where a bigger number is a better match, comparable only within one answer -- and then how often the page was visited and when, so two rebuilds of one file answer in one order and a search can be compared with itself. An empty query, or one with nothing in it to look for, is not a search: it answers no rows rather than every row. This build answers the visit tree; a bookmark or an outline question is capability-missing, naming the tree (M4-03).",
         "params": {
           "type": "object",
           "required": ["tree", "query", "limit"],
@@ -981,7 +898,7 @@
                   },
                   "score": {
                     "type": "number",
-                    "description": "The match's strength: the negated FTS5 bm25 rank, so a bigger number is a better match. The values are comparable only within one answer, exactly like prompt.rank's integer scores."
+                    "description": "The match's strength: the negated FTS5 bm25 rank, so a bigger number is a better match. The values are comparable only within one answer."
                   },
                   "title": {
                     "type": "string",
@@ -1325,7 +1242,7 @@
         }
       },
       "keymap.changed": {
-        "description": "The core compiled a keymap and the host must route with it. The payload is the snapshot's six fields at the top level -- mode, bindings, prefixes, passthrough, leader and which-key -- and the host replaces its router wholesale, because a prefix half-typed against the old grammar has no meaning in the new one. The optional which-key object carries the config's presentation rows: whether the host shows the keys under a pending prefix, and how many milliseconds it waits. Coalescible: only the newest compiled map is worth routing with, so an undelivered older one may be dropped. Sent once when the session starts and again whenever the grammar or a which-key row changes.",
+        "description": "The core compiled a keymap and the host must route with it. The payload is the snapshot's six fields at the top level -- mode, bindings, prefixes, passthrough, leader and which-key -- and the host replaces its router wholesale, because a prefix half-typed against the old grammar has no meaning in the new one. The optional which-key object carries the config's presentation rows and drawing caps: whether the host shows the keys under a pending prefix, how many milliseconds it waits, and the most characters per row, rows and lines the window draws the panel within (ADR-098). Coalescible: only the newest compiled map is worth routing with, so an undelivered older one may be dropped. Sent once when the session starts and again whenever the grammar or a which-key row changes.",
         "direction": "core-to-host",
         "coalescible": true,
         "type": "object",
@@ -1359,10 +1276,13 @@
           },
           "which-key": {
             "type": "object",
-            "description": "Whether the host shows the keys under a pending prefix, and after what pause. Optional for a core from before which-key; the host then uses its default, on after 600 milliseconds.",
+            "description": "Whether the host shows the keys under a pending prefix, after what pause, and the three drawing caps the window keeps the panel within (ADR-098). Every field is optional for a core from before it; the host then uses its defaults: on, 600 milliseconds, 72 characters, 12 rows and 14 lines.",
             "properties": {
               "enabled": { "type": "boolean" },
-              "delay-ms": { "type": "integer", "minimum": 0, "maximum": 5000 }
+              "delay-ms": { "type": "integer", "minimum": 0, "maximum": 5000 },
+              "max-chars": { "type": "integer", "minimum": 8, "maximum": 200 },
+              "max-rows": { "type": "integer", "minimum": 1, "maximum": 64 },
+              "max-lines": { "type": "integer", "minimum": 1, "maximum": 64 }
             }
           }
         }
@@ -1406,7 +1326,7 @@
         }
       },
       "chrome.layout": {
-        "description": "The core published the chrome's layout: the interface the config row chose (browser or emacs) and where the tab strip goes, with its width in columns. The window draws the arrangement the core states and decides none of it: the browser interface keeps the horizontal strip above the page, the Emacs interface hides the strip unless the file names a strip row, and a vertical strip is drawn beside the page at the configured width. Coalescible: only the newest layout is worth drawing, so an undelivered older one may be dropped. Sent once when the session starts, after faces.changed, and again when a reload changes the interface or a strip row.",
+        "description": "The core published the chrome's layout: the interface the config row chose (browser or emacs) and where the tab strip goes, with its width in columns and its two drawing constants (the title's truncation width and the close mark's glyph; ADR-098). The window draws the arrangement the core states and decides none of it: the browser interface keeps the horizontal strip above the page, the Emacs interface hides the strip unless the file names a strip row, and a vertical strip is drawn beside the page at the configured width. Coalescible: only the newest layout is worth drawing, so an undelivered older one may be dropped. Sent once when the session starts, after faces.changed, and again when a reload changes the interface or a strip row.",
         "direction": "core-to-host",
         "coalescible": true,
         "type": "object",
@@ -1428,6 +1348,16 @@
             "minimum": 10,
             "maximum": 60,
             "description": "The vertical strip's width in columns."
+          },
+          "strip-title-max-chars": {
+            "type": "integer",
+            "minimum": 8,
+            "maximum": 200,
+            "description": "The most characters a tab title asks for before it is ellipsized (ADR-098). Optional for a core before the field; the host then uses 32."
+          },
+          "strip-close-glyph": {
+            "type": "string",
+            "description": "The glyph the tab's close mark draws (ADR-098). Optional for a core before the field; the host then uses the multiplication sign."
           }
         }
       },

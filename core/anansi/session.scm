@@ -855,12 +855,16 @@ apart: both ask this one place."
 (define (layout-message-for config)
   "Return the `chrome.layout' message CONFIG describes.
 
-It carries the interface and where the tab strip goes: the host draws the
-arrangement it names and decides none of it."
+It carries the interface, where the tab strip goes, its width in columns and
+the strip's two drawing constants (the title's truncation width and the close
+mark's glyph; ADR-098): the host draws the arrangement it names and decides
+none of it."
   (list (cons "event" "chrome.layout")
         (cons "interface" (symbol->string (config-value config 'interface)))
         (cons "strip-position" (symbol->string (session-strip-position config)))
-        (cons "strip-width" (config-value config 'strip-width))))
+        (cons "strip-width" (config-value config 'strip-width))
+        (cons "strip-title-max-chars" (config-value config 'strip-title-max-chars))
+        (cons "strip-close-glyph" (config-value config 'strip-close-glyph))))
 
 ;; The faces a session starts with for CONFIG: the chrome's default faces with
 ;; the configured frosted glass, opacity, blur, accent and interface applied.
@@ -1201,6 +1205,9 @@ Answers the policy-bundle sections the change touched, as a list of symbols
          (previous-scheme (%session-key-scheme session))
          (previous-which-key (config-value previous 'which-key))
          (previous-which-key-delay (config-value previous 'which-key-delay))
+         (previous-which-key-max-chars (config-value previous 'which-key-max-chars))
+         (previous-which-key-max-rows (config-value previous 'which-key-max-rows))
+         (previous-which-key-max-lines (config-value previous 'which-key-max-lines))
          (previous-theme (%session-theme session))
          (previous-interface (config-value previous 'interface))
          (previous-appearance
@@ -1209,6 +1216,9 @@ Answers the policy-bundle sections the change touched, as a list of symbols
          (scheme (config-value config 'key-scheme))
          (which-key (config-value config 'which-key))
          (which-key-delay (config-value config 'which-key-delay))
+         (which-key-max-chars (config-value config 'which-key-max-chars))
+         (which-key-max-rows (config-value config 'which-key-max-rows))
+         (which-key-max-lines (config-value config 'which-key-max-lines))
          (idle (config-value config 'tab-unload-idle))
          (policy (config-value config 'open-new-tab-policy))
          (split (config-value config 'split-buffer))
@@ -1240,7 +1250,10 @@ Answers the policy-bundle sections the change touched, as a list of symbols
     (append
      (if (and (eq? previous-scheme scheme)
            (eq? previous-which-key which-key)
-           (= previous-which-key-delay which-key-delay))
+           (= previous-which-key-delay which-key-delay)
+           (= previous-which-key-max-chars which-key-max-chars)
+           (= previous-which-key-max-rows which-key-max-rows)
+           (= previous-which-key-max-lines which-key-max-lines))
        '()
        '(keys))
      (if (and (eq? previous-theme theme)
@@ -7050,15 +7063,19 @@ them.  The rows are left in the echo area and returned."
 It is the six-field value the key routing makes the host's routing contract, built
 from the composed keymap of the focused buffer in normal mode, or the empty map of
 an insert or passthrough page, with the session's engine mode in `mode'.  The
-`which-key' object carries the config's two presentation rows, so a reload
-republishes the map when either changes.  `main' sends it once after the handshake,
-and `session-publish-keymap!' sends it again when a mode, the engine mode, the
-focus or the presentation changes it."
+`which-key' object carries the config's presentation rows and drawing caps
+(enabled, delay, max characters, max rows, max lines; ADR-098), so a reload
+republishes the map when any of them changes.  `main' sends it once after the
+handshake, and `session-publish-keymap!' sends it again when a mode, the engine
+mode, the focus or the presentation changes it."
   (let ((config (%session-config session)))
     (keymap-snapshot (session-keymap session)
                      #:mode (%session-key-mode session)
                      #:which-key (config-value config 'which-key)
-                     #:which-key-delay (config-value config 'which-key-delay))))
+                     #:which-key-delay (config-value config 'which-key-delay)
+                     #:which-key-max-chars (config-value config 'which-key-max-chars)
+                     #:which-key-max-rows (config-value config 'which-key-max-rows)
+                     #:which-key-max-lines (config-value config 'which-key-max-lines))))
 
 ;; The compiled snapshot the session last had, which is the one the host was
 ;; sent or would have been sent with no host.  `make-session' seeds the cache

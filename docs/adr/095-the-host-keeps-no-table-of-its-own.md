@@ -102,6 +102,28 @@ strip's drawing constants, the download's file name and directory (which would
 need the host to ask the core as a download begins), and the prompt's ranking on
 a source too large for Scheme (the `prompt.rank` method the core does not call).
 
+## Update (v1.1.23): #51 settles the list
+
+ADR-098 moves the which-key panel's caps (`which-key-max-chars`,
+`which-key-max-rows`, `which-key-max-lines`) and the tab strip's drawing
+constants (`strip-title-max-chars`, `strip-close-glyph`) into the core's config
+rows and carries them on `keymap.changed` and `chrome.layout`; it also retires
+`prompt.rank` from the wire, because the core's prompt ranks with orderless in
+Scheme.  ADR-099 settles the download-naming question: the name and directory
+stay the host's, because the engine's destination callback is synchronous and a
+core round trip in front of a streaming file would block it; the user-facing
+table (the unsafe-extension list) is already the core's in the bundle's
+`downloads` section.  ADR-100 opens the face and policy vocabularies on
+`(anansi api)`.
+
+So the host's list now reads: what the frame loop cannot ask about, what is a
+platform or engine fact (including a download's safe name and directory,
+ADR-099), what is transport, and what is a build limit or pre-bundle default
+(a schema's `maxItems`, the mode-line's character cap, the which-key panel's
+inset, the pre-bundle extension list).  The which-key panel's caps, the tab
+strip's truncation width and close glyph, and `prompt.rank` are no longer on
+that list.
+
 ## Alternatives
 
 - **A `chrome.interaction` section of the policy bundle.**  It would have moved

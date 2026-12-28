@@ -127,6 +127,34 @@ config module is what interprets these values; a row only states them."
     #:maximum 5000
     #:documentation
     "Milliseconds a prefix waits before which-key shows its keys, from 0 through 5000.")
+   ;; The which-key panel's three drawing caps (ADR-098).  They are the core's
+   ;; presentation of the grammar: `keymap-snapshot' carries them to the host
+   ;; and the window draws within them, so a mode or a theme can widen the
+   ;; panel without a rebuild.
+   (make-key-spec
+    #:name 'which-key-max-chars
+    #:type 'integer
+    #:default 72
+    #:minimum 8
+    #:maximum 200
+    #:documentation
+    "The most characters a which-key row may ask for before it wraps, from 8 through 200.")
+   (make-key-spec
+    #:name 'which-key-max-rows
+    #:type 'integer
+    #:default 12
+    #:minimum 1
+    #:maximum 64
+    #:documentation
+    "The most choices the which-key panel draws before it counts the rest, from 1 through 64.")
+   (make-key-spec
+    #:name 'which-key-max-lines
+    #:type 'integer
+    #:default 14
+    #:minimum 1
+    #:maximum 64
+    #:documentation
+    "The most lines the which-key panel may draw, wrapped rows included, from 1 through 64.")
    (make-key-spec
     #:name 'tab-unload-idle
     #:type 'duration
@@ -178,6 +206,24 @@ config module is what interprets these values; a row only states them."
     #:maximum 60
     #:documentation
     "The vertical strip's width in columns, from 10 through 60.")
+   ;; The tab strip's drawing constants (ADR-098): the title's truncation
+   ;; width and the close mark's glyph.  The core compiles both into
+   ;; `chrome.layout' so a mode or a theme names them rather than a Rust
+   ;; constant in the window.
+   (make-key-spec
+    #:name 'strip-title-max-chars
+    #:type 'integer
+    #:default 32
+    #:minimum 8
+    #:maximum 200
+    #:documentation
+    "The most characters a tab title asks for before it is ellipsized, from 8 through 200.")
+   (make-key-spec
+    #:name 'strip-close-glyph
+    #:type 'string
+    #:default "×"
+    #:documentation
+    "The glyph the tab close mark draws; the empty string draws no mark.")
    (make-key-spec
     #:name 'theme
     #:type 'closed-set

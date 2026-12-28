@@ -142,12 +142,14 @@ const TAB_CRASHED: &str = "anansi-tab-crashed";
 /// same would be telling a person the two are one thing.
 const TAB_CLOSE: &str = "anansi-tab-close";
 
-/// What the close mark says.
+/// What the close mark says when the core's layout has not named one.
 ///
 /// A multiplication sign and not a letter: it is the mark every tab strip on the
 /// desktop uses, and its accessible name is the thing a reader hears ("Close
 /// Documentation"), so the glyph is decoration and the sentence is the meaning.
-const TAB_CLOSE_GLYPH: &str = "\u{00D7}";
+/// The core's `chrome.layout` carries the glyph a mode or a theme chose
+/// (ADR-098); this is only the fallback for a state from before that field.
+const DEFAULT_TAB_CLOSE_GLYPH: &str = "\u{00D7}";
 
 /// The CSS class every prompt row carries.
 const PROMPT_ROW: &str = "anansi-prompt-row";
@@ -187,28 +189,6 @@ const ECHO_ERROR: &str = "anansi-error";
 /// The CSS class the which-key panel carries.
 const WHICH_KEY: &str = "anansi-which-key";
 
-/// The most characters a which-key row may ask for before it wraps.
-///
-/// A command name can be long, and an overlay child is otherwise given its full
-/// natural width.  Capping the request makes the label wrap inside the page
-/// instead of drawing one clipped line across it.
-const WHICH_KEY_MAX_CHARS: i32 = 72;
-
-/// The most choices the which-key panel draws before it says how many it left
-/// out.
-///
-/// A user keymap can put many commands under one prefix.  The cap keeps the
-/// overlay from covering most of the page; the footer says there is more, and
-/// the keys still work without being listed.
-const WHICH_KEY_MAX_ROWS: usize = 12;
-
-/// The most lines the which-key panel may draw, wrapped rows included.
-///
-/// A few very long command names can turn twelve rows into many more lines, so
-/// the row cap alone is not a height bound.  Past this many lines the label
-/// ellipsizes, which keeps the overlay to about a third of the page.
-const WHICH_KEY_MAX_LINES: i32 = 14;
-
 /// The space between the which-key panel and the focused pane's edge, in points.
 ///
 /// The window's placement arithmetic uses the same inset, so the panel sits at
@@ -228,12 +208,15 @@ pub(crate) const WHICH_KEY_INSET: i32 = 12;
 /// accessible name (`describe_mode_line`), so a reader hears the whole URL.
 const MODE_SPAN_MAX_CHARS: i32 = 120;
 
-/// The most characters a tab's label asks the strip for before it ellipsizes.
+/// The most characters a tab's label asks the strip for when the core's layout
+/// has not named a width.
 ///
 /// A page title is arbitrary text from the page; the strip must not let one
-/// grow the window (see [`MODE_SPAN_MAX_CHARS`]).  The full title remains the
+/// grow the window (see [`MODE_SPAN_MAX_CHARS`]).  The core's `chrome.layout`
+/// carries the width a mode or a theme chose (ADR-098); this is only the
+/// fallback for a state from before that field.  The full title remains the
 /// tab's accessible name.
-const TAB_TITLE_MAX_CHARS: i32 = 32;
+const DEFAULT_TAB_TITLE_MAX_CHARS: i32 = 32;
 
 /// The CSS class the mode line's box carries.
 const MODE_LINE: &str = "anansi-mode-line";
@@ -274,7 +257,8 @@ fn connect_outside_click(widget: &impl IsA<gtk::Widget>, clicked: &PromptClick) 
 /// label's, and needs the toolkit to allocate a width.
 fn which_key_text(which: &WhichKey) -> String {
     let mut text = which.prefix().to_owned();
-    let shown = which.rows().len().min(WHICH_KEY_MAX_ROWS);
+    let limit = usize::try_from(which.max_rows()).unwrap_or(usize::MAX);
+    let shown = which.rows().len().min(limit);
     for row in &which.rows()[..shown] {
         text.push('\n');
         text.push_str("  ");
@@ -855,11 +839,9 @@ impl NativeChrome {
         page_layer.set_child(Some(page));
         // The panel was built inside the bottom bar; the browser window puts the
         // same label over the page instead, so it cannot resize the window.  The
-        // character cap is what makes a long row wrap rather than run past the
-        // page, and the row cap is what keeps a long list from covering it.
+        // core's panel carries its character and line caps (`show_which_key`
+        // applies them); the label starts hidden and has none until one arrives.
         bar.which_key.unparent();
-        bar.which_key.set_max_width_chars(WHICH_KEY_MAX_CHARS);
-        bar.which_key.set_lines(WHICH_KEY_MAX_LINES);
         bar.which_key.set_ellipsize(gtk::pango::EllipsizeMode::End);
         bar.which_key.set_halign(gtk::Align::Start);
         bar.which_key.set_valign(gtk::Align::End);
@@ -877,7 +859,8 @@ impl NativeChrome {
         bar.window_root = Some(root);
         bar.main_column = Some(main);
         bar.page_layer = Some(page_layer);
-        bar.apply_layout(bar.layout);
+        let layout = bar.layout.clone();
+        bar.apply_layout(layout);
         Ok((bar, window))
     }
 
@@ -892,7 +875,7 @@ impl NativeChrome {
         if self.layout_applied && self.layout == layout {
             return;
         }
-        self.layout = layout;
+        self.layout = layout.clone();
         let vertical = matches!(
             layout.strip_position(),
             StripPosition::Left | StripPosition::Right
@@ -984,6 +967,15 @@ impl NativeChrome {
     fn show_tabs(&mut self, strip: &TabStrip) {
         let drawn = self.layout.strip_position() != StripPosition::Off;
         self.tabs.set_visible(!strip.is_empty() && drawn);
+        let title_max_chars = i32::try_from(self.layout.strip_title_max_chars())
+            .unwrap_or(DEFAULT_TAB_TITLE_MAX_CHARS)
+            .clamp(8, 200);
+        let close_glyph = self.layout.strip_close_glyph().to_owned();
+        let close_glyph = if close_glyph.is_empty() {
+            DEFAULT_TAB_CLOSE_GLYPH.to_owned()
+        } else {
+            close_glyph
+        };
         for (index, row) in strip.rows().iter().enumerate() {
             let existing = self.tab_labels.get(index).cloned();
             let widget = match existing {
@@ -997,9 +989,9 @@ impl NativeChrome {
                     label.add_css_class(TAB);
                     // A long page title is cut with an ellipsis rather than
                     // widening the strip (and with it the window): the tab's
-                    // full title is still its accessible name.
+                    // full title is still its accessible name.  The cap comes
+                    // from the core's layout in the loop below.
                     label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-                    label.set_max_width_chars(TAB_TITLE_MAX_CHARS);
                     // The role is set before the label is added to the strip,
                     // while its accessible context is not yet realised.
                     label.set_accessible_role(gtk::AccessibleRole::Tab);
@@ -1035,7 +1027,7 @@ impl NativeChrome {
                     // the label is in a realised tree, for the reason every role in
                     // this file is (`gtk_widget_set_accessible_role` refuses a
                     // change once a context exists).
-                    let close = gtk::Label::new(Some(TAB_CLOSE_GLYPH));
+                    let close = gtk::Label::new(None);
                     close.set_xalign(1.0);
                     close.add_css_class(TAB_CLOSE);
                     close.set_accessible_role(gtk::AccessibleRole::Button);
@@ -1073,6 +1065,8 @@ impl NativeChrome {
             widget.id.set(row.id());
             widget.row.set_visible(true);
             widget.close.set_visible(true);
+            widget.label.set_max_width_chars(title_max_chars);
+            widget.close.set_text(&close_glyph);
             // The mark is decoration; a reader hears which tab it closes.
             widget
                 .close
@@ -1359,6 +1353,10 @@ impl NativeChrome {
             self.which_key.set_visible(false);
             return;
         };
+        self.which_key
+            .set_max_width_chars(i32::try_from(which.max_chars()).unwrap_or(72).clamp(8, 200));
+        self.which_key
+            .set_lines(i32::try_from(which.max_lines()).unwrap_or(14).clamp(1, 64));
         self.which_key.set_text(&which_key_text(which));
         self.which_key.set_visible(true);
     }
@@ -1765,6 +1763,21 @@ mod tests {
             text.ends_with("  … 8 more"),
             "the footer counts the rest: {text}"
         );
+
+        let capped = WhichKey::new(
+            "C-x",
+            (0..5)
+                .map(|index| WhichKeyRow::new(format!("k{index}"), format!("c{index}"), false))
+                .collect(),
+        )
+        .with_limits(60, 2, 4);
+        let capped_text = which_key_text(&capped);
+        assert_eq!(
+            capped_text.lines().count(),
+            4,
+            "the core's row cap, the prefix and the footer"
+        );
+        assert!(capped_text.ends_with("  … 3 more"));
     }
 
     #[test]

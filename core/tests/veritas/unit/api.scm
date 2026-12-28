@@ -268,7 +268,19 @@ the set, not the walk."
     define-hook hook-registry-ref hook-record? hook-name hook-documentation
     hook-budget-ms hook-strict?
     hook-enabled? hook-handlers add-hook-handler! remove-hook-handler!
-    session-hooks))
+    session-hooks
+    ;; M3-08 (ADR-100): the face and policy vocabularies, re-exported from
+    ;; (anansi face) and (anansi policy) so a mode imports only (anansi api).
+    make-face-registry face-registry? face-registry-faces face-registry-ref
+    face-registry-add! face? face-name face-documentation face-class
+    face-light face-dark face-attributes face-names face-themes
+    face-attributes? defface define-default-faces! apply-appearance!
+    faces-css describe-face-text list-faces-text
+    policy-version policy-forwarded-events policy-declared-capabilities
+    make-policy policy? policy-keys policy-events policy-prompt
+    policy-intercept policy-chrome policy-content policy-capabilities
+    policy-downloads policy-sections policy-section policy->alist
+    policy-diff policy-changed? policy-report))
 
 (define (core-module)
   "Return the module @code{(anansi api)}, or @code{#f} when it does not load."

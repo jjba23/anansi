@@ -216,10 +216,10 @@ fn the_m2_invalid_corpus_keeps_its_documented_reasons() {
     let lines = fixture_lines(&file);
     assert_eq!(
         lines.len(),
-        9,
-        "{} must keep the prompt-selection, zero-limit, non-string-title, key-spelling, \
-         find-without-query, negative-find-count, find-without-final, anchorless-menu \
-         and ordinary-prompt-with-anchor rejections",
+        7,
+        "{} must keep the prompt-selection, key-spelling, find-without-query, \
+         negative-find-count, find-without-final, anchorless-menu and \
+         ordinary-prompt-with-anchor rejections",
         file.display()
     );
 
@@ -229,68 +229,54 @@ fn the_m2_invalid_corpus_keeps_its_documented_reasons() {
         "the first M2 rejection is still a negative prompt selection"
     );
 
-    let zero_limit: Value = serde_json::from_str(&lines[1].1).expect("the zero-limit line is JSON");
-    assert_eq!(zero_limit["method"], "prompt.rank");
-    assert_eq!(
-        zero_limit["params"]["limit"], 0,
-        "the second M2 rejection is still a zero prompt.rank limit"
-    );
-
-    let bad_title: Value = serde_json::from_str(&lines[2].1).expect("the bad-title line is JSON");
-    assert_eq!(bad_title["method"], "prompt.rank");
-    assert!(
-        !bad_title["params"]["rows"][0]["title"].is_string(),
-        "the third M2 rejection is still a row title that is not text"
-    );
-
-    let bad_key: Value = serde_json::from_str(&lines[3].1).expect("the bad-key line is JSON");
+    let bad_key: Value = serde_json::from_str(&lines[1].1).expect("the bad-key line is JSON");
     assert_eq!(bad_key["event"], "prompt.input");
     assert_eq!(bad_key["kind"], "key");
     assert_eq!(
         bad_key["value"], "Backspace",
-        "the fourth M2 rejection is still a key spelling the core does not define"
+        "the second M2 rejection is still a key spelling the core does not define"
     );
 
     let no_query: Value =
-        serde_json::from_str(&lines[4].1).expect("the find-without-query line is JSON");
+        serde_json::from_str(&lines[2].1).expect("the find-without-query line is JSON");
     assert_eq!(no_query["method"], "view.command");
     assert_eq!(no_query["params"]["command"], "find");
     assert!(
         no_query["params"]["arguments"]["query"].is_null(),
-        "the fifth M2 rejection is still a find whose arguments name no query"
+        "the third M2 rejection is still a find whose arguments name no query"
     );
 
     let negative_count: Value =
-        serde_json::from_str(&lines[5].1).expect("the negative-count line is JSON");
+        serde_json::from_str(&lines[3].1).expect("the negative-count line is JSON");
     assert_eq!(negative_count["event"], "view.find-changed");
     assert_eq!(
         negative_count["matches"], -1,
-        "the sixth M2 rejection is still a negative match count"
+        "the fourth M2 rejection is still a negative match count"
     );
 
     let no_final: Value =
-        serde_json::from_str(&lines[6].1).expect("the find-without-final line is JSON");
+        serde_json::from_str(&lines[4].1).expect("the find-without-final line is JSON");
     assert_eq!(no_final["event"], "view.find-changed");
     assert!(
         no_final["final"].is_null(),
-        "the seventh M2 rejection is still a find report with no final flag"
+        "the fifth M2 rejection is still a find report with no final flag"
     );
 
     let anchorless_menu: Value =
-        serde_json::from_str(&lines[7].1).expect("the anchorless-menu line is JSON");
+        serde_json::from_str(&lines[5].1).expect("the anchorless-menu line is JSON");
     assert_eq!(anchorless_menu["style"], "menu");
     assert!(
         anchorless_menu["anchor"].is_null(),
-        "the eighth M2 rejection is still a menu prompt without an anchor"
+        "the sixth M2 rejection is still a menu prompt without an anchor"
     );
 
     let ordinary_anchor: Value =
-        serde_json::from_str(&lines[8].1).expect("the ordinary-prompt-with-anchor line is JSON");
+        serde_json::from_str(&lines[6].1).expect("the ordinary-prompt-with-anchor line is JSON");
     assert_eq!(ordinary_anchor["event"], "prompt");
     assert!(ordinary_anchor["style"].is_null());
     assert_eq!(
         ordinary_anchor["anchor"]["x"], 1,
-        "the ninth M2 rejection is still an ordinary prompt that carries an anchor"
+        "the seventh M2 rejection is still an ordinary prompt that carries an anchor"
     );
 }
 

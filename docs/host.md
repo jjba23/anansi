@@ -24,7 +24,7 @@
 | `engine-servo` | `libservo` 0.9 on a software rendering surface (M12, experimental, ADR-082): frames, events, evaluate, zoom, screenshot, behind `servo-runtime` | be a 1.0 dependency, or a release gate |
 | `input` | pointer/key/wheel/IME routing, compiled keymap, mode-aware focus | call the core per frame |
 | `ipc` | codec, versioning, request ids, timeouts, backpressure | eval untrusted payloads |
-| `prompt-rank` | fuzzy scoring, debounce and top-N selection for prompt rows (hittir port) | own a prompt's sources, actions or previews |
+| `prompt-rank` | the fuzzy scorer crate (hittir port): internal and benchmarked, no wire method since ADR-098 | own a prompt's sources, actions or previews |
 | `store` | the derived SQLite index: visit, bookmark and outline tables; migrations; rebuild from s-expression | be the truth, or expose SQL to the core |
 | `jobs` | spawning and supervising `anansi crawl/check/import` children, progress, cancellation | fetch or render a page itself |
 | `downloads` (`anansi-host` module) | the download table: the safe name and directory, the two events, and the opener `download.open`/`download.reveal` run | write the file (the engine does), or decide what a download means |
@@ -57,19 +57,21 @@
 
 The host renders, transports, probes and schedules; it keeps no table of browser
 policy (ADR-095).  A user-facing table or rule is written in Scheme, compiled by
-the core and carried to the host as data -- the stylesheet as faces, the theme
-and the layout as `chrome.layout`, the grammar as the keymap snapshot, the
-intercept and content rules, the download rule in the bundle's `downloads`
-section, the window's title beside the mode line, the start, error and crash
-pages, and the search endpoints.  A constant that stays in Rust is one of three
-things and says so where it is defined:
+the core and carried to the host as data -- the stylesheet as faces, the theme,
+the layout and the strip's drawing constants as `chrome.layout`, the grammar and
+the which-key panel's caps as the keymap snapshot, the intercept and content
+rules, the download rule in the bundle's `downloads` section, the window's title
+beside the mode line, the start, error and crash pages, and the search endpoints
+(ADR-098).  A constant that stays in Rust is one of three things and says so
+where it is defined:
 
 - **the frame loop's own**: the input router and the compiled keymap it routes
   against (invariant 2), the frame clock that eases a wheel notch, the page
   surface, the two-pass input method's claimed chords;
 - **a platform or engine fact**: GTK, CEF, WebKit and libservo, the monitors and
-  the scale a display reports, the platform's opener, the engine capability
-  audits and the pinned CEF distribution;
+  the scale a display reports, the platform's opener, a download's safe file name
+  and directory (ADR-099), the engine capability audits and the pinned CEF
+  distribution;
 - **a limit or a pre-bundle default**: the bounds a schema or a toolkit states,
   and the table a host uses while it has heard from no core
   (`EXECUTABLE_EXTENSIONS` in `anansi-host` is the worked example).
@@ -139,13 +141,12 @@ executes policy) the policy bundle -- is [the port contract](port-contract.md).
   applies them to the index; queries (`tree.subtree`, `tree.search`,
   `tree.siblings`) go the other way and are answered with vectors, never with
   one message per node.  `tree.rebuild` is the only method that writes the
-  index from a file.  Prompt ranking follows the same ownership rule: a source
-  the core cannot scan cheaply sends up to 4,096 inline rows with `prompt.rank`,
-  and the host answers the best ids and scores without keeping the rows or
-  deciding what they mean.  Four thousand ninety-six is a count bound, not a
-  byte promise: the request and answer are bounded by the line, so a source too
-  large for one line belongs to the host index rather than this method; the
-  ranker itself is still benchmarked at 100,000 rows.
+  index from a file.  Prompt ranking is the core's: the prompt ranks over the
+  rows its sources answer with `(anansi orderless)`, and a source larger than
+  one line belongs to the host index (`tree.search`) rather than to a wire
+  scorer.  `prompt.rank` was retired from the protocol and the host's dispatch
+  (ADR-098); the `anansi-prompt-rank` crate remains the host's internal,
+  benchmarked scorer and is not a method.
 - Jobs are started with `job.start` (kind, arguments, budget) and report
   coalescible `job.progress` events plus one reliable `job.finished`; `job.cancel`
   sends a signal and waits for the exit.  The supervisor is `host/crates/jobs/`
@@ -158,7 +159,10 @@ executes policy) the policy bundle -- is [the port contract](port-contract.md).
   refused with `capability-missing` naming it.
 - Downloads are host state and the host's own table (M4-09).  The engine writes the
   file through its adapter's download handler, and the host chooses the safe name and
-  the directory, holds one row per download for the session, and sends one coalescible
+  the directory (ADR-099: the engine's destination callback is synchronous, so a
+  core round trip in front of a streaming file would block it; the user-facing
+  unsafe-extension rule is the core's in the bundle's `downloads` section), holds
+  one row per download for the session, and sends one coalescible
   `download.progress` and one reliable `download.finished` for each.  The row lives in
   the browser, not in the serving loop, because the engine's reports arrive on the same
   frame clock the view events do and a download outlives the page that started it.
@@ -213,9 +217,7 @@ host -> core   {"event":"view.crashed","view":"v7","reason":"the renderer proces
 core -> host   {"id":42,"method":"view.command","params":{"view":"v7","command":"evaluate","arguments":{"script":"document.title"}}}
 core -> host   {"event":"tree.append","tree":"visit","nodes":[[13,12,"https://a","https://a","A",1769260331,"chromium",1]]}
 core -> host   {"id":43,"method":"tree.search","params":{"tree":"visit","query":"lisp","limit":50}}
-core -> host   {"id":45,"method":"prompt.rank","params":{"query":"code","limit":2,"rows":[{"id":"b1","title":"Codeberg"}]}}
-host -> core   {"id":45,"ok":true,"value":{"rows":[{"id":"b1","score":77}]}}
-core -> host   {"id":46,"method":"view.command","params":{"view":"v7","command":"find","arguments":{"query":"lisp","forward":true,"matchCase":false,"regex":false}}}
+core -> host   {"id":45,"method":"view.command","params":{"view":"v7","command":"find","arguments":{"query":"lisp","forward":true,"matchCase":false,"regex":false}}}
 host -> core   {"id":46,"ok":true,"value":{}}
 host -> core   {"event":"view.find-changed","view":"v7","query":"lisp","matches":17,"active":3,"final":true}
 core -> host   {"id":44,"method":"job.start","params":{"kind":"check-bookmarks","budget_s":600}}

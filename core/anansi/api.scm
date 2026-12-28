@@ -153,12 +153,17 @@
 ;;          browser grammar, because
 ;;          The key routing gives those modes every key but the leader to the page.
 ;;
+;;   M3-08  the face and policy vocabularies reach the documented surface
+;;          (ADR-100): every export of `(anansi face)' and `(anansi policy)' is
+;;          re-exported here, so a mode restyles the chrome and reads or checks a
+;;          compiled policy bundle through `(anansi api)' and imports no internal
+;;          module (hackability contract, item 6).  The re-exports are the
+;;          modules' own procedures, not wrappers: a docstring has one home and
+;;          cannot drift from the definition it describes.
+;;
 ;; M0-07 stopped at the registry on purpose and M1-02 stops at invocation on
-;; purpose.  Faces arrived with M3-06 and the policy bundle with the rest of it,
-;; but neither is on this surface: M3-08 owns the user-facing face vocabulary,
-;; and a bundle whose host decoder is still to come would promise a shape before
-;; the wire exists.  A mode reads them from `(anansi face)' and `(anansi
-;; policy)' today; the surface waits for the tasks that own them.  Modes arrived
+;; purpose.  Faces arrived with M3-06 and the policy bundle with the rest of it;
+;; their vocabularies join this surface as of v1.1.23 (ADR-100).  Modes arrived
 ;; with M3-01, hooks with M3-02; the visit tree is here
 ;; as of M1-08, the tab forest as of M1-09, and the prompt buffer as of M2-01, as
 ;; values a mode may read and the commands it may run.
@@ -211,6 +216,8 @@
   #:use-module (anansi password)
   #:use-module (anansi proxy)
   #:use-module (anansi config)
+  #:use-module (anansi face)
+  #:use-module (anansi policy)
   #:use-module (anansi session)
   #:use-module (anansi keys)
   #:export (anansi-version)
@@ -667,7 +674,55 @@
                define-ui-preset
                ui-preset-ref
                ui-preset-list
-               ui-preset-names))
+               ui-preset-names
+               ;; M3-08 (ADR-100): the face vocabulary a mode restyles the
+               ;; chrome with -- the registry, the face record and its readers,
+               ;; `defface', the appearance transformation and the stylesheet
+               ;; renderer.  Re-exported from `(anansi face)' so a mode imports
+               ;; one module and no internal one.
+               make-face-registry
+               face-registry?
+               face-registry-faces
+               face-registry-ref
+               face-registry-add!
+               face?
+               face-name
+               face-documentation
+               face-class
+               face-light
+               face-dark
+               face-attributes
+               face-names
+               face-themes
+               face-attributes?
+               defface
+               define-default-faces!
+               apply-appearance!
+               faces-css
+               describe-face-text
+               list-faces-text
+               ;; M3-08 (ADR-100): the compiled policy bundle as the core's value
+               ;; -- its sections, its wire shape, its diff and its report -- so a
+               ;; mode or a test reads a bundle through the documented surface.
+               policy-version
+               policy-forwarded-events
+               policy-declared-capabilities
+               make-policy
+               policy?
+               policy-keys
+               policy-events
+               policy-prompt
+               policy-intercept
+               policy-chrome
+               policy-content
+               policy-capabilities
+               policy-downloads
+               policy-sections
+               policy-section
+               policy->alist
+               policy-diff
+               policy-changed?
+               policy-report))
 
 ;; The version of the checkout, written once for the core.
 ;;
@@ -716,7 +771,7 @@
 ;;          the command and nothing else.
 
 (define %version
-  "1.1.22")
+  "1.1.23")
 
 (define (anansi-version)
   "Return the version of this checkout as a string.

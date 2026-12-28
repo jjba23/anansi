@@ -103,6 +103,15 @@ host draws the plain rows and title it always drew.
   matchers answer different questions and are not kept equal: orderless is the
   core's style for what a person types into a prompt, `prompt.rank` is the
   host's scorer for a source the core does not want to scan.
+
+## Update (v1.1.23): `prompt.rank` is retired
+
+ADR-098 retires `prompt.rank` from the wire: the core's prompt never called it,
+its matcher is not orderless, and it answered only a top-N list where the prompt
+needs its whole match list.  The core ranks in Scheme over the rows its sources
+answer; a source larger than one line belongs to the host index (`tree.search`).
+The `anansi-prompt-rank` crate remains as the host's internal, benchmarked
+scorer for a future index path and is not a protocol method.
 - `consult` is one command, not five aliases. Its sources are the commands the
   session already had, with their actions and previews; a new source is one
   `cons` in its list, and a mode can build its own prompt with the same

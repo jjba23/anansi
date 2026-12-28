@@ -198,7 +198,7 @@ SELECT id, parent, url, canonical, title, visited_at, engine, visits
 ///
 /// `bm25` is FTS5's rank function, and it is *smaller* for a better match; the
 /// answer negates it so that a bigger score is a better match everywhere in this
-/// protocol (`prompt.rank`'s scores read the same way).  `visits` and then the
+/// protocol.  `visits` and then the
 /// visit time break a tie, and the id breaks what is left: two rebuilds of one file
 /// must answer in one order, so no part of the order may be SQLite's choice.
 const SEARCH: &str = "\
@@ -405,7 +405,7 @@ impl Store {
                     title: row.get(1)?,
                     url: row.get(2)?,
                     // `bm25` is smaller for a better match; the answer is a score a
-                    // caller can compare the way it compares `prompt.rank`'s.
+                    // caller can compare within one answer.
                     score: -rank,
                 })
             })?

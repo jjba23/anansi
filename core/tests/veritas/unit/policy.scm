@@ -48,7 +48,12 @@
         (cons "prefixes" (vector "C-x"))
         (cons "passthrough" (vector "C-z"))
         (cons "leader" "ESC")
-        (cons "which-key" '(("enabled" . #t) ("delay-ms" . 600)))))
+        (cons "which-key"
+              '(("enabled" . #t)
+                ("delay-ms" . 600)
+                ("max-chars" . 72)
+                ("max-rows" . 12)
+                ("max-lines" . 14)))))
 
 (define* (chrome-section #:key (theme "system"))
   (list (cons "theme" theme)

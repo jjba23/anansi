@@ -48,8 +48,6 @@
 //!   parser for the searches no engine's native find can take (a regular
 //!   expression, and an engine that can only evaluate a script), so the
 //!   engine-neutral half lives here and not in an adapter (M2-04).
-//! - [`rank`] answers M2-02's `prompt.rank`: fuzzy scoring and top-N selection
-//!   for prompt rows a core source offers, with the candidate list on the wire.
 //! - [`store`] owns the derived SQLite index (M4-03): where its database lives, the
 //!   `tree.append` event that writes it, and the `tree.subtree`, `tree.siblings`,
 //!   `tree.search` and `tree.rebuild` methods that read it.  Every SQL string is in
@@ -91,7 +89,6 @@ pub mod jobs;
 pub mod launcher;
 pub mod platform;
 pub mod policy;
-pub mod rank;
 pub mod repl;
 pub mod serve;
 pub mod soak;

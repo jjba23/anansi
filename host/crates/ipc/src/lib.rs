@@ -54,7 +54,7 @@
 //! - *What a message means.*  The codec carries a method or event *name* and a
 //!   payload; what the payload must contain is the schema's `$defs.methods` and
 //!   `$defs.events` tables, and the handler that runs it is the host's (`serve`'s
-//!   dispatch, `prompt.rank`'s ranker, `tree.*`'s store).  A receiver that
+//!   dispatch, `tree.*`'s store).  A receiver that
 //!   validated a payload here as well would be a second copy of the contract.
 //! - *Coalescing.*  The schema says which events may be coalesced; deciding to do
 //!   it belongs to the sender, which is the side that knows an event is stale.
@@ -114,7 +114,6 @@ pub const METHODS: &[&str] = &[
     "view.create",
     "view.command",
     "view.destroy",
-    "prompt.rank",
     "tree.subtree",
     "tree.siblings",
     "tree.search",

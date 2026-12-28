@@ -33,9 +33,6 @@
 //!   with the reason when there is no engine to attach, and the view's own handle
 //!   when there is (M0-05, M0-06, M1-06).  This module turns the browser's answer
 //!   into the protocol's and decides nothing else about it.
-//! - `prompt.rank` belongs to [`crate::rank`], which scores the rows an inline
-//!   prompt source carried and answers the best ids and scores; it keeps no
-//!   prompt state between calls (M2-02).
 //! - `tree.subtree`, `tree.siblings`, `tree.search` and `tree.rebuild` belong to
 //!   [`crate::store`], which owns the derived SQLite index, and so does the
 //!   `tree.append` event: the core owns the trees, the host applies their deltas and
@@ -680,8 +677,7 @@ impl std::error::Error for HostError {
 }
 
 /// The host's policy: `quit` is a quit, the three view methods belong to the
-/// browser, `prompt.rank` belongs to the ranker, and the tree methods belong to the
-/// derived index.
+/// browser, and the tree methods belong to the derived index.
 ///
 /// This module still owns the *answer* and not the work: `Browser` ([`crate::browser`])
 /// owns the views and the engine, [`Index`] owns the database, and this function is
@@ -701,7 +697,6 @@ fn answer(
         Method::ViewCreate => browser.create_from(&params),
         Method::ViewCommand => browser.command(&params, events),
         Method::ViewDestroy => browser.destroy(&params),
-        Method::PromptRank => crate::rank::rank_prompt(&params),
         Method::TreeSubtree => index.subtree(&params),
         Method::TreeSiblings => index.siblings(&params),
         Method::TreeSearch => index.search(&params),

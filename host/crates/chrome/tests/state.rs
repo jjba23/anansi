@@ -45,17 +45,19 @@ fn a_chrome_layout_is_part_of_the_state_and_crosses_the_wire() {
     assert_eq!(browser.layout().strip_position(), StripPosition::Horizontal);
     assert_eq!(browser.layout().strip_width(), 20);
 
-    let emacs = ChromeLayout::new(Interface::Emacs, StripPosition::Left, 28);
-    let styled = browser.clone().with_layout(emacs);
+    let emacs = ChromeLayout::new(Interface::Emacs, StripPosition::Left, 28, 40, "x");
+    let styled = browser.clone().with_layout(emacs.clone());
     assert_eq!(styled.layout(), emacs);
     assert_ne!(
         styled, browser,
         "a different arrangement is a visible change"
     );
+    assert_eq!(emacs.strip_title_max_chars(), 40);
+    assert_eq!(emacs.strip_close_glyph(), "x");
 
     let wire = serde_json::to_string(&styled).expect("chrome state is JSON");
     assert!(wire.contains(
-        "\"layout\":{\"interface\":\"emacs\",\"strip-position\":\"left\",\"strip-width\":28}"
+        "\"layout\":{\"interface\":\"emacs\",\"strip-position\":\"left\",\"strip-width\":28,\"strip-title-max-chars\":40,\"strip-close-glyph\":\"x\"}"
     ));
     let back: ChromeState = serde_json::from_str(&wire).expect("the state reads back whole");
     assert_eq!(back, styled);
@@ -78,6 +80,14 @@ fn a_which_key_panel_is_part_of_the_state_and_changes_it() {
             WhichKeyRow::new("C-f", "open", false),
             WhichKeyRow::new("t", "", true),
         ],
+    );
+    assert_eq!(panel.max_chars(), 72);
+    assert_eq!(panel.max_rows(), 12);
+    assert_eq!(panel.max_lines(), 14);
+    let capped = WhichKey::new("C-x", Vec::new()).with_limits(40, 3, 5);
+    assert_eq!(
+        (capped.max_chars(), capped.max_rows(), capped.max_lines()),
+        (40, 3, 5)
     );
     let hinting = plain.clone().with_which_key(Some(panel.clone()));
     assert_eq!(hinting.which_key(), Some(&panel));

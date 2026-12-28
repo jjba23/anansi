@@ -863,16 +863,67 @@ impl WhichKeyRow {
 pub struct WhichKey {
     prefix: String,
     rows: Vec<WhichKeyRow>,
+    /// The most characters a which-key row may ask for before it wraps.
+    #[serde(default = "default_which_key_max_chars", rename = "max-chars")]
+    max_chars: u32,
+    /// The most choices the panel draws before it says how many it left out.
+    #[serde(default = "default_which_key_max_rows", rename = "max-rows")]
+    max_rows: u32,
+    /// The most lines the panel may draw, wrapped rows included.
+    #[serde(default = "default_which_key_max_lines", rename = "max-lines")]
+    max_lines: u32,
+}
+
+fn default_which_key_max_chars() -> u32 {
+    72
+}
+
+fn default_which_key_max_rows() -> u32 {
+    12
+}
+
+fn default_which_key_max_lines() -> u32 {
+    14
 }
 
 impl WhichKey {
-    /// A panel for `prefix` with `rows`.
+    /// A panel for `prefix` with `rows` and the core's default drawing caps.
     #[must_use]
     pub fn new(prefix: impl Into<String>, rows: Vec<WhichKeyRow>) -> Self {
         Self {
             prefix: prefix.into(),
             rows,
+            max_chars: default_which_key_max_chars(),
+            max_rows: default_which_key_max_rows(),
+            max_lines: default_which_key_max_lines(),
         }
+    }
+
+    /// The panel with the core's three drawing caps (ADR-098).
+    #[must_use]
+    pub fn with_limits(mut self, max_chars: u32, max_rows: u32, max_lines: u32) -> Self {
+        self.max_chars = max_chars;
+        self.max_rows = max_rows;
+        self.max_lines = max_lines;
+        self
+    }
+
+    /// The most characters a row may ask for before it wraps.
+    #[must_use]
+    pub const fn max_chars(&self) -> u32 {
+        self.max_chars
+    }
+
+    /// The most choices the panel draws before it says how many it left out.
+    #[must_use]
+    pub const fn max_rows(&self) -> u32 {
+        self.max_rows
+    }
+
+    /// The most lines the panel may draw, wrapped rows included.
+    #[must_use]
+    pub const fn max_lines(&self) -> u32 {
+        self.max_lines
     }
 
     /// The prefix the person has typed.
@@ -1004,12 +1055,14 @@ pub enum StripPosition {
 /// The core publishes it as `chrome.layout`; the window draws it and decides
 /// none of it.  The default is the browser interface with the horizontal strip
 /// above the page, which is what a state from before `chrome.layout` draws.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct ChromeLayout {
     interface: Interface,
     strip_position: StripPosition,
     strip_width: u32,
+    strip_title_max_chars: u32,
+    strip_close_glyph: String,
 }
 
 impl Default for ChromeLayout {
@@ -1018,22 +1071,28 @@ impl Default for ChromeLayout {
             interface: Interface::default(),
             strip_position: StripPosition::default(),
             strip_width: 20,
+            strip_title_max_chars: 32,
+            strip_close_glyph: "\u{00D7}".to_owned(),
         }
     }
 }
 
 impl ChromeLayout {
-    /// The layout the core's rows name.
+    /// The layout the core's rows name, with the strip's drawing constants.
     #[must_use]
-    pub const fn new(
+    pub fn new(
         interface: Interface,
         strip_position: StripPosition,
         strip_width: u32,
+        strip_title_max_chars: u32,
+        strip_close_glyph: impl Into<String>,
     ) -> Self {
         Self {
             interface,
             strip_position,
             strip_width,
+            strip_title_max_chars,
+            strip_close_glyph: strip_close_glyph.into(),
         }
     }
 
@@ -1053,6 +1112,18 @@ impl ChromeLayout {
     #[must_use]
     pub const fn strip_width(&self) -> u32 {
         self.strip_width
+    }
+
+    /// The most characters a tab title asks for before it is ellipsized.
+    #[must_use]
+    pub const fn strip_title_max_chars(&self) -> u32 {
+        self.strip_title_max_chars
+    }
+
+    /// The glyph the tab close mark draws.
+    #[must_use]
+    pub fn strip_close_glyph(&self) -> &str {
+        &self.strip_close_glyph
     }
 }
 
@@ -1189,10 +1260,11 @@ impl ChromeState {
         self
     }
 
-    /// The chrome's layout: the interface and the tab strip's placement.
+    /// The chrome's layout: the interface, the tab strip's placement and its
+    /// drawing constants.
     #[must_use]
     pub fn layout(&self) -> ChromeLayout {
-        self.layout
+        self.layout.clone()
     }
 
     /// The open prompt, or `None` when no prompt is showing.

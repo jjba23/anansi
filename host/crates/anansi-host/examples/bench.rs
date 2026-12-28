@@ -27,10 +27,10 @@
 //!    seam's own cost, not a renderer's: no page is being drawn, and the artifact
 //!    says so.  The `frame` arm is the serialised-screen backend (issue #4), which is
 //!    why it has a row of its own rather than being folded into the other two.
-//! 4. **Prompt ranking.**  The ranker scores a hundred thousand rows to ten, and
-//!    the `prompt.rank` handler decodes, validates and ranks the 4,096-row
-//!    inline-cap request.  The first is the budget's number; the second keeps the
-//!    handler path measured beside it.
+//! 4. **Prompt ranking.**  The ranker scores a hundred thousand rows to ten.  It
+//!    is the host's internal scorer, kept measured for the derived index's
+//!    ranking; the core's prompt ranks with orderless in Scheme and no
+//!    `prompt.rank` method exists on the wire (ADR-098).
 //!
 //! What is *not* measured, and why, is part of the artifact: first paint, video
 //! pacing, key-to-page latency and memory need an engine and a window (M0-06),
@@ -78,10 +78,7 @@ const CHROME_RENDERS: usize = 300;
 /// The p95 budget README.md the budgets set for prompt ranking at 100k rows.
 const PROMPT_BUDGET_MS: f64 = 16.0;
 
-/// The most rows `prompt.rank` accepts inline, which is also the handler sample.
-const PROMPT_HANDLER_ROWS: usize = anansi_host::rank::MAX_ROWS;
-
-/// The words both prompt benchmarks build their rows from.
+/// The words the prompt benchmark builds its rows from.
 const PROMPT_SUBJECTS: [&str; 6] = [
     "Codeberg",
     "Documentation",
@@ -129,7 +126,6 @@ struct Artifact {
     startup: Option<Startup>,
     ipc_round_trip: Option<Histogram>,
     prompt_rank: PromptRank,
-    prompt_rank_handler: PromptRankHandler,
     /// The chrome seam: constructing a state with ten tabs and a ten-row prompt,
     /// comparing it with the last one and rendering it (M7-01's chrome budget).
     chrome_render: Histogram,
@@ -145,17 +141,6 @@ struct PromptRank {
     samples: usize,
     budget_ms: f64,
     within_budget: bool,
-    histogram: Histogram,
-}
-
-/// The method's inline path: JSON in, ranked ids out, at the wire-bound cap.
-#[derive(Clone, Debug, Serialize)]
-struct PromptRankHandler {
-    rows: usize,
-    limit: usize,
-    samples: usize,
-    request_bytes: usize,
-    max_line_bytes: usize,
     histogram: Histogram,
 }
 
@@ -430,76 +415,6 @@ fn prompt_rank() -> PromptRank {
     }
 }
 
-/// Measure the handler path at the inline row cap, including the JSON shape the
-/// host actually parses, and assert the request stays inside the transport line.
-fn prompt_rank_handler() -> PromptRankHandler {
-    let last = (PROMPT_HANDLER_ROWS - 1).to_string();
-    let rows: Vec<serde_json::Value> = (0..PROMPT_HANDLER_ROWS)
-        .map(|index| {
-            if index + 1 == PROMPT_HANDLER_ROWS {
-                return serde_json::json!({"id": index.to_string(), "title": "Example"});
-            }
-            serde_json::json!({
-                "id": index.to_string(),
-                "title": format!(
-                    "{} result {index:04} in the example index",
-                    PROMPT_SUBJECTS[index % PROMPT_SUBJECTS.len()]
-                ),
-                "detail": format!(
-                    "https://example.org/{}/path/{index:04}/documentation",
-                    index % 97
-                ),
-            })
-        })
-        .collect();
-    let line = serde_json::to_string(&serde_json::json!({
-        "id": 1,
-        "method": "prompt.rank",
-        "params": {
-            "query": "e",
-            "limit": PROMPT_LIMIT,
-            "rows": rows,
-        },
-    }))
-    .expect("the benchmark request serializes");
-    let request_bytes = line.len();
-    assert!(
-        request_bytes <= anansi_ipc::MAX_LINE_BYTES,
-        "the handler sample must be a request the transport can carry"
-    );
-    let mut samples = Vec::with_capacity(PROMPT_SAMPLES);
-    for _ in 0..PROMPT_SAMPLES {
-        let started = Instant::now();
-        let message =
-            anansi_ipc::decode_line(black_box(&line)).expect("the benchmark line must decode");
-        let anansi_ipc::Message::Request { params, .. } = message else {
-            panic!("the benchmark line must be a request");
-        };
-        let answer =
-            anansi_host::rank::rank_prompt(&params).expect("the benchmark request is well formed");
-        black_box(&answer);
-        samples.push(elapsed_ms(started.elapsed()));
-        assert_eq!(
-            answer["rows"].as_array().map(Vec::len),
-            Some(PROMPT_LIMIT),
-            "the handler must fill the prompt"
-        );
-        assert_eq!(
-            answer["rows"][0]["id"].as_str(),
-            Some(last.as_str()),
-            "the handler must rank the last row, not only the first ones"
-        );
-    }
-    PromptRankHandler {
-        rows: PROMPT_HANDLER_ROWS,
-        limit: PROMPT_LIMIT,
-        samples: PROMPT_SAMPLES,
-        request_bytes,
-        max_line_bytes: anansi_ipc::MAX_LINE_BYTES,
-        histogram: Histogram::of(samples),
-    }
-}
-
 /// The chrome seam: one state rendered per iteration, with ten tabs, ten prompt
 /// rows and a changed mode line, through the headless chrome backend.
 ///
@@ -566,8 +481,6 @@ fn main() {
         .collect::<Vec<_>>();
     println!("bench: ranking {PROMPT_ROWS} prompt rows to {PROMPT_LIMIT}");
     let prompt_rank = prompt_rank();
-    println!("bench: ranking {PROMPT_HANDLER_ROWS} prompt rows through the handler");
-    let prompt_rank_handler = prompt_rank_handler();
     println!("bench: rendering {CHROME_RENDERS} chrome states");
     let chrome_render = chrome_render();
 
@@ -580,7 +493,6 @@ fn main() {
         startup,
         ipc_round_trip,
         prompt_rank,
-        prompt_rank_handler,
         chrome_render,
         present,
         gaps: gaps(),

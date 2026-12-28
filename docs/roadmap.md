@@ -21,7 +21,7 @@ The [milestone list](https://github.com/jjba23/anansi/milestones) is the
 progress view.  A tracking issue opens with the goal, the task checklist and
 the exit criteria; each task issue holds its scope and its "done when".
 
-# The active plan (2026-12-28, v1.1.22)
+# The active plan (2026-12-28, v1.1.23)
 
 M9 is closed; the Linux 1.0 blockers in M6/M7/M8 are what stands between this
 tree and 1.0.0.
@@ -91,6 +91,22 @@ evidence.  Beside it `anansi-host` names one feature preset per engine --
 `build-webkit`, `build-servo` and `build-all-engines` tasks; the default build
 and the gate still carry no engine.  What is still M12's is the next slice:
 multiprocess, devtools, native find and the other gaps ADR-082 names.
+
+## Settled in v1.1.23: the host's remaining tables are the core's
+
+ADR-098 settles #51's queue: the which-key panel's caps (`which-key-max-chars`,
+`which-key-max-rows`, `which-key-max-lines`) and the tab strip's drawing
+constants (`strip-title-max-chars`, `strip-close-glyph`) become core config rows
+carried on `keymap.changed` and `chrome.layout` to the window; `prompt.rank` is
+retired from the protocol, the host dispatch and the benchmark, because the
+core's prompt ranks with `(anansi orderless)` and a larger source belongs to the
+host index (`tree.search`).  ADR-099 settles the download-naming question the
+other way from a round trip: the name and directory stay the host's, because the
+engine's destination callback is synchronous and the user-facing unsafe-extension
+rule is already the bundle's `downloads` section.  ADR-100 re-exports the whole
+`(anansi face)` and `(anansi policy)` vocabularies from `(anansi api)`, so a
+mode imports the one documented module.  ADR-095's update records the host's
+remaining list; #44 and the macOS framework services remain open.
 
 ## Settled in v1.1.22: a checkout installs itself
 
@@ -320,6 +336,7 @@ control rather than a renderer; its first slice is `v1.1.9`'s).
 
 | Tag | What it is | Installable |
 | --- | --- | --- |
+| `1.1.23` | #51 settles (ADR-098, ADR-099, ADR-100): the which-key panel's caps (`which-key-max-chars/rows/lines`) and the tab strip's constants (`strip-title-max-chars`, `strip-close-glyph`) become core config rows carried on `keymap.changed` and `chrome.layout`; `prompt.rank` is retired from the wire, the host dispatch, the tests and the handler budget; a download's name and directory stay the host's (ADR-099); `(anansi api)` re-exports every `(anansi face)` and `(anansi policy)` export (ADR-100) and `docs/api.md` is regenerated | yes |
 | `1.1.22` | a checkout installs itself (ADR-097): `scripts/install.scm` writes the recipes' layout into any absolute prefix with wrappers, compiled core, CEF resource links and docs; `maak install` builds a release with the engines this machine can build and installs it; `maak install-smoke` checks that layout inside `maak ci`; the recipes install a PNG icon (`resources/anansi.png`) and `docs/manual.md`; `maak install` honours `ANANSI_PREFIX` (default `$HOME/.local`) | yes |
 | `1.1.21` | the macOS platform answers and the packaged core is compiled (ADR-096): `platform-macos` resolves its four directories in Apple's Library layout and implements the private filesystem, `exec`, `stop_request` and the local `AF_UNIX` transport, while its twelve macOS-framework services remain named refusals; `scripts/compile-core.sh` compiles the Guile core into `lib/guile/3.0/site-ccache` for both `guix.scm` and `default.nix`, `resources/anansi.metainfo.xml` installs under `share/metainfo/`, and `scripts/release.scm` reads its digest from `sha256sum`, `shasum -a 256` or `openssl dgst -sha256` | yes |
 | `1.1.20` | the host keeps no table of its own (ADR-095): face `:hover` attributes render the interaction stylesheet so a mode can restyle hover and `native.rs` keeps no CSS; the policy bundle's eighth section `downloads` carries `(anansi download)`'s unsafe-extension list to the host, which installs it on `policy.set` (bundle version 2); `chrome.mode-line` carries an optional `title` (the focused page's title and the browser's name) that the window applies with `set_title` | yes |

@@ -74,7 +74,6 @@ fn echo_handler(_peer: &Peer, method: Method, params: Value) -> Result<Value, Er
         )
         .with_reason("evaluate")),
         Method::ViewDestroy => Ok(json!({})),
-        Method::PromptRank => Ok(json!({ "rows": [] })),
         // The derived index is not served by this round-trip handler; the methods
         // exist so the match is exhaustive, and a test of what they answer lives in
         // the host's store module (M4-03).

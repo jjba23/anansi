@@ -652,6 +652,8 @@ fn vertical_left() -> WindowState {
         Interface::Browser,
         StripPosition::Left,
         20,
+        32,
+        "\u{00D7}",
     ));
     WindowState::new(chrome, vec![Pane::new(VIEW, PAGE_RECT, true)])
 }
