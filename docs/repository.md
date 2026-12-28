@@ -113,6 +113,8 @@ resources/                  the demo film -- the short GIF the README shows and 
                             MP4 it links, each with its manifest and checksum (ADR-089) --
                             the images and badges the README shows,
                             anansi-squircle.png (the 1024x1024 rounded-corner logo),
+                            anansi-squircle-small.png (its 256x256 copy, the one the
+                            README shows),
                             anansi.png (the hicolor icon), anansi.desktop and
                             anansi.metainfo.xml (AppStream metadata, installed by both
                             recipes and scripts/install.scm)
