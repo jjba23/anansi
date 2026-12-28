@@ -221,9 +221,13 @@
                                  ("C-x t o" . tab-next)
                                  ("C-x t p" . tab-pin)
                                  ("C-x t u" . tab-reopen)
+                                 ("END" . scroll-to-end)
                                  ("F5" . reload)
                                  ("H" . back)
+                                 ("HOME" . scroll-to-top)
                                  ("L" . forward)
+                                 ("M-<" . scroll-to-top)
+                                 ("M->" . scroll-to-end)
                                  ("M-c" . find-toggle-case)
                                  ("M-n" . find-next)
                                  ("M-r" . find-toggle-regex)
@@ -245,14 +249,18 @@
                          "tab tree, the page scroll and search chords, the Emacs "
                          "buffer and save chords and the M-s consult prefix"))
         (assert-equal #:expect '(("C-+" . zoom)
+                                 ("C-END" . scroll-to-end)
+                                 ("C-HOME" . scroll-to-top)
                                  ("C-f" . find-in-page)
                                  ("C-g" . stop)
                                  ("C-h b" . describe-bindings)
                                  ("C-h k" . describe-key)
                                  ("C-o" . open)
                                  ("C-q" . quit)
+                                 ("END" . scroll-to-end)
                                  ("F3" . find-next)
                                  ("F5" . reload)
+                                 ("HOME" . scroll-to-top)
                                  ("M-LEFT" . back)
                                  ("M-RIGHT" . forward)
                                  ("M-c" . find-toggle-case)
@@ -288,7 +296,10 @@
                                  ("C-w o" . other-window)
                                  ("C-w s" . split-window-below)
                                  ("C-w v" . split-window-right)
+                                 ("END" . scroll-to-end)
                                  ("F" . hint-new-tab)
+                                 ("G" . scroll-to-end)
+                                 ("HOME" . scroll-to-top)
                                  ("M-c" . find-toggle-case)
                                  ("M-r" . find-toggle-regex)
                                  ("M-x" . execute-extended-command)
@@ -298,6 +309,7 @@
                                  ("R" . restart)
                                  ("Z Z" . quit)
                                  ("f" . hint)
+                                 ("g g" . scroll-to-top)
                                  ("h" . back)
                                  ("i" . insert-mode)
                                  ("j" . tab-next)
@@ -309,11 +321,12 @@
           #:name
           (string-append "the vi scheme binds the browser's letters and keeps the "
                          "find options where every scheme keeps them"))
-        (assert-equal #:expect '("C-h" "C-w" "Z")
+        (assert-equal #:expect '("C-h" "C-w" "Z" "g")
           #:got (keymap-prefixes vi)
           #:name
-          (string-append "its prefixes are the key description, the window grammar "
-                         "and the quit sequence, and none is a command"))
+          (string-append "its prefixes are the key description, the window grammar, "
+                         "the quit sequence and the top-of-page g prefix, and none "
+                         "is a command"))
         (assert-matches #:pattern (make-regexp "not a key scheme")
           #:got (refusal-message (lambda () (key-scheme 'vim)))
           #:name "a scheme nobody defines is refused by name, listing the three")))
@@ -464,6 +477,38 @@
         (assert-equal #:expect #f
           #:got (keymap-ref vi "M-v")
           #:name "M-v is not taken from a vi page")))
+
+    (test "the scroll-to-top and scroll-to-end shortcuts are bound in every scheme"
+      (let ((emacs (key-scheme 'emacs))
+            (cua (key-scheme 'cua))
+            (vi (key-scheme 'vi)))
+        (for-each
+         (lambda (scheme)
+           (assert-equal #:expect 'scroll-to-top
+             #:got (keymap-ref scheme "HOME")
+             #:name "HOME scrolls the focused page to its top in every scheme")
+           (assert-equal #:expect 'scroll-to-end
+             #:got (keymap-ref scheme "END")
+             #:name "END scrolls the focused page to its end in every scheme"))
+         (list emacs cua vi))
+        (assert-equal #:expect 'scroll-to-top
+          #:got (keymap-ref emacs "M-<")
+          #:name "M-< is the Emacs beginning-of-page jump")
+        (assert-equal #:expect 'scroll-to-end
+          #:got (keymap-ref emacs "M->")
+          #:name "M-> is the Emacs end-of-page jump")
+        (assert-equal #:expect 'scroll-to-top
+          #:got (keymap-ref cua "C-HOME")
+          #:name "C-HOME is the CUA document-top jump")
+        (assert-equal #:expect 'scroll-to-end
+          #:got (keymap-ref cua "C-END")
+          #:name "C-END is the CUA document-end jump")
+        (assert-equal #:expect 'scroll-to-top
+          #:got (keymap-ref vi "g g")
+          #:name "gg is the Vim top-of-page jump")
+        (assert-equal #:expect 'scroll-to-end
+          #:got (keymap-ref vi "G")
+          #:name "G is the Vim end-of-page jump")))
 
     (test "Shift-arrows are windmove in emacs and stay page keys in CUA and vi"
       (let ((emacs (key-scheme 'emacs))
@@ -660,9 +705,13 @@
                                  ("C-x t o" . "tab-next")
                                  ("C-x t p" . "tab-pin")
                                  ("C-x t u" . "tab-reopen")
+                                 ("END" . "scroll-to-end")
                                  ("F5" . "reload")
                                  ("H" . "back")
+                                 ("HOME" . "scroll-to-top")
                                  ("L" . "forward")
+                                 ("M-<" . "scroll-to-top")
+                                 ("M->" . "scroll-to-end")
                                  ("M-c" . "find-toggle-case")
                                  ("M-n" . "find-next")
                                  ("M-r" . "find-toggle-regex")

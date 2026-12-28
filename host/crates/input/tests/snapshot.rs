@@ -64,8 +64,9 @@ fn the_cores_fixture_decodes_into_the_six_fields() {
     // (`C-x b` switch-buffer, `C-x C-s` save-page, and the `M-s` search prefix
     // with `M-s l` consult-open and `M-s r` consult-search), the independent-
     // buffer prefix `C-x 4` with `C-x 4 b` switch-buffer-here, `C-x 4 f`
-    // open-url-new-buffer and `C-x 4 n` new-buffer, and the four Shift-arrow
-    // windmove chords.  A
+    // open-url-new-buffer and `C-x 4 n` new-buffer, the page-end jumps `HOME`
+    // and `END` with the Emacs `M-<` and `M->` spellings, and the four
+    // Shift-arrow windmove chords.  A
     // `BTreeMap` is
     // sorted by the chord's spelling, which is why `C-g` comes before the `C-r`
     // and `C-s` ones and the `C-x` ones, the capital letters come before the
@@ -106,9 +107,13 @@ fn the_cores_fixture_decodes_into_the_six_fields() {
             ("C-x t o".to_owned(), "tab-next".to_owned()),
             ("C-x t p".to_owned(), "tab-pin".to_owned()),
             ("C-x t u".to_owned(), "tab-reopen".to_owned()),
+            ("END".to_owned(), "scroll-to-end".to_owned()),
             ("F5".to_owned(), "reload".to_owned()),
             ("H".to_owned(), "back".to_owned()),
+            ("HOME".to_owned(), "scroll-to-top".to_owned()),
             ("L".to_owned(), "forward".to_owned()),
+            ("M-<".to_owned(), "scroll-to-top".to_owned()),
+            ("M->".to_owned(), "scroll-to-end".to_owned()),
             ("M-c".to_owned(), "find-toggle-case".to_owned()),
             ("M-n".to_owned(), "find-next".to_owned()),
             ("M-r".to_owned(), "find-toggle-regex".to_owned()),

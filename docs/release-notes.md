@@ -1,3 +1,52 @@
+# v1.1.28 -- scroll to the ends in every scheme, and an opaque prompt panel
+
+This is `v1.1.28`.  It adds the page-end shortcuts the key schemes were missing,
+fixes how the host spells shifted characters, and gives the prompt (minibuffer)
+an opaque styled surface instead of letting the page show through.
+
+## Page ends and the shifted-character chord
+
+- `scroll-to-top` and `scroll-to-end` are new core commands.  They evaluate one
+  page script that calls `window.scrollTo` on `document.scrollingElement` (for
+  the end, using the largest of the scrolling element's, `documentElement`'s and
+  `body`'s `scrollHeight`), keeping the horizontal position; a window with no
+  page or no view refuses by name before any script is evaluated.
+- Every scheme binds both: `HOME` and `END` in emacs, cua and vi; emacs adds
+  `M-<` and `M->`, cua adds `C-HOME` and `C-END`, and vi adds `gg` and `G`.
+- `host/crates/chrome/src/input.rs` and `host/crates/anansi-host/src/browser.rs`
+  no longer add `S-` to a single-character key whose toolkit keyval already
+  carries Shift (`Shift+h` is `H`, `Alt+Shift+comma` is `M-<`, `Shift+1` is
+  `!`), while named keys keep it (`S-TAB`, `S-LEFT`, `S-F3`).  That makes the
+  new `M-<`/`M->` bindings and the existing uppercase bindings (`H`, `L`, `R`,
+  `F`, `N`, `G`) route as documented.
+
+## An opaque prompt panel
+
+- The prompt box in `host/crates/chrome/src/native.rs` carries the
+  `anansi-prompt` CSS class, and `(anansi face)` defines the `prompt` face:
+  light `#ffffff` behind `#333333`, dark `#232830` behind `#e6e6e6`, with
+  `4px 0` padding, a 1px border and a 6px radius.  The face is in the frosted
+  glass surface set, so `frosted-glass` still makes it translucent when asked.
+  The M-x palette and the bottom context prompt no longer let the page show
+  through.
+- `protocol/fixtures/policy.json` and `protocol/fixtures/keys-emacs.json` were
+  regenerated with the new face and bindings, `scripts/policy-bundle.scm` and
+  `scripts/policy-snapshot.scm` are their generators, and the palette golden
+  image `host/crates/chrome/tests/golden/palette-prompt.png` was re-recorded
+  for the solid panel.
+- The manual (Navigation, Key schemes and Faces), `docs/host.md` and
+  `docs/architecture.md` document the commands, keys and face; the
+  `scroll-to-top`/`scroll-to-end` tests cover the script, every refusal and
+  every scheme's bindings, and the face tests require `anansi-prompt` in the
+  default set and in both theme sheets.
+
+## Film
+
+`maak reshot` re-recorded the README's short GIF and long video and the fifteen
+per-feature clips in `resources/docs/` from one fresh session, refreshing every
+manifest and SHA-256; the prompt panels in the palette and context-menu scenes
+now show the solid surface.
+
 # v1.1.27 -- anansi is packaged for Void Linux and Debian
 
 This is `v1.1.27`.  The tree now carries its own distribution packaging beside

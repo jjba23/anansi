@@ -488,9 +488,13 @@ adds `C-h k', Emacs's key
 description, which reads a sequence in a prompt and names the command it runs.
 Scrolling is bound the way Emacs binds it and the way a CUA browser does:
 `C-v' and `M-v' scroll the focused page down and up by most of a pane, and
-`PGDN' and `PGUP' are the same commands in every scheme.  The move is sent as a
-`view.command` `scroll` and the host eases it over frames, so a wheel notch or a
-page key moves smoothly instead of jumping.
+`PGDN' and `PGUP' are the same commands in every scheme.  `HOME' and `END'
+jump to the top and the end of the page in every scheme, `M-<' and `M->' are the
+Emacs spellings of those jumps, and they run `scroll-to-top' and
+`scroll-to-end'.  The move is sent as a `view.command` `scroll` and the host
+eases it over frames, so a wheel notch or a page key moves smoothly instead of
+jumping; the jumps to the ends evaluate one page script and reach the ends
+whatever the document's height.
 
 The map is fresh on every call: schemes are templates a user's setting picks, and
 a mode that bound a key into the shared map would change every later session."
@@ -550,6 +554,10 @@ a mode that bound a key into the shared map would change every later session."
     (define-key keymap "M-v" 'scroll-page-up)
     (define-key keymap "PGDN" 'scroll-page-down)
     (define-key keymap "PGUP" 'scroll-page-up)
+    (define-key keymap "HOME" 'scroll-to-top)
+    (define-key keymap "END" 'scroll-to-end)
+    (define-key keymap "M-<" 'scroll-to-top)
+    (define-key keymap "M->" 'scroll-to-end)
     (define-key keymap "C-s" 'find-in-page)
     (define-key keymap "C-r" 'find-in-page-backward)
     (define-key keymap "M-n" 'find-next)
@@ -590,8 +598,10 @@ as well, because an option is a property of the search and not of the scheme.
 None of the five is a letter, so no page letter is taken, and `S-F3' is not a
 prefix of `F3': a chord either is a sequence of its own or it is not.  `PGDN'
 and `PGUP' scroll the page down and up by most of a pane, the CUA and vi
-spelling of the emacs scheme's `C-v' and `M-v'.  ADR-094 adds `M-l' for `hint'
--- the chord a browser taught for a link's address -- and `C-h b' for
+spelling of the emacs scheme's `C-v' and `M-v'; `HOME' and `END' jump to the
+top and the end, and `C-HOME' and `C-END' are the same commands as the CUA
+applications that spell a document jump with Control.  ADR-094 adds `M-l' for
+`hint' -- the chord a browser taught for a link's address -- and `C-h b' for
 `describe-bindings' under the `C-h' prefix the scheme already has."
   (let ((keymap (make-keymap 'cua)))
     (define-key keymap "M-x" 'execute-extended-command)
@@ -604,6 +614,10 @@ spelling of the emacs scheme's `C-v' and `M-v'.  ADR-094 adds `M-l' for `hint'
     (define-key keymap "C-+" 'zoom)
     (define-key keymap "PGDN" 'scroll-page-down)
     (define-key keymap "PGUP" 'scroll-page-up)
+    (define-key keymap "HOME" 'scroll-to-top)
+    (define-key keymap "END" 'scroll-to-end)
+    (define-key keymap "C-HOME" 'scroll-to-top)
+    (define-key keymap "C-END" 'scroll-to-end)
     (define-key keymap "C-f" 'find-in-page)
     (define-key keymap "F3" 'find-next)
     (define-key keymap "S-F3" 'find-previous)
@@ -630,7 +644,8 @@ host in one snapshot and no key asks the core which mode it is in (invariant 2)
 visit tree, `j' and `k' move between tabs, `r' reloads and `R' restarts, `C-g'
 stops a load, `/', `n' and `N' are the page search, `:' is the command palette,
 `C-w' is the window prefix (`C-w s' splits below, `C-w v' splits to the right,
-`C-w o' moves focus), `PGDN' and `PGUP' scroll the page, `i' enters insert mode,
+`C-w o' moves focus), `PGDN' and `PGUP' scroll the page, `HOME' / `END' and
+`gg' / `G' jump to the top and the end, `i' enters insert mode,
 `C-h k' describes a key, and `Z Z' quits.
 
 The letters are the point, and so is what they cost: in this scheme `h', `j',
@@ -671,6 +686,12 @@ The map is fresh on every call, as the other two schemes' maps are."
     (define-key keymap "C-w o" 'other-window)
     (define-key keymap "PGDN" 'scroll-page-down)
     (define-key keymap "PGUP" 'scroll-page-up)
+    (define-key keymap "HOME" 'scroll-to-top)
+    (define-key keymap "END" 'scroll-to-end)
+    ;; Vim's document jumps: `gg' to the top and `G' to the end, beside the
+    ;; page keys every scheme keeps and the Home/End a keyboard already carries.
+    (define-key keymap "g g" 'scroll-to-top)
+    (define-key keymap "G" 'scroll-to-end)
     (define-key keymap "i" 'insert-mode)
     (define-key keymap "C-h k" 'describe-key)
     (define-key keymap "C-h b" 'describe-bindings)

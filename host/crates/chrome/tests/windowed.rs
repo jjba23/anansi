@@ -628,14 +628,14 @@ fn exercise_prompt(window: &ChromeWindow, inputs: &Receiver<WindowInput>) -> Res
     ));
     sleep(Duration::from_millis(300));
 
-    // A column through the prompt's title, input and rows.  The exact rows start
-    // below the page, so click through the lower part of the window; a click on the
-    // title or input is an outside choice and leaves the prompt showing in this
-    // process, which never runs a host.
+    // A column through the prompt's title, input and rows.  The exact rows sit
+    // above the prompt's bottom padding at the bottom of the page area, so scan
+    // that band of the window; a click on the title or input is an outside choice
+    // and leaves the prompt showing in this process, which never runs a host.
     let mut clicked = None;
     let mut row_y = None;
     let mut saw_outside = false;
-    for y in (820..=980).step_by(8) {
+    for y in (700..=830).step_by(4) {
         input.motion(60, y)?;
         input.button(1, true)?;
         input.button(1, false)?;

@@ -544,6 +544,24 @@
                 #:prompt (scripted-prompt script)
                 #:send (lambda (message) #t)))
 
+;; A recording session whose page answers an `evaluate' with ANSWER, the string
+;; a page script returns.  The scroll-to-an-edge commands are the ones that need
+;; it: every other request stays the empty object the recording host answers.
+(define* (page-script-session recorded #:key (answer "scrolled"))
+  (make-session
+   #:request (lambda (method parameters)
+               (vector-set! recorded 0
+                            (cons (cons method parameters) (vector-ref recorded 0)))
+               (cond
+                 [(equal? "view.create" method)
+                  (list (cons "view" %view))]
+                 [(and (equal? "view.command" method)
+                    (equal? "evaluate" (assoc-ref parameters "command")))
+                  (list (cons "value" answer))]
+                 [else '()]))
+   #:close (lambda () #t)
+   #:send (lambda (message) #t)))
+
 ;; ====== The M1-01 conversation, with no socket either ======
 
 ;; One scripted core-to-host conversation: the requests it made (oldest first in
@@ -1257,6 +1275,7 @@
                               password-fill password-save password-list
                               tab-new tab-close tab-next tab-previous tab-move tab-pin
                               tab-unload tab-reopen zoom scroll-page-down scroll-page-up
+                              scroll-to-top scroll-to-end
                               find-in-page find-in-page-backward find-next find-previous
                               find-toggle-case find-toggle-regex
                               switch-engine
@@ -2797,7 +2816,53 @@
         (assert-matches #:pattern (make-regexp "scroll-page-up")
           #:got (refusal-message
                  (lambda () (session-dispatch session 'scroll-page-up '())))
-          #:name "and the upward twin refuses naming itself")))
+          #:name "and the upward twin refuses naming itself")
+        (assert-matches #:pattern (make-regexp "scroll-to-top")
+          #:got (refusal-message
+                 (lambda () (session-dispatch session 'scroll-to-top '())))
+          #:name "scroll-to-top refuses in the same sentence, naming itself")
+        (assert-matches #:pattern (make-regexp "scroll-to-end")
+          #:got (refusal-message
+                 (lambda () (session-dispatch session 'scroll-to-end '())))
+          #:name "and scroll-to-end names itself too")))
+
+    (test "scroll-to-top and scroll-to-end evaluate one page scroll script"
+      (let* ((recorded (make-requests))
+             (session (page-script-session recorded)))
+        (session-dispatch session 'open-url (list %url))
+        (forget-requests! recorded)
+        (let ((window (session-window session)))
+          (assert-true (eq? window (session-dispatch session 'scroll-to-top '()))
+            #:name "scroll-to-top answers the focused window"))
+        (let* ((request (car (recorded-requests recorded)))
+               (params (cdr request))
+               (script (assoc-ref (assoc-ref params "arguments") "script")))
+          (assert-equal #:expect "v7"
+            #:got (assoc-ref params "view")
+            #:name "the script is evaluated in the focused window's view")
+          (assert-equal #:expect "evaluate"
+            #:got (assoc-ref params "command")
+            #:name "the page command is evaluate")
+          (assert-true (and (string-contains script "window.scrollTo") #t)
+            #:name "the script scrolls the window rather than stepping pixels")
+          (assert-true (and (string-contains script "window.scrollX||0,0") #t)
+            #:name "scroll-to-top goes to the vertical top and keeps the column"))
+        (forget-requests! recorded)
+        (session-dispatch session 'scroll-to-end '())
+        (let* ((request (car (recorded-requests recorded)))
+               (params (cdr request))
+               (script (assoc-ref (assoc-ref params "arguments") "script")))
+          (assert-equal #:expect "evaluate"
+            #:got (assoc-ref params "command")
+            #:name "scroll-to-end is one evaluate as well")
+          (assert-true (and (string-contains script "scrollHeight") #t)
+            #:name "the end reads the scrolling element's full height")
+          (assert-true
+            (and (string-contains
+                  script
+                  "window.scrollTo(window.scrollX||0,bottom)")
+              #t)
+            #:name "and scrolls there without touching the horizontal position"))))
 
     (test "zoom asks the engine for the factor and remembers it per buffer"
       (let* ((conversation (make-conversation))

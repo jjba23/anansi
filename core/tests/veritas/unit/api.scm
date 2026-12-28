@@ -126,7 +126,8 @@ the set, not the walk."
     hint hint-new-tab jump-heading describe-bindings
     reload stop restart back
     forward visit-tree tab-new tab-close tab-next tab-previous tab-move tab-pin
-    tab-unload tab-reopen zoom scroll-page-down scroll-page-up switch-engine
+    tab-unload tab-reopen zoom scroll-page-down scroll-page-up scroll-to-top scroll-to-end
+    switch-engine
     quit-session show-start-page
     ;; M1-09: the tab forest as a mode reads it -- the tab, the workspace, the
     ;; strip rows and the seven commands above.  M1-10 adds the lifecycle a mode

@@ -631,6 +631,10 @@ page changes while you type shows up in the mode line at once.
 | `C-x C-+` | `C-+` | `zoom` | set the page's zoom factor (type the factor after the name in `M-x`) |
 | `C-v` | `PGDN` | `scroll-page-down` | scroll the focused page down by 90% of the pane |
 | `M-v` | `PGUP` | `scroll-page-up` | scroll the focused page up by 90% of the pane |
+| `HOME` | `HOME` | `scroll-to-top` | scroll the focused page to its top |
+| `M-<` | `C-HOME` | `scroll-to-top` | the Emacs and CUA page-top chords |
+| `END` | `END` | `scroll-to-end` | scroll the focused page to its end |
+| `M->` | `C-END` | `scroll-to-end` | the Emacs and CUA page-end chords |
 
 `M-x` opens the command palette over every command with an interactive spec.  It
 shows ten matches, filters by command name as you type, and runs the chosen row
@@ -683,6 +687,17 @@ and an unmodified wheel notch takes the same eased path at 80 logical points per
 notch, so a wheel or a page key glides instead of jumping.  A held Ctrl or Shift
 keeps the engine's own wheel path (Ctrl-wheel zoom and Shift-wheel horizontal
 scrolling), and a trackpad's fractional points go straight to the engine.
+
+`scroll-to-top` and `scroll-to-end` jump the focused page to the top and the
+end.  `HOME` and `END` run them in all three schemes; the Emacs scheme spells
+them `M-<` and `M->`, the CUA scheme adds `C-HOME` and `C-END`, and vi adds
+`gg` and `G`.  Each command evaluates one page script that calls
+`window.scrollTo` on the document's scrolling element (reading its full
+`scrollHeight` for the end), so it reaches the end whatever the document's
+height and leaves the horizontal position alone.  The page's URL, load state
+and the buffer's variables are untouched: a jump is a reading position, not a
+navigation.  A window with no page or no view refuses by name before any script
+is evaluated.
 
 `switch-engine` takes an engine name and recreates every pane showing the
 focused buffer on that engine.  The name is one of `chromium`, `webkit`,
@@ -771,10 +786,12 @@ knows: `C-x b` switches buffer, `C-x C-s` saves the page, `C-x 8` is the
 character prefix (`C-x 8 RET` `insert-char`, `C-x 8 e` `insert-emoji`), and `M-s` is the
 search prefix with `M-s l` on `consult-open` and `M-s r` on `consult-search`;
 `cua` puts `C-o` on open, `F5` on reload, `C-f` / `F3` / `S-F3` on
-the find bar, `M-LEFT` and `M-RIGHT` on the visit tree and `C-q` on quit; `vi`
-gives `h` and `l` to the visit tree, `j` and `k` to the tab strip, `r` to reload,
-`R` to restart, `/` / `n` / `N` to the page search, `:` and `M-x` to the command
-palette, `C-w s` / `C-w v` / `C-w o` to the panes and `Z Z` to quit.
+the find bar, `M-LEFT` and `M-RIGHT` on the visit tree, `C-HOME` / `C-END` on
+the page's top and end and `C-q` on quit; `vi` gives `h` and `l` to the visit
+tree, `j` and `k` to the tab strip, `r` to reload, `R` to restart, `/` / `n` /
+`N` to the page search, `gg` and `G` to the page's top and end, `:` and `M-x`
+to the command palette, `C-w s` / `C-w v` / `C-w o` to the panes and `Z Z` to
+quit.
 
 `vi`'s letters are the point and also its cost: `h`, `j`, `k`, `l`, `n`, `N`, `r`,
 `R` and `:` belong to the browser in that scheme, so a page receives them only
@@ -1861,8 +1878,10 @@ two backends draw the same colours instead of each deciding its own.
 
 The default faces cover the window, the mode line's roles (the buffer and its
 modes, the URL, the title, the load state, the zoom factor and the find count),
-the echo area, the tab strip and its states, the tab's close mark, and the
-prompt and its annotation.  Hovering a tab, its close mark or a prompt row is a
+the echo area, the tab strip and its states, the tab's close mark, the prompt
+panel (`prompt`, the solid surface behind the title, input, rows and preview),
+the context menu and the prompt's annotation.  Hovering a tab, its close mark or
+a prompt row is a
 `:hover` attribute of that element's face, so the hover state is rendered as
 `.class:hover` right after the face's own rule and the window keeps no
 interaction sheet of its own (ADR-095): a mode that restyles a face restyles

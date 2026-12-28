@@ -1,8 +1,8 @@
 anansi demo video
 ================
 output: resources/anansi-demo.mp4
-sha256: 7cd6f1234f71d5ef6329e38432e2af32fcfac2ff560bacbd10445734fb57a738
-bytes: 12179401
+sha256: 142b66bf91b75cf268a4e2350202b9070382c800cdb1a6dba64f2f28cc840333
+bytes: 12253236
 format: video
 cut: long
 scenes: 40
@@ -63,7 +63,7 @@ script: scripts/demo-gif.scm
 script-sha256: cb936401d8a06e77e746ccb11ac6dd4d867f94f547e36cccc6f2e7f8dd2cd9de
 config: reports/demo-gif/config.scm
 config-sha256: 4ae7423f4adda0bac96a040af4fe2c6f130d20f91dd8e2fc7c0f84db9c545ecb
-git-commit: 3a4caa1f4e177c028cf46705c4ed99f287b9a8a0
+git-commit: b41411c07d9e6edc97a57d8408cafbdf1450904b
 
 git-status: dirty
 tools:

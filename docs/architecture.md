@@ -316,7 +316,11 @@ Vertico style (ADR-085).  `v1.1.12` eases wheel notches and page-key scrolls ove
 the host's 16 ms frame clock (ADR-087), binds `C-v` / `M-v` in emacs and
 `PGDN` / `PGUP` in every scheme to `scroll-page-down` / `scroll-page-up`, and
 gives the prompt the completion-list movement, paging, abort and reverse-find
-keys (ADR-087).  `v1.1.13` makes the pinned CEF runtime a package of its own
+keys (ADR-087).  `v1.1.28` adds `scroll-to-top` / `scroll-to-end` bound to
+`HOME` / `END` in every scheme (`M-<` / `M->` in emacs, `C-HOME` / `C-END` in
+cua, `gg` / `G` in vi), fixes the host chord so shifted characters are not
+given a second `S-` modifier, and styles the prompt panel itself with the
+`prompt` face so its background is opaque.  `v1.1.13` makes the pinned CEF runtime a package of its own
 (`anansi-cef`, ADR-088): the chromium column of the matrix below is what an
 **installed** browser answers, not only what a checkout with a filled cache does,
 because both recipes compile the adapter in and name the distribution as

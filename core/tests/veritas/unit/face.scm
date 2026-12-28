@@ -260,6 +260,13 @@
         (assert-matches #:pattern (make-regexp "rgba\\(30, 30, 30, 0\\.8\\)")
           #:got dark
           #:name "and the dark one keeps its own channels under the same alpha")
+        (assert-true (and (string-contains
+                           light
+                           (string-append
+                            ".anansi-prompt { color: #333333; "
+                            "background-color: rgba(255, 255, 255, 0.8);"))
+                       #t)
+          #:name "the prompt panel takes the frosted-glass background and blur")
         (assert-matches #:pattern (make-regexp "backdrop-filter: blur\\(12px\\)")
           #:got light
           #:name "the tab strip carries the configured blur")
@@ -365,8 +372,9 @@
            "anansi-echo" "anansi-message" "anansi-error"
            "anansi-tab-strip" "anansi-tab" "anansi-tab-active"
            "anansi-tab-pinned" "anansi-tab-unloaded"
-           "anansi-tab-crashed" "anansi-which-key" "anansi-context-menu"
-           "anansi-prompt-row" "anansi-prompt-title" "anansi-prompt-input"
+           "anansi-tab-crashed" "anansi-which-key" "anansi-prompt"
+           "anansi-context-menu" "anansi-prompt-row" "anansi-prompt-title"
+           "anansi-prompt-input"
            "anansi-prompt-selected" "anansi-prompt-preview"))
         (assert-equal #:expect (length classes)
           #:got (length (delete-duplicates classes))
@@ -386,7 +394,17 @@
           #:name "the light stylesheet is not empty")
         (assert-true (not (string=? (faces-css registry 'light)
                                     (faces-css registry 'dark)))
-          #:name "and the dark one is a different sheet, not a copy")))))
+          #:name "and the dark one is a different sheet, not a copy")
+        (assert-true (and (string-contains
+                           (faces-css registry 'light)
+                           ".anansi-prompt { color: #333333; background-color: #ffffff;")
+                       #t)
+          #:name "the prompt panel has an opaque light surface behind its rows")
+        (assert-true (and (string-contains
+                           (faces-css registry 'dark)
+                           ".anansi-prompt { color: #e6e6e6; background-color: #232830;")
+                       #t)
+          #:name "and its dark surface keeps the page from showing through")))))
 
 (define (spec)
   (veritas-run face-suite))

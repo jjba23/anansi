@@ -26,7 +26,7 @@ script: scripts/demo-gif.scm
 script-sha256: cb936401d8a06e77e746ccb11ac6dd4d867f94f547e36cccc6f2e7f8dd2cd9de
 config: reports/doc-gifs/config.scm
 config-sha256: 4ae7423f4adda0bac96a040af4fe2c6f130d20f91dd8e2fc7c0f84db9c545ecb
-git-commit: 3a4caa1f4e177c028cf46705c4ed99f287b9a8a0
+git-commit: b41411c07d9e6edc97a57d8408cafbdf1450904b
 
 git-status: dirty
 tools:

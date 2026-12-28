@@ -1,8 +1,8 @@
 anansi demo gif
 ================
 output: resources/docs/context-menu.gif
-sha256: 24e86fb93edb2db99e2c5a1dd0983aad042cc8dd15a2dfc45cb0129f5b7e2899
-bytes: 193013
+sha256: d706cdb9e65e8682caf58220014a06a93cf444114546211ad6c4eab342d3f7d4
+bytes: 178671
 format: gif
 cut: feature context-menu
 scenes: 2
@@ -24,7 +24,7 @@ script: scripts/demo-gif.scm
 script-sha256: cb936401d8a06e77e746ccb11ac6dd4d867f94f547e36cccc6f2e7f8dd2cd9de
 config: reports/doc-gifs/config.scm
 config-sha256: 4ae7423f4adda0bac96a040af4fe2c6f130d20f91dd8e2fc7c0f84db9c545ecb
-git-commit: 3a4caa1f4e177c028cf46705c4ed99f287b9a8a0
+git-commit: b41411c07d9e6edc97a57d8408cafbdf1450904b
 
 git-status: dirty
 tools:

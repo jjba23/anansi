@@ -21,6 +21,12 @@ members = ["host/crates/*"]
 # The version of this checkout, and the only one: the git tag says it too, and a
 # test compares the two rather than keeping a second copy.  The tree is still
 # experimenting, so every number here but 1.0.0 is an experimental snapshot --
+# 1.1.28 adds `scroll-to-top` and `scroll-to-end` with the page-end shortcuts in
+# every key scheme (`HOME`/`END`, plus `M-<`/`M->` in emacs, `C-HOME`/`C-END` in
+# cua and `gg`/`G` in vi), fixes the host chord so a shifted character is not
+# given a second `S-` modifier, and styles the prompt panel with the `prompt`
+# face so its surface is opaque instead of letting the page show through.
+#
 # 1.1.27 packages the browser for Void Linux and Debian: `packaging/void/anansi/
 # template` is an xbps-src recipe and `packaging/debian/anansi/debian/` a
 # debhelper source package, both building the WebKitGTK engine and staging the
@@ -404,7 +410,7 @@ members = ["host/crates/*"]
 # view has its own request context and proxy, and block, upgrade and redirect
 # rules are applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-version = "1.1.27"
+version = "1.1.28"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

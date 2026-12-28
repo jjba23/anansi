@@ -435,7 +435,12 @@ fn chord_of_key(key: gtk::gdk::Key, modifiers: gtk::gdk::ModifierType) -> Option
     {
         chord = chord.with_meta();
     }
-    if modifiers.contains(Gdk::SHIFT_MASK) {
+    // A single character already carries Shift in its keyval (`Shift+h` is `H`,
+    // `Shift+1` is `!`, `Shift+comma` is `<`), so the toolkit's mask must not be
+    // added a second time.  The keymap spells those chords by the character
+    // itself (`"H"`, `"!"`, `"M-<"`); a named key is where `S-` belongs (`S-TAB`,
+    // `S-LEFT`, `S-F3`).
+    if modifiers.contains(Gdk::SHIFT_MASK) && !matches!(key, ChordKey::Char(_)) {
         chord = chord.with_shift();
     }
     Some(chord)
@@ -1693,6 +1698,33 @@ mod tests {
             state.cancel(),
             Vec::<ImeEvent>::new(),
             "after an ending there is no composition left to cancel"
+        );
+    }
+
+    #[test]
+    fn a_shifted_character_does_not_gain_a_second_shift_modifier() {
+        use gtk4::gdk::{Key, ModifierType};
+
+        assert_eq!(
+            chord_of_key(Key::H, ModifierType::SHIFT_MASK).map(|chord| chord.canonical()),
+            Some("H".to_owned()),
+            "Shift+h is the capital the keymap spells H, not S-H"
+        );
+        assert_eq!(
+            chord_of_key(Key::less, ModifierType::ALT_MASK | ModifierType::SHIFT_MASK)
+                .map(|chord| chord.canonical()),
+            Some("M-<".to_owned()),
+            "Alt+Shift+comma is the Emacs M-<, with no duplicate shift"
+        );
+        assert_eq!(
+            chord_of_key(Key::exclam, ModifierType::SHIFT_MASK).map(|chord| chord.canonical()),
+            Some("!".to_owned()),
+            "Shift+1 is the character it types"
+        );
+        assert_eq!(
+            chord_of_key(Key::Tab, ModifierType::SHIFT_MASK).map(|chord| chord.canonical()),
+            Some("S-TAB".to_owned()),
+            "a named key keeps its shift: S-TAB is not TAB"
         );
     }
 

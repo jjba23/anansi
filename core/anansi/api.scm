@@ -566,6 +566,8 @@
                zoom
                scroll-page-down
                scroll-page-up
+               scroll-to-top
+               scroll-to-end
                make-find-state
                find-state?
                find-query
@@ -771,7 +773,7 @@
 ;;          the command and nothing else.
 
 (define %version
-  "1.1.27")
+  "1.1.28")
 
 (define (anansi-version)
   "Return the version of this checkout as a string.

@@ -1,3 +1,15 @@
+anansi (1.1.28-1) unstable; urgency=medium
+
+  * Page-end shortcuts in every scheme: scroll-to-top and scroll-to-end bound
+    to HOME/END (plus M-< / M-> in emacs, C-HOME / C-END in cua and gg / G in
+    vi).
+  * The host no longer adds a second S- modifier to shifted characters, so
+    M-< / M-> and the uppercase bindings route as documented.
+  * The prompt panel carries the new anansi-prompt class and prompt face so its
+    surface is opaque in both themes; the palette golden was refreshed.
+
+ -- Josep Bigorra <jjbigorra@gmail.com>  Mon, 28 Dec 2026 17:52:00 +0100
+
 anansi (1.1.27-1) unstable; urgency=medium
 
   * Initial packaging: the browser (host and window), the Guile core and its

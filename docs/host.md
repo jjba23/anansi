@@ -367,7 +367,12 @@ is sent back to the core as a reliable command event:
 the core runs through the same interactively-called path `M-x` uses.  `C-v`,
 `M-v`, `PGDN` and `PGUP` scroll the focused page because the core compiles them
 to `scroll-page-down` and `scroll-page-up`, which send `view.command` `scroll`
-with a step of 90% of the focused pane's height.  The host
+with a step of 90% of the focused pane's height.  `HOME`, `END`, `M-<` and
+`M->` (plus `C-HOME`/`C-END` in CUA and `gg`/`G` in vi) run `scroll-to-top` and
+`scroll-to-end`, which evaluate one page script calling `window.scrollTo` on
+the document's scrolling element.  A shifted character keeps the character the
+toolkit reported (`Shift+h` is `H`, `Alt+Shift+comma` is `M-<`) without a
+second `S-` modifier; named keys keep theirs (`S-TAB`, `S-LEFT`, `S-F3`).  The host
 sends no arguments, because a chord carries none: a no-argument command runs,
 while a command that needs an argument refuses by name and says to give it after
 the command's name in `M-x`.  The

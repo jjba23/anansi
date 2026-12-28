@@ -429,6 +429,8 @@
             zoom
             scroll-page-down
             scroll-page-up
+            scroll-to-top
+            scroll-to-end
             switch-engine
             show-start-page
             show-error-page
@@ -4594,6 +4596,17 @@ area; a page with no focused editable field refuses by name."
     (define-command registry 'scroll-page-up '()
                     "Scroll the focused page up by most of one pane."
                     scroll-page-up
+                    #:interactive '())
+    ;; Jumping to the ends of the page.  The page script scrolls the document's
+    ;; own scrolling element; these take no argument and are bound in every
+    ;; scheme, so M-x, HOME/END, M-< / M->, C-HOME / C-END and gg / G reach them.
+    (define-command registry 'scroll-to-top '()
+                    "Scroll the focused page to its top."
+                    scroll-to-top
+                    #:interactive '())
+    (define-command registry 'scroll-to-end '()
+                    "Scroll the focused page to its end."
+                    scroll-to-end
                     #:interactive '())
     ;; The page search (M2-04).  None of the six asks for an argument: the query
     ;; is typed into the prompt `find-in-page' opens, and the options are toggles,
@@ -8805,13 +8818,11 @@ the host has not created says so too, because there is no engine view to zoom."
 
 ;; ====== Scrolling the page ======
 
-;; Move the focused window's page by a whole number of logical points: positive
-;; is down, negative is up.  The step is 90% of the pane's height from the
-;; core's own layout, rounded to the nearest pixel, so a page key overlaps a
-;; little with the page just read instead of hiding a line.  The host eases the
-;; request over frames (`view.command` `scroll`): the core sends the destination
-;; of this one move and never receives wheel ticks.
-(define (scroll-page session procedure direction)
+;; The window and view a scroll command acts on, refusing by name when the
+;; focused window has no page or no view.  Both the eased page steps and the
+;; jumps to the top or the end ask the same question, so they refuse in the same
+;; sentence.
+(define (scroll-target session procedure)
   (let ((window (session-window session)))
     (unless (window-buffer window)
       (refuse-command
@@ -8826,38 +8837,104 @@ the host has not created says so too, because there is no engine view to zoom."
          (string-append "the command ~a has nothing to scroll: the focused window "
                         "has no view")
          procedure))
-      (let* ((height (list-ref (window-rect session window) 3))
-             (step (max 1 (quotient (+ (* height 9) 5) 10)))
-             (delta (if (eq? direction 'down) step (- step))))
-        (ask session
-             %view-command
-             (list (cons "view" view)
-                   (cons "command" "scroll")
-                   (cons "arguments" (list (cons "deltaX" 0)
-                                           (cons "deltaY" delta)))))
-        window))))
+      (cons window view))))
+
+;; Move the focused window's page by a whole number of logical points: positive
+;; is down, negative is up.  The step is 90% of the pane's height from the
+;; core's own layout, rounded to the nearest pixel, so a page key overlaps a
+;; little with the page just read instead of hiding a line.  The host eases the
+;; request over frames (`view.command` `scroll`): the core sends the destination
+;; of this one move and never receives wheel ticks.
+(define (scroll-page session procedure direction)
+  (let* ((target (scroll-target session procedure))
+         (window (car target))
+         (view (cdr target))
+         (height (list-ref (window-rect session window) 3))
+         (step (max 1 (quotient (+ (* height 9) 5) 10)))
+         (delta (if (eq? direction 'down) step (- step))))
+    (ask session
+         %view-command
+         (list (cons "view" view)
+               (cons "command" "scroll")
+               (cons "arguments" (list (cons "deltaX" 0)
+                                       (cons "deltaY" delta)))))
+    window))
+
+;; The script that moves the focused page to one of its ends.  The document's
+;; own scrolling element decides the height, whichever element the page gives
+;; it to; the horizontal scroll position is kept, because these commands are
+;; the vertical moves the page keys are.  The script answers the string
+;; `scrolled', which is what `session-evaluate!' expects an evaluate to carry.
+(define (page-scroll-edge-script edge)
+  (unless (memq edge '(top end))
+    (refuse 'page-scroll-edge-script "a page edge is top or end, not ~s" edge))
+  (string-append
+   "(function(){"
+   "const root=document.scrollingElement||document.documentElement;"
+   (if (eq? edge 'top)
+     "window.scrollTo(window.scrollX||0,0);"
+     (string-append
+      "const bottom=Math.max("
+      "root?root.scrollHeight:0,"
+      "document.documentElement?document.documentElement.scrollHeight:0,"
+      "document.body?document.body.scrollHeight:0);"
+      "window.scrollTo(window.scrollX||0,bottom);"))
+   "return 'scrolled';})()"))
+
+;; Evaluate one scroll-to-an-edge script in the focused page, returning the
+;; focused window.  A host that cannot evaluate a script, or a page that does
+;; not answer the string the script returns, is a command refusal by name.
+(define (scroll-to-edge session procedure edge)
+  (let* ((target (scroll-target session procedure))
+         (window (car target))
+         (view (cdr target)))
+    (session-evaluate! session procedure view
+                       (page-scroll-edge-script edge)
+                       #:purpose (symbol->string procedure))
+    window))
 
 (define (scroll-page-down session)
   "Scroll the focused page down by most of one pane, and return its window.
 
 This is the @code{scroll-page-down} command, what @code{C-v} and @code{PGDN}
-run in the emacs scheme and @code{PGDN} runs in every scheme.  It asks the
-host's @code{view.command} @code{scroll} to move @code{deltaY} down by 90% of
-the focused pane's height, rounded to a whole pixel, and the host eases that
-movement over frames.  The buffer's URL and load state are untouched: a scroll
-is a reading position, not a navigation.  A window with no page or with no view
-refuses by name before anything is sent."
+run in every scheme.  It asks the host's @code{view.command} @code{scroll} to
+move @code{deltaY} down by 90% of the focused pane's height, rounded to a whole
+pixel, and the host eases that movement over frames.  The buffer's URL and load
+state are untouched: a scroll is a reading position, not a navigation.  A window
+with no page or with no view refuses by name before anything is sent."
   (scroll-page session 'scroll-page-down 'down))
 
 (define (scroll-page-up session)
   "Scroll the focused page up by most of one pane, and return its window.
 
 This is the @code{scroll-page-up} command, what @code{M-v} and @code{PGUP}
-run in the emacs scheme and @code{PGUP} runs in every scheme.  It is
-@code{scroll-page-down} with the sign reversed: the same 90% of the focused
-pane's height, eased upward by the host.  A window with no page or with no view
-refuses by name before anything is sent."
+run in every scheme.  It is @code{scroll-page-down} with the sign reversed: the
+same 90% of the focused pane's height, eased upward by the host.  A window with
+no page or with no view refuses by name before anything is sent."
   (scroll-page session 'scroll-page-up 'up))
+
+(define (scroll-to-top session)
+  "Scroll the focused page to its top, and return its window.
+
+This is the @code{scroll-to-top} command.  It is bound to @code{HOME} in all
+three schemes, to @code{M-<} in the emacs scheme, to @code{C-HOME} in the cua
+scheme and to @code{gg} in vi.  It evaluates one page script that calls
+@code{window.scrollTo} on the document's scrolling element, so the page jumps
+to its top whatever the engine or the document's height.  A window with no page
+or with no view refuses by name before any script is evaluated, and a host that
+cannot evaluate a script refuses with the page script's own sentence."
+  (scroll-to-edge session 'scroll-to-top 'top))
+
+(define (scroll-to-end session)
+  "Scroll the focused page to its end, and return its window.
+
+This is the @code{scroll-to-end} command, the downward twin of
+@code{scroll-to-top}.  It is bound to @code{END} in all three schemes, to
+@code{M->} in the emacs scheme, to @code{C-END} in the cua scheme and to
+@code{G} in vi.  The page script reads the scrolling element's full height and
+scrolls to it, leaving the horizontal position alone; a window with no page or
+no view refuses by name before any script is evaluated."
+  (scroll-to-edge session 'scroll-to-end 'end))
 
 ;; ====== Searching the page (M2-04) ======
 

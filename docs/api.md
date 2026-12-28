@@ -3241,22 +3241,43 @@ command refuses before it opens a prompt.
 Scroll the focused page down by most of one pane, and return its window.
 
 This is the `scroll-page-down` command, what `C-v` and `PGDN`
-run in the emacs scheme and `PGDN` runs in every scheme.  It asks the
-host's `view.command` `scroll` to move `deltaY` down by 90% of
-the focused pane's height, rounded to a whole pixel, and the host eases that
-movement over frames.  The buffer's URL and load state are untouched: a scroll
-is a reading position, not a navigation.  A window with no page or with no view
-refuses by name before anything is sent.
+run in every scheme.  It asks the host's `view.command` `scroll` to
+move `deltaY` down by 90% of the focused pane's height, rounded to a whole
+pixel, and the host eases that movement over frames.  The buffer's URL and load
+state are untouched: a scroll is a reading position, not a navigation.  A window
+with no page or with no view refuses by name before anything is sent.
 
 ## `scroll-page-up`
 
 Scroll the focused page up by most of one pane, and return its window.
 
 This is the `scroll-page-up` command, what `M-v` and `PGUP`
-run in the emacs scheme and `PGUP` runs in every scheme.  It is
-`scroll-page-down` with the sign reversed: the same 90% of the focused
-pane's height, eased upward by the host.  A window with no page or with no view
-refuses by name before anything is sent.
+run in every scheme.  It is `scroll-page-down` with the sign reversed: the
+same 90% of the focused pane's height, eased upward by the host.  A window with
+no page or with no view refuses by name before anything is sent.
+
+## `scroll-to-end`
+
+Scroll the focused page to its end, and return its window.
+
+This is the `scroll-to-end` command, the downward twin of
+`scroll-to-top`.  It is bound to `END` in all three schemes, to
+`M->` in the emacs scheme, to `C-END` in the cua scheme and to
+`G` in vi.  The page script reads the scrolling element's full height and
+scrolls to it, leaving the horizontal position alone; a window with no page or
+no view refuses by name before any script is evaluated.
+
+## `scroll-to-top`
+
+Scroll the focused page to its top, and return its window.
+
+This is the `scroll-to-top` command.  It is bound to `HOME` in all
+three schemes, to `M-<` in the emacs scheme, to `C-HOME` in the cua
+scheme and to `gg` in vi.  It evaluates one page script that calls
+`window.scrollTo` on the document's scrolling element, so the page jumps
+to its top whatever the engine or the document's height.  A window with no page
+or with no view refuses by name before any script is evaluated, and a host that
+cannot evaluate a script refuses with the page script's own sentence.
 
 ## `session-add-bookmark!`
 

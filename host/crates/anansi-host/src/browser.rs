@@ -4198,7 +4198,10 @@ fn chord_of(event: &KeyEvent) -> Option<Chord> {
     if event.modifiers.alt || event.modifiers.logo {
         chord = chord.with_meta();
     }
-    if event.modifiers.shift {
+    // A single character keys an already-shifted keyval (`H`, `!`, `<`), so the
+    // Shift flag is not part of its chord; named keys keep it (`S-TAB`,
+    // `S-LEFT`, `S-F3`).  See the window's `chord_of_key` for the same rule.
+    if event.modifiers.shift && !matches!(key, Key::Char(_)) {
         chord = chord.with_shift();
     }
     Some(chord)
@@ -4648,7 +4651,7 @@ mod tests {
     };
 
     use super::{
-        Browser, CONTEXT_TARGET_LIMIT, ENGINE_NAMES, Engines, MODE_LINE_SPANS_MAX,
+        Browser, CONTEXT_TARGET_LIMIT, ENGINE_NAMES, Engines, MODE_LINE_SPANS_MAX, chord_of,
         context_target_script, parse_context_target, set_engine_url, window_rect,
     };
 
@@ -5999,6 +6002,22 @@ mod tests {
                     .any(|entry| matches!(entry, Received::Input { .. })),
             "an unconsumed release still reaches the page"
         );
+    }
+
+    #[test]
+    fn a_shifted_character_keeps_its_own_chord_not_a_second_shift() {
+        let uppercase =
+            chord_of(&KeyEvent::pressed("H").with_modifiers(Modifiers::NONE.with_shift()))
+                .expect("H is a key");
+        assert_eq!(uppercase.canonical(), "H");
+        let less = chord_of(
+            &KeyEvent::pressed("<").with_modifiers(Modifiers::NONE.with_alt().with_shift()),
+        )
+        .expect("< is a key");
+        assert_eq!(less.canonical(), "M-<");
+        let tab = chord_of(&KeyEvent::pressed("Tab").with_modifiers(Modifiers::NONE.with_shift()))
+            .expect("Tab is a key");
+        assert_eq!(tab.canonical(), "S-TAB");
     }
 
     #[test]

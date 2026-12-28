@@ -151,6 +151,14 @@ const TAB_CLOSE: &str = "anansi-tab-close";
 /// (ADR-098); this is only the fallback for a state from before that field.
 const DEFAULT_TAB_CLOSE_GLYPH: &str = "\u{00D7}";
 
+/// The CSS class the prompt panel carries.
+///
+/// The panel is the solid surface behind the title, input, rows and preview,
+/// distinct from each row's own `anansi-prompt-row` class: the row styles text
+/// and hover, the panel styles the card they sit on, so a page behind the
+/// overlay cannot show through the list.
+const PROMPT: &str = "anansi-prompt";
+
 /// The CSS class every prompt row carries.
 const PROMPT_ROW: &str = "anansi-prompt-row";
 
@@ -728,6 +736,7 @@ impl NativeChrome {
         prompt_input.add_css_class(PROMPT_INPUT);
         prompt_preview.add_css_class(PROMPT_ROW);
         prompt_preview.add_css_class(PROMPT_PREVIEW);
+        prompt.add_css_class(PROMPT);
         which_key.add_css_class(WHICH_KEY);
         tabs.add_css_class(TAB_STRIP);
         mode_line.add_css_class(MODE_LINE);

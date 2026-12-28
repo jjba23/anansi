@@ -21,7 +21,7 @@ The [milestone list](https://github.com/jjba23/anansi/milestones) is the
 progress view.  A tracking issue opens with the goal, the task checklist and
 the exit criteria; each task issue holds its scope and its "done when".
 
-# The active plan (2026-12-28, v1.1.27)
+# The active plan (2026-12-28, v1.1.28)
 
 M9 is closed; the Linux 1.0 blockers in M6/M7/M8 are what stands between this
 tree and 1.0.0.
@@ -95,6 +95,21 @@ evidence.  Beside it `anansi-host` names one feature preset per engine --
 `build-webkit`, `build-servo` and `build-all-engines` tasks; the default build
 and the gate still carry no engine.  What is still M12's is the next slice:
 multiprocess, devtools, native find and the other gaps ADR-082 names.
+
+## Settled in v1.1.28: page ends in every scheme, and an opaque prompt panel
+
+`scroll-to-top` and `scroll-to-end` are new core commands and are bound in every
+scheme: `HOME`/`END` in emacs, cua and vi; `M-<`/`M->` in emacs, `C-HOME`/`C-END`
+in cua, and `gg`/`G` in vi.  They evaluate one page script calling
+`window.scrollTo` on the document's scrolling element and keep the horizontal
+position; a window with no page or no view refuses by name.  The host's chord
+normalisation no longer adds `S-` to a shifted single character (`H`, `!`,
+`M-<`), so those bindings and the existing uppercase ones route as documented.
+The prompt box carries the `anansi-prompt` class and the new `prompt` face gives
+it an opaque light or dark surface with border, padding and radius, included in
+the frosted-glass surfaces; `protocol/fixtures/keys-emacs.json` and
+`policy.json` are regenerated and the palette golden is re-recorded.  `maak
+reshot` re-recorded the demo film and doc clips with the solid prompt panel.
 
 ## Settled in v1.1.27: anansi is packaged for Void Linux and Debian
 
@@ -393,6 +408,7 @@ control rather than a renderer; its first slice is `v1.1.9`'s).
 
 | Tag | What it is | Installable |
 | --- | --- | --- |
+| `1.1.28` | page ends and an opaque prompt panel: `scroll-to-top` / `scroll-to-end` bound to `HOME` / `END` in every scheme (`M-<` / `M->` in emacs, `C-HOME` / `C-END` in cua, `gg` / `G` in vi); the host stops adding a second `S-` to shifted characters, fixing `M-<`/`M->` and existing capitals; the prompt box gains the `anansi-prompt` class and the `prompt` face (opaque in both themes, part of frosted glass), with regenerated key/policy fixtures, refreshed palette golden and re-recorded film | yes |
 | `1.1.27` | Void and Debian packaging: `packaging/void/anansi/template` (xbps-src, cargo build style with WebKitGTK) and `packaging/debian/anansi/debian/` (debhelper control, rules, changelog, copyright, watch, metadata, autopkgtest smoke), both installing the recipes' layout through `scripts/install.scm --destdir`; `scripts/install.scm` gains `--destdir` and `--guild` | yes |
 | `1.1.26` | the published film is re-recorded on v1.1.25's chrome: `resources/anansi-demo.gif` (short cut), `resources/anansi-demo.mp4` (long cut) and all fifteen per-feature clips under `resources/docs/` are rebuilt by `maak reshot` with refreshed manifests and SHA-256s; the new clips show the DevTools context-menu row, the M-x overlay prompt and the resized frame filling the window | yes |
 | `1.1.25` | DevTools joins the right-click context menu; the M-x prompt is a bottom overlay so it no longer grows the window; the window reports its page-area size (`size` lines) and the host/core wire `window.resized` to `resize-frame!`, so buffers and splits fill the window (ADR-050's amendment; protocol grows to thirty-one events) | yes |
