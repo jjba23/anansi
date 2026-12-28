@@ -21,7 +21,7 @@ The [milestone list](https://github.com/jjba23/anansi/milestones) is the
 progress view.  A tracking issue opens with the goal, the task checklist and
 the exit criteria; each task issue holds its scope and its "done when".
 
-# The active plan (2026-12-28, v1.1.23)
+# The active plan (2026-12-28, v1.1.24)
 
 M9 is closed; the Linux 1.0 blockers in M6/M7/M8 are what stands between this
 tree and 1.0.0.
@@ -73,8 +73,12 @@ them is a 1.0 blocker:
 - [#46](https://github.com/jjba23/anansi/issues/46): a docs-consistency gate -- links, ADR numbers, the
   setting and key tables, and the §3.6 matrix against the adapters' audits -- so
   the drift v1.1.1 fixed by hand cannot come back;
-- [#47](https://github.com/jjba23/anansi/issues/47): the pane-hosted shape's test coverage beyond attach and pixels --
-  splits, a hidden view, save-page, find, zoom and downloads;
+- [#47](https://github.com/jjba23/anansi/issues/47): settled in `v1.1.24` -- the pane-hosted shape's remaining
+  controls are asserted in the window: save-page PDF and BMP, a pushed find
+  and a zoom in the pane's pixels, a permission decision, a pushed
+  `engine-download` report and a window refusing an unhostable `--engine`; the
+  window's poll timer reads a shared busy cell so an engine call's nested pump
+  no longer re-enters the host (ADR-080's amendment);
 - [#48](https://github.com/jjba23/anansi/issues/48): settled in `v1.1.10` -- `maak bench-webkit-native` measures the windowed native session's first frame, input to paint and one call's round trip into `reports/bench/webkit-native.json`, and `webkit-native-scenarios` in `config/budgets.scm` gates them with `--webkit-native` (ADR-080);
 - [#49](https://github.com/jjba23/anansi/issues/49): a golden-image check for the chrome, so a layout or theme change cannot
   pass the gate unseen.
@@ -91,6 +95,23 @@ evidence.  Beside it `anansi-host` names one feature preset per engine --
 `build-webkit`, `build-servo` and `build-all-engines` tasks; the default build
 and the gate still carry no engine.  What is still M12's is the next slice:
 multiprocess, devtools, native find and the other gaps ADR-082 names.
+
+## Settled in v1.1.24: the pane-hosted session's remaining controls are proved
+
+#47's remaining list closes in ADR-080's amendment:
+`host/crates/chrome/tests/native_engine.rs` now asserts `save_page` PDF and
+screenshot BMP in a windowed session, a pushed `FindChanged` and a `set_zoom`
+visible in the pane's pixels, a denied and allowed microphone request through
+`apply_permission`, a download report crossing as a pushed `engine-download`
+line with its bytes under `ANANSI_DOWNLOAD_DIR`, and a window refused
+`--engine <name>` for an engine it cannot host failing its open with a sentence.
+The window's poll timer now reads the host's busy cell through a shared
+`Rc<Cell<bool>>` before borrowing the host, so a print operation's nested GTK
+loop skips the tick instead of borrowing `EngineHost` a second time; the refusal
+sentence is built by `not_hostable` and unit-tested without a display.  The
+README also shows `resources/anansi-squircle.png`, a 1024x1024 RGBA squircle
+made from `resources/anansi-big.jpeg`; `resources/anansi.png` (the hicolor icon)
+is unchanged.
 
 ## Settled in v1.1.23: the host's remaining tables are the core's
 
@@ -336,6 +357,7 @@ control rather than a renderer; its first slice is `v1.1.9`'s).
 
 | Tag | What it is | Installable |
 | --- | --- | --- |
+| `1.1.24` | #47 settles (ADR-080's amendment): `host/crates/chrome/tests/native_engine.rs` asserts `save_page` PDF and screenshot BMP in the pane-hosted window, a pushed `FindChanged` and a zoom visible in the pane's pixels, a permission deny/allow through `apply_permission`, a pushed `engine-download` report whose bytes land under `ANANSI_DOWNLOAD_DIR`, and a window refusing an unhostable `--engine` name with a sentence; the window's poll timer reads a shared busy cell before borrowing `EngineHost` so a print's nested GTK loop no longer re-enters it; the README shows `resources/anansi-squircle.png`, a 1024x1024 squircle logo | yes |
 | `1.1.23` | #51 settles (ADR-098, ADR-099, ADR-100): the which-key panel's caps (`which-key-max-chars/rows/lines`) and the tab strip's constants (`strip-title-max-chars`, `strip-close-glyph`) become core config rows carried on `keymap.changed` and `chrome.layout`; `prompt.rank` is retired from the wire, the host dispatch, the tests and the handler budget; a download's name and directory stay the host's (ADR-099); `(anansi api)` re-exports every `(anansi face)` and `(anansi policy)` export (ADR-100) and `docs/api.md` is regenerated | yes |
 | `1.1.22` | a checkout installs itself (ADR-097): `scripts/install.scm` writes the recipes' layout into any absolute prefix with wrappers, compiled core, CEF resource links and docs; `maak install` builds a release with the engines this machine can build and installs it; `maak install-smoke` checks that layout inside `maak ci`; the recipes install a PNG icon (`resources/anansi.png`) and `docs/manual.md`; `maak install` honours `ANANSI_PREFIX` (default `$HOME/.local`) | yes |
 | `1.1.21` | the macOS platform answers and the packaged core is compiled (ADR-096): `platform-macos` resolves its four directories in Apple's Library layout and implements the private filesystem, `exec`, `stop_request` and the local `AF_UNIX` transport, while its twelve macOS-framework services remain named refusals; `scripts/compile-core.sh` compiles the Guile core into `lib/guile/3.0/site-ccache` for both `guix.scm` and `default.nix`, `resources/anansi.metainfo.xml` installs under `share/metainfo/`, and `scripts/release.scm` reads its digest from `sha256sum`, `shasum -a 256` or `openssl dgst -sha256` | yes |

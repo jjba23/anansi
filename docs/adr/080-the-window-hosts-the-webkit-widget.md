@@ -215,3 +215,38 @@ of it.  Two facts about this tree bound the answer:
 - **`maak ci` stays browserless.**  Without `webkit-runtime` the window compiles
   the wire, the poll, the pane visibility and the refusal; only the adapter is
   behind the feature.  Clippy and the tests run in both configurations.
+
+## Amendment: the pane-hosted shape beyond attach and pixels (issue #47)
+
+`v1.1.24` closes the coverage gap [#47](https://github.com/jjba23/anansi/issues/47)
+named: the one session test (`host/crates/chrome/tests/native_engine.rs`, run by
+`maak conformance-webkit`) now also asserts, in the pane-hosted window shape:
+
+- `save_page(kind: "pdf")` writes a `%PDF-` file and `save_page(kind:
+  "screenshot")` writes a 24-bit BMP of the 640×480 pane, while the window's own
+  main loop is running;
+- a `find`'s `FindChanged` event arrives pushed (one active match for the page's
+  heading), and `set_zoom(2.0)` changes the pane's pixels (the zoom page's green
+  square moves over a pixel that was red, and resetting to 1.0 moves it back);
+- a page's microphone request is denied (`perm:NotAllowedError`) and then allowed
+  through `apply_permission`, with the page seeing each answer; and a download
+  report arrives as a pushed `engine-download` line, with the report's path under
+  `ANANSI_DOWNLOAD_DIR` and its bytes on disk;
+- a window asked for `--engine chromium`, an engine it cannot host, fails the
+  open with a sentence naming the engine and the one it hosts.
+
+What the list needed from the code was the nested pump's guard.  The adapter's
+synchronous calls (`print_pdf`, `save_screenshot`, `evaluate`) pump the default
+context themselves, so a window poll tick fires inside that pump while
+`EngineHost` is borrowed by the call on the stack.  The timer now reads the
+host's busy cell through a shared `Rc<Cell<bool>>` before borrowing the host and
+skips the tick when a call is on the stack, so a print operation's nested GTK
+loop neither re-enters the host nor panics on a second borrow.  The refusal
+sentence a window gives for an unhostable `--engine` name is also built once
+(`not_hostable`) and unit-tested without a display.
+
+No refusal remains from issue #47's list: the print path, the find and zoom
+calls, the permission decision and the download report all run in the window and
+are tested by the one task, `maak conformance-webkit`.  A machine with no
+WebKitGTK 6.0 development files skips that task by name; a machine with
+WebKitGTK and no `Xvfb` prints `native_engine`'s named skip and passes.

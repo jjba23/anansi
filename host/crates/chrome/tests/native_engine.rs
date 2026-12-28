@@ -21,7 +21,15 @@
 //!    each tree carries the heading of its own page (skipped by name when the session
 //!    has no accessibility bus; a `dbus-run-session` is enough);
 //! 8. the pane shrinks and the widget follows it: the old area outside the new rectangle
-//!    is the page area's dark again.
+//!    is the page area's dark again;
+//! 9. `save_page` writes a PDF and a 24-bit BMP of the pane while the window's main loop
+//!    is running -- the print operation's nested GTK loop is the place the native shape
+//!    could have broken;
+//! 10. a `find`'s `FindChanged` arrives pushed and a `set_zoom` changes the pane's pixels;
+//! 11. a page's permission request is denied and allowed through `apply_permission`, and
+//!     a download report arrives as a pushed `engine-download` line and writes its bytes
+//!     under `ANANSI_DOWNLOAD_DIR`;
+//! 12. a window asked to host an engine it cannot refuses to open with a sentence.
 //!
 //! # Why this has its own `main` (`harness = false`)
 //!
@@ -38,13 +46,18 @@
 //! failure: that is the code, not the machine.
 
 use std::env;
+use std::io::{Read, Write};
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Output, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use anansi_chrome::{ChromeState, ChromeWindow, HostedEngine, Pane, WindowState};
-use anansi_view::{Engine, EngineError, ImeEvent, LoadState, Rect, Scale, Size, ViewEvent, ViewId};
+use anansi_chrome::{ChromeState, ChromeWindow, HostedEngine, Pane, WindowEngine, WindowState};
+use anansi_view::{
+    DownloadStatus, DownloadUpdate, Engine, EngineError, FindRequest, ImeEvent, LoadState, Rect,
+    Scale, Size, ViewEvent, ViewId,
+};
 use serde_json::Value;
 
 /// The variable that tells a re-run of this binary that it is the window's host.
@@ -74,6 +87,26 @@ const PAGE: &str = "data:text/html,<title>native</title>\
 /// The second view's page: a blue body and its own heading, no network.
 const SECOND_PAGE: &str = "data:text/html,<title>second</title>\
 <body style='margin:0;background:%230000ff'><h1>second heading</h1></body>";
+
+/// The page the zoom check loads: a red body and a green square in its top-left corner,
+/// so doubling the zoom moves the green over a pixel that was red.
+const ZOOM_PAGE: &str = "data:text/html,<title>zoom</title>\
+<body style='margin:0;background:%23ff0000'>\
+<div style='position:absolute;left:0;top:0;width:100px;height:100px;\
+background:%2300ff00'></div></body>";
+
+/// The page the permission check serves: it asks for the microphone and puts WebKit's
+/// answer into its title, so the decision's effect is visible from outside.
+const PERMISSION_BODY: &str = "<title>permission</title><script>\
+navigator.mediaDevices.getUserMedia({audio: true}).then(function () {\
+document.title = 'perm:granted'; }).catch(function (e) {\
+document.title = 'perm:' + e.name; });</script>";
+
+/// The bytes the local attachment origin answers with.
+const DOWNLOAD_BODY: &str = "anansi native pane download";
+
+/// The file name the attachment's `Content-Disposition` suggests.
+const DOWNLOAD_NAME: &str = "anansi-native.txt";
 
 /// How long the child waits for one thing before failing.
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -115,6 +148,20 @@ fn parent() -> Result<(), String> {
         return Ok(());
     }
     stage_window_program()?;
+    // The download check must not write into a person's Downloads directory: the parent
+    // owns one scratch directory and hands it to the child, which passes it on to the
+    // window process that actually writes the file.
+    let downloads = env::temp_dir().join(format!(
+        "anansi-native-engine-downloads-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&downloads);
+    std::fs::create_dir_all(&downloads).map_err(|error| {
+        format!(
+            "the download scratch directory {} could not be created: {error}",
+            downloads.display()
+        )
+    })?;
     let display = format!(":{}", free_display()?);
     let server = Command::new(&xvfb)
         .args(["-screen", "0", "1400x1000x24"])
@@ -127,6 +174,7 @@ fn parent() -> Result<(), String> {
     let program = env::current_exe().map_err(|error| format!("this binary is unknown: {error}"))?;
     let output = Command::new(&program)
         .env("DISPLAY", &display)
+        .env("ANANSI_DOWNLOAD_DIR", &downloads)
         .env_remove("WAYLAND_DISPLAY")
         // This test asks the AT-SPI bus for the two views' trees, so the child does not
         // inherit a parent's `NO_AT_BRIDGE=1`; a session with no accessibility bus still
@@ -134,8 +182,9 @@ fn parent() -> Result<(), String> {
         .env_remove("NO_AT_BRIDGE")
         .env(CHILD_MARKER, "1")
         .stdin(Stdio::null())
-        .output()
-        .map_err(|error| format!("the child could not be started: {error}"))?;
+        .output();
+    let _ = std::fs::remove_dir_all(&downloads);
+    let output = output.map_err(|error| format!("the child could not be started: {error}"))?;
     let _ = Command::new("kill").arg(server.id().to_string()).status();
     let mut server = server;
     let _ = server.kill();
@@ -158,6 +207,7 @@ fn parent() -> Result<(), String> {
 /// The child: open the window with the hosted engine and drive it.
 fn child() -> Result<(), String> {
     let root = TempRoot::create()?;
+    check_window_refusal(root.path())?;
     let (closed, closed_rx) = std::sync::mpsc::channel();
     let window = ChromeWindow::open(
         root.path(),
@@ -266,6 +316,10 @@ fn child() -> Result<(), String> {
         return Err("a pane-hosted view produced a frame to carry".to_owned());
     }
 
+    // Save-page runs inside the window's own main loop: the PDF print operation nests a
+    // GTK loop, and the snapshot and the write must still answer while they do.
+    check_save_page(&mut engine, &root)?;
+
     // The pane shrinks; the widget follows it, so what used to be page is the page
     // area's dark again.
     engine
@@ -328,6 +382,17 @@ fn child() -> Result<(), String> {
         ));
     }
 
+    // Find's count comes back as a pushed event, and a zoom factor changes the pixels
+    // the pane-hosted widget draws.
+    check_find(&mut engine)?;
+    check_zoom(&mut engine, &screen)?;
+
+    // Permissions resolve through the window's apply_permission call, and a download
+    // report reaches the host as the pushed engine-download line this shape had not
+    // exercised.
+    check_permission(&mut engine)?;
+    check_download(&mut engine)?;
+
     engine
         .destroy(VIEW)
         .map_err(|error| format!("the engine refused to destroy the view: {error}"))?;
@@ -336,6 +401,352 @@ fn child() -> Result<(), String> {
         .map_err(|error| format!("the engine refused to destroy the second view: {error}"))?;
     root.keep();
     Ok(())
+}
+
+/// A window asked to host an engine it cannot host must fail the open with a sentence.
+fn check_window_refusal(root: &Path) -> Result<(), String> {
+    let opened = ChromeWindow::open(
+        root,
+        Some(HostedEngine {
+            name: "chromium",
+            capabilities: anansi_engine_webkit::capabilities::engine_capabilities(),
+        }),
+        || {},
+        |_input| {},
+    );
+    let sentence = match opened {
+        Ok(window) => {
+            drop(window);
+            return Err(
+                "the window opened for an engine it cannot host instead of refusing it".to_owned(),
+            );
+        }
+        Err(error) => error.to_string(),
+    };
+    for wanted in [
+        "refused to open",
+        "chromium",
+        "not an engine this window can host",
+        "hosts webkit",
+    ] {
+        if !sentence.contains(wanted) {
+            return Err(format!(
+                "the window's refusal did not name {wanted:?}: {sentence}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Save the pane-hosted page as a PDF and a screenshot while the window's loop runs.
+fn check_save_page(engine: &mut WindowEngine, root: &TempRoot) -> Result<(), String> {
+    let pdf = root.path().join("save-page.pdf");
+    engine
+        .save_page(VIEW, "pdf", &pdf)
+        .map_err(|error| format!("save_page(pdf) refused: {error}"))?;
+    let bytes = std::fs::read(&pdf)
+        .map_err(|error| format!("the saved PDF {} could not be read: {error}", pdf.display()))?;
+    if !bytes.starts_with(b"%PDF-") {
+        return Err(format!(
+            "save_page(pdf) wrote {} bytes starting {:?}, not a PDF",
+            bytes.len(),
+            &bytes[..bytes.len().min(8)]
+        ));
+    }
+
+    let shot = root.path().join("save-page.bmp");
+    engine
+        .save_page(VIEW, "screenshot", &shot)
+        .map_err(|error| format!("save_page(screenshot) refused: {error}"))?;
+    let bytes = std::fs::read(&shot).map_err(|error| {
+        format!(
+            "the saved screenshot {} could not be read: {error}",
+            shot.display()
+        )
+    })?;
+    if bytes.len() < 54 || &bytes[..2] != b"BM" {
+        return Err(format!(
+            "save_page(screenshot) wrote {} bytes, not a BMP",
+            bytes.len()
+        ));
+    }
+    let width = i32::from_le_bytes([bytes[18], bytes[19], bytes[20], bytes[21]]);
+    let height = i32::from_le_bytes([bytes[22], bytes[23], bytes[24], bytes[25]]);
+    if (width, height) != (640, 480) {
+        return Err(format!(
+            "the saved screenshot is {width}x{height}, expected the 640x480 pane"
+        ));
+    }
+    Ok(())
+}
+
+/// Search the pane-hosted page and require the pushed `FindChanged` event.
+fn check_find(engine: &mut impl Engine) -> Result<(), String> {
+    engine
+        .find(VIEW, &FindRequest::new("first heading"))
+        .map_err(|error| format!("the engine refused the find: {error}"))?;
+    let deadline = Instant::now() + PATIENCE;
+    let mut events = Vec::new();
+    loop {
+        engine.drain_events(&mut events);
+        if events.iter().any(|event| {
+            matches!(
+                event,
+                ViewEvent::FindChanged {
+                    view,
+                    query,
+                    matches: 1,
+                    active: 1,
+                    final_update: true,
+                } if *view == VIEW && query.as_str() == "first heading"
+            )
+        }) {
+            break;
+        }
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "find never pushed one active match for \"first heading\"; the events were \
+                 {events:?}"
+            ));
+        }
+        sleep(Duration::from_millis(50));
+    }
+    // Clear the search so its highlight is not part of any later pixel evidence.
+    engine
+        .find(VIEW, &FindRequest::new(""))
+        .map_err(|error| format!("the engine refused to clear the find: {error}"))?;
+    Ok(())
+}
+
+/// Zoom the pane-hosted page and require the pane's pixels to follow the factor.
+fn check_zoom(engine: &mut impl Engine, screen: &Screen) -> Result<(), String> {
+    engine
+        .navigate(VIEW, ZOOM_PAGE)
+        .map_err(|error| format!("the engine refused to navigate to the zoom page: {error}"))?;
+    wait_for_view(engine, VIEW, "zoom")?;
+    let corner = screen.wait_for(50, 50, Expected::Green)?;
+    if !corner.is_page_green() {
+        return Err(format!(
+            "the zoom page's green square did not reach the pane: the pixel at (50, 50) \
+             is {corner:?}"
+        ));
+    }
+    let before = screen.wait_for(150, 120, Expected::Red)?;
+    if !before.is_page_red() {
+        return Err(format!(
+            "the pixel outside the zoom page's green square is not red: {before:?}"
+        ));
+    }
+    engine
+        .set_zoom(VIEW, 2.0)
+        .map_err(|error| format!("the engine refused the zoom: {error}"))?;
+    let zoomed = screen.wait_for(150, 120, Expected::Green)?;
+    if !zoomed.is_page_green() {
+        return Err(format!(
+            "set_zoom(2.0) did not reach the pane's pixels: the pixel at (150, 120) is \
+             {zoomed:?}, expected the page's green"
+        ));
+    }
+    engine
+        .set_zoom(VIEW, 1.0)
+        .map_err(|error| format!("the engine refused to reset the zoom: {error}"))?;
+    let reset = screen.wait_for(150, 120, Expected::Red)?;
+    if !reset.is_page_red() {
+        return Err(format!(
+            "resetting the zoom to 1.0 did not shrink the page back: the pixel at (150, \
+             120) is {reset:?}"
+        ));
+    }
+    Ok(())
+}
+
+/// Ask a page for the microphone twice and require the denied and allowed answers.
+fn check_permission(engine: &mut impl Engine) -> Result<(), String> {
+    let denied_url = serve_page(PERMISSION_BODY, "text/html", None)?;
+    engine.navigate(VIEW, &denied_url).map_err(|error| {
+        format!("the engine refused to navigate to the permission page: {error}")
+    })?;
+    wait_for_load(engine, &denied_url)?;
+    engine
+        .apply_permission(VIEW, denied_url.trim_end_matches('/'), "microphone", false)
+        .map_err(|error| format!("the engine refused the deny decision: {error}"))?;
+    let denied = wait_for_title(engine, "perm:NotAllowedError", |title| {
+        title == "perm:NotAllowedError"
+    })?;
+    if denied != "perm:NotAllowedError" {
+        return Err(format!(
+            "a denied microphone request left the page titled {denied:?}"
+        ));
+    }
+
+    let allowed_url = serve_page(PERMISSION_BODY, "text/html", None)?;
+    engine.navigate(VIEW, &allowed_url).map_err(|error| {
+        format!("the engine refused to navigate to the second permission page: {error}")
+    })?;
+    wait_for_load(engine, &allowed_url)?;
+    engine
+        .apply_permission(VIEW, allowed_url.trim_end_matches('/'), "microphone", true)
+        .map_err(|error| format!("the engine refused the allow decision: {error}"))?;
+    let allowed = wait_for_title(engine, "perm:<not NotAllowedError>", |title| {
+        title.starts_with("perm:") && title != "perm:NotAllowedError"
+    })?;
+    if !allowed.starts_with("perm:") || allowed == "perm:NotAllowedError" {
+        return Err(format!(
+            "an allowed microphone request left the page titled {allowed:?}"
+        ));
+    }
+    Ok(())
+}
+
+/// Navigate to an attachment and require the pushed download report and its file.
+fn check_download(engine: &mut WindowEngine) -> Result<(), String> {
+    let directory = env::var_os("ANANSI_DOWNLOAD_DIR")
+        .map(PathBuf::from)
+        .ok_or_else(|| {
+            "the parent did not name ANANSI_DOWNLOAD_DIR for the download check".to_owned()
+        })?;
+    let url = serve_page(DOWNLOAD_BODY, "text/plain", Some(DOWNLOAD_NAME))?;
+    engine
+        .navigate(VIEW, &url)
+        .map_err(|error| format!("the engine refused to navigate to the download: {error}"))?;
+    let report = wait_for_download(engine)?;
+    if report.status() != DownloadStatus::Completed {
+        return Err(format!(
+            "the download ended as {} ({}), expected completed",
+            report.status(),
+            report.reason().unwrap_or("no reason")
+        ));
+    }
+    if report.name() != DOWNLOAD_NAME {
+        return Err(format!(
+            "the download's name is {:?}, expected {DOWNLOAD_NAME:?}",
+            report.name()
+        ));
+    }
+    if report.path().parent() != Some(directory.as_path()) {
+        return Err(format!(
+            "the download was written to {} instead of under {}",
+            report.path().display(),
+            directory.display()
+        ));
+    }
+    let bytes = std::fs::read(report.path()).map_err(|error| {
+        format!(
+            "the downloaded file {} could not be read: {error}",
+            report.path().display()
+        )
+    })?;
+    if bytes != DOWNLOAD_BODY.as_bytes() {
+        return Err(format!(
+            "the downloaded file holds {:?}, expected {DOWNLOAD_BODY:?}",
+            String::from_utf8_lossy(&bytes)
+        ));
+    }
+    Ok(())
+}
+
+/// Wait until a download report ends, draining the pushed `engine-download` lines.
+fn wait_for_download(engine: &mut WindowEngine) -> Result<DownloadUpdate, String> {
+    let deadline = Instant::now() + PATIENCE;
+    let mut seen: Vec<DownloadUpdate> = Vec::new();
+    loop {
+        let mut discard = Vec::new();
+        engine.drain_events(&mut discard);
+        for update in engine.take_downloads() {
+            if update.status().is_terminal() {
+                return Ok(update);
+            }
+            seen.push(update);
+        }
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "no download ended within {PATIENCE:?}; the reports seen were {seen:?}"
+            ));
+        }
+        sleep(Duration::from_millis(50));
+    }
+}
+
+/// A one-request local HTTP origin that answers with `body`, for the permission and
+/// download checks.
+fn serve_page(
+    body: &'static str,
+    content_type: &'static str,
+    attachment: Option<&'static str>,
+) -> Result<String, String> {
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .map_err(|error| format!("a local page origin could not bind: {error}"))?;
+    let port = listener
+        .local_addr()
+        .map_err(|error| format!("a local page origin has no address: {error}"))?
+        .port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut request = [0_u8; 1024];
+            let _ = stream.read(&mut request);
+            let disposition = attachment
+                .map(|name| format!("Content-Disposition: attachment; filename=\"{name}\"\r\n"))
+                .unwrap_or_default();
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\n{disposition}\
+                 Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(response.as_bytes());
+        }
+    });
+    Ok(format!("http://127.0.0.1:{port}/"))
+}
+
+/// Wait until `view` reports a finished load of `url`.
+fn wait_for_load(engine: &mut impl Engine, url: &str) -> Result<(), String> {
+    let deadline = Instant::now() + PATIENCE;
+    let mut events = Vec::new();
+    loop {
+        engine.drain_events(&mut events);
+        if events.iter().any(|event| {
+            matches!(
+                event,
+                ViewEvent::LoadChanged {
+                    state: LoadState::Finished,
+                    url: event_url,
+                    ..
+                } if event_url.as_str() == url
+            )
+        }) {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "the page at {url} never reported a finished load; the events were {events:?}"
+            ));
+        }
+        sleep(Duration::from_millis(50));
+    }
+}
+
+/// Poll the page's title until it satisfies `accepts`, or fail with the last one.
+fn wait_for_title(
+    engine: &mut impl Engine,
+    wanted: &str,
+    accepts: impl Fn(&str) -> bool,
+) -> Result<String, String> {
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        let mut discard = Vec::new();
+        engine.drain_events(&mut discard);
+        let title = engine.evaluate(VIEW, "document.title").unwrap_or_default();
+        if accepts(&title) {
+            return Ok(title);
+        }
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "the page's title never became {wanted}; it was {title:?}"
+            ));
+        }
+        sleep(Duration::from_millis(50));
+    }
 }
 
 /// Wait until `view` reports a finished load and a page titled `title`.
@@ -585,6 +996,11 @@ impl Pixel {
     fn is_page_blue(self) -> bool {
         self.blue > 180 && self.red < 80 && self.green < 80
     }
+
+    /// Whether this is the zoom test page's green square, with room for shading.
+    fn is_page_green(self) -> bool {
+        self.green > 180 && self.red < 80 && self.blue < 80
+    }
 }
 
 /// The colour a pixel is expected to settle on.
@@ -594,7 +1010,9 @@ enum Expected {
     Red,
     /// The second test page's blue.
     Blue,
-    /// The page area's dark: neither page colour.
+    /// The zoom test page's green square.
+    Green,
+    /// The page area's dark: none of the page colours.
     Dark,
 }
 
@@ -604,7 +1022,8 @@ impl Expected {
         match self {
             Self::Red => pixel.is_page_red(),
             Self::Blue => pixel.is_page_blue(),
-            Self::Dark => !pixel.is_page_red() && !pixel.is_page_blue(),
+            Self::Green => pixel.is_page_green(),
+            Self::Dark => !pixel.is_page_red() && !pixel.is_page_blue() && !pixel.is_page_green(),
         }
     }
 }

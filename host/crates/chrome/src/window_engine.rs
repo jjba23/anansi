@@ -639,7 +639,7 @@ mod tests {
 
     use std::thread;
 
-    use anansi_view::{EngineError, LoadState, ViewEvent, ViewId};
+    use anansi_view::{DownloadStatus, DownloadUpdate, EngineError, LoadState, ViewEvent, ViewId};
 
     use super::{EngineWire, WindowEngine, request_line};
     use crate::engine_wire::{
@@ -753,6 +753,27 @@ mod tests {
             wire.take_events(&mut none),
             0,
             "a second drain finds nothing it has already given"
+        );
+    }
+
+    #[test]
+    fn a_pushed_download_report_is_drained_without_asking() {
+        let wire = EngineWire::default();
+        assert!(wire.route(
+            r#"engine-download {"id":"d1","url":"https://example.org/manual.pdf","name":"manual.pdf","path":"/tmp/manual.pdf","received":7,"total":7,"status":"completed"}"#
+        ));
+        let mut downloads = Vec::new();
+        wire.take_downloads(&mut downloads);
+        assert_eq!(
+            downloads,
+            vec![
+                DownloadUpdate::new("d1", "manual.pdf", "/tmp/manual.pdf")
+                    .with_url("https://example.org/manual.pdf")
+                    .with_received(7)
+                    .with_total(7)
+                    .with_status(DownloadStatus::Completed)
+            ],
+            "an engine-download line is a report the host drains without calling TakeDownloads"
         );
     }
 

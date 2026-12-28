@@ -79,8 +79,9 @@ pub(crate) struct EngineHost {
     /// Where the answers and the pushed events go.
     outbox: Rc<Outbox>,
     /// Whether one of the adapter's calls is on the stack: a nested pump must not start a
-    /// second call (module documentation).
-    busy: Cell<bool>,
+    /// second call (module documentation).  The window holds a handle to the same cell so
+    /// its poll timer can check it without borrowing the host the call already owns.
+    busy: Rc<Cell<bool>>,
     /// The views the host has attached, so the poll can ask each one's pointer shape.
     views: Vec<ViewId>,
     /// The last pointer shape pushed for each view, so an unchanged one costs no line.
@@ -90,11 +91,19 @@ pub(crate) struct EngineHost {
 impl EngineHost {
     /// A WebKit engine hosted in `area`, or the sentence why this machine has none.
     ///
+    /// `busy` is the cell the window's own poll reads before it borrows the host: the
+    /// adapter's synchronous calls pump the context, and a timer that fires inside that
+    /// pump must skip the tick rather than borrow a host that is already in use.
+    ///
     /// # Errors
     ///
     /// The adapter's own sentence: no display GTK could open, or a build without the
     /// WebKitGTK runtime.
-    pub(crate) fn new(area: &gtk::Fixed, outbox: Rc<Outbox>) -> Result<Self, String> {
+    pub(crate) fn new(
+        area: &gtk::Fixed,
+        outbox: Rc<Outbox>,
+        busy: Rc<Cell<bool>>,
+    ) -> Result<Self, String> {
         #[cfg(feature = "webkit-runtime")]
         {
             let mut engine = WebKitEngine::new().map_err(str::to_owned)?;
@@ -102,21 +111,16 @@ impl EngineHost {
             Ok(Self {
                 engine,
                 outbox,
-                busy: Cell::new(false),
+                busy,
                 views: Vec::new(),
                 cursors: HashMap::new(),
             })
         }
         #[cfg(not(feature = "webkit-runtime"))]
         {
-            let _ = (area, outbox);
+            let _ = (area, outbox, busy);
             Err(anansi_engine_webkit::UNAVAILABLE_REASON.to_owned())
         }
-    }
-
-    /// Whether a call is on the stack, which is what keeps a nested pump out.
-    pub(crate) fn is_busy(&self) -> bool {
-        self.busy.get()
     }
 
     /// Answer every request the reader queued, in order, and push what the engine queued.

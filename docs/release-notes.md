@@ -1,3 +1,60 @@
+# v1.1.24 -- the pane-hosted WebKit session's remaining controls are proved, and the README logo is a squircle
+
+This is `v1.1.24`.  It closes
+[#47](https://github.com/jjba23/anansi/issues/47), the follow-up to M9-07
+(ADR-080) that left the rest of the adapter's control plane untested in the
+windowed, pane-hosted shape.
+
+## The pane-hosted session's remaining controls are asserted (ADR-080)
+
+`host/crates/chrome/tests/native_engine.rs`, run by `maak conformance-webkit`,
+now asserts in the windowed shape, beside attach, load, pixels, input,
+`take_frame`, the shrink, the split and the hidden view:
+
+- `save_page(kind: "pdf")` writes a `%PDF-` file and
+  `save_page(kind: "screenshot")` writes a 24-bit BMP of the 640×480 pane while
+  the window's own main loop runs;
+- a `find`'s `FindChanged` event arrives pushed with one active match, and
+  `set_zoom(2.0)` moves the zoom page's green square over a pixel that was red
+  (and resetting to 1.0 moves it back);
+- a microphone request is denied (`perm:NotAllowedError`) and allowed through
+  `apply_permission`, with the page seeing each answer, and a download report
+  arrives as a pushed `engine-download` line whose report names the file under
+  `ANANSI_DOWNLOAD_DIR` and whose bytes are on disk;
+- a window asked for `--engine chromium` fails the open with a sentence naming
+  the engine it cannot host and the one it hosts.
+
+The list found one real re-entrancy bug: the adapter's synchronous calls
+(`print_pdf`, `save_screenshot`, `evaluate`) pump the default context
+themselves, so a window poll tick fires inside that pump while `EngineHost` is
+borrowed by the call on the stack.  The timer now reads the host's busy cell
+through a shared `Rc<Cell<bool>>` before borrowing the host and skips the tick
+when a call is on the stack, so a print operation's nested GTK loop neither
+re-enters the host nor panics on a second borrow.  The refusal sentence for an
+unhostable `--engine` name is built once (`not_hostable`) and unit-tested
+without a display; the wire has its own tests for a pushed `engine-download`
+line and for `WindowEngine::take_downloads` draining it.  No native-shape
+refusal remains from #47's list; a machine with no WebKitGTK or no `Xvfb` still
+skips by name, and `maak conformance-webkit` stays the one task that runs the
+session.  `docs/quality.md`'s M7-04 matrix and ADR-080 record the extended
+evidence.
+
+## The README shows a squircle logo
+
+`resources/anansi-squircle.png` is a 1024x1024 RGBA PNG made from
+`resources/anansi-big.jpeg`: a square crop resampled with Lanczos and masked by
+an anti-aliased superellipse (`|x|^5 + |y|^5 <= 1`), so its corners are a
+squircle with transparent outside.  The README shows it at 512 points wide,
+which keeps the source crisp on high-density displays; `resources/anansi.png`
+(the hicolor icon) and the JPEG sources stay as they were.
+
+## What is still not here
+
+#44, a distribution-repository package beyond Guix and Nix, is still open.  The
+macOS crate still refuses its twelve framework services (M10), the Chromium
+conformance job still waits on its runner image (#28), and the film in
+`resources/` is still `v1.1.17`'s.
+
 # v1.1.23 -- the host's remaining tables are the core's, and the face vocabulary is public
 
 This is `v1.1.23`.  It closes [#51](https://github.com/jjba23/anansi/issues/51),

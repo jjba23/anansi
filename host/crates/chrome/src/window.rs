@@ -1101,16 +1101,21 @@ pub fn run_window_process() -> ExitCode {
         let cursor_pointer = pointer.clone();
         gtk::glib::timeout_add_local(poll, move || {
             if let Some(hosted) = hosted.as_ref() {
-                let busy = hosted.host.borrow().is_busy();
-                if !busy {
-                    // Where the frame sits in the page area, so every pane's widget lands
-                    // where the drawing area would draw that pane.
-                    let placement = Placement::new(area.width(), area.height());
-                    let (x, y) = placement.origin();
-                    let mut host = hosted.host.borrow_mut();
-                    host.set_origin(x as i32, y as i32);
-                    host.serve(&hosted.queue);
+                // The adapter's synchronous calls pump the context (a print nests a GTK
+                // loop, a snapshot waits for its pixels).  A tick that fires inside that
+                // pump is the same loop re-entered, and borrowing the host here would be a
+                // second borrow of the call that already owns it: the outer tick finishes
+                // the call and drains what arrived.
+                if hosted.busy.get() {
+                    return gtk::glib::ControlFlow::Continue;
                 }
+                // Where the frame sits in the page area, so every pane's widget lands
+                // where the drawing area would draw that pane.
+                let placement = Placement::new(area.width(), area.height());
+                let (x, y) = placement.origin();
+                let mut host = hosted.host.borrow_mut();
+                host.set_origin(x as i32, y as i32);
+                host.serve(&hosted.queue);
             }
             if let Some(message) = inbox.take() {
                 match message {
@@ -1267,6 +1272,9 @@ struct Hosted {
     host: Rc<RefCell<EngineHost>>,
     /// The calls the reader thread took off the pipe and the loop has not answered.
     queue: EngineQueue,
+    /// Whether an engine call is on the stack, readable without borrowing `host`: a
+    /// print or a snapshot pumps the context and a timer tick fires inside that pump.
+    busy: Rc<Cell<bool>>,
 }
 
 /// Build the window and its widgets on the thread that initialised GTK.
@@ -1351,11 +1359,7 @@ fn build(
     // pane borders, so the page a person sees is the widget and not a snapshot of one.
     let hosted = match engine {
         Some(name) if name == HOSTED_ENGINE_NAME => Some(host_engine(&bar, &panes, &outbox)?),
-        Some(other) => {
-            return Err(format!(
-                "{other} is not an engine this window can host; it hosts {HOSTED_ENGINE_NAME}                  alone, because the WebKitGTK adapter is a GTK 4 view and this process is the                  one that owns GTK"
-            ));
-        }
+        Some(other) => return Err(not_hostable(other)),
         None => None,
     };
 
@@ -1425,7 +1429,8 @@ fn host_engine(
     let panel = bar.which_key_label();
     layer.remove_overlay(&panel);
     layer.add_overlay(&area);
-    let host = EngineHost::new(&area, Rc::clone(outbox))?;
+    let busy = Rc::new(Cell::new(false));
+    let host = EngineHost::new(&area, Rc::clone(outbox), Rc::clone(&busy))?;
     // The pane borders keep the look the snapshot path has: a 1-point faint ring on a
     // pane with no keyboard and a 2-point one on the focused pane.
     let rings = gtk::DrawingArea::new();
@@ -1441,6 +1446,7 @@ fn host_engine(
     Ok(Hosted {
         host: Rc::new(RefCell::new(host)),
         queue: EngineQueue::default(),
+        busy,
     })
 }
 
@@ -1460,11 +1466,23 @@ fn page_directory(arguments: impl Iterator<Item = String>) -> Option<PathBuf> {
     None
 }
 
+/// The sentence a window refuses an engine it cannot host with (ADR-080).
+///
+/// The window refuses before `ready`, so the host's open fails with this sentence rather
+/// than serving a session behind a window whose page would never draw.
+fn not_hostable(name: &str) -> String {
+    format!(
+        "{name} is not an engine this window can host; it hosts {HOSTED_ENGINE_NAME} alone, \
+         because the WebKitGTK adapter is a GTK 4 view and this process is the one that owns GTK"
+    )
+}
+
 /// The engine named on the window program's command line, if one was (ADR-080).
 ///
 /// The host passes `--engine <name>` when the session's engine is one the window can
-/// host; anything else, including a `--engine` with nothing after it, leaves the window
-/// drawing what it is sent and hosting nothing.
+/// host.  A name this window cannot host is refused by [`build`] with a sentence
+/// ([`not_hostable`]); a window with no `--engine`, or a `--engine` with nothing after it,
+/// draws what it is sent and hosts nothing.
 fn hosted_engine(arguments: impl Iterator<Item = String>) -> Option<String> {
     let mut arguments = arguments;
     while let Some(argument) = arguments.next() {
@@ -1514,8 +1532,8 @@ mod tests {
 
     use super::{
         PAGE_HEIGHT, PAGE_WIDTH, Pane, Placement, ReportGone, TabAction, WINDOW_STATE_VERSION,
-        WindowInput, WindowLine, WindowState, WireState, page_directory, page_needs_redraw,
-        parse_line, read_states, which_key_margins,
+        WindowInput, WindowLine, WindowState, WireState, not_hostable, page_directory,
+        page_needs_redraw, parse_line, read_states, which_key_margins,
     };
     use crate::inbox::{Inbox, Message};
     use crate::page::PageFrame;
@@ -1951,6 +1969,27 @@ mod tests {
                 Some(WindowLine::Malformed(_))
             ),
             "an event the host cannot read is reported, not dropped as an unknown word"
+        );
+    }
+
+    #[test]
+    fn a_window_names_the_engine_it_cannot_host() {
+        let sentence = not_hostable("chromium");
+        assert!(
+            sentence.contains("chromium"),
+            "the refusal names the engine that was asked for: {sentence}"
+        );
+        assert!(
+            sentence.contains("not an engine this window can host"),
+            "the refusal says what the window cannot do: {sentence}"
+        );
+        assert!(
+            sentence.contains("hosts webkit alone"),
+            "the refusal names the one engine the window hosts: {sentence}"
+        );
+        assert!(
+            !sentence.contains("  "),
+            "the sentence has no run of spaces from a wrapped format string: {sentence}"
         );
     }
 

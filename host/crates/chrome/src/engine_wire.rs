@@ -1467,6 +1467,26 @@ mod tests {
     }
 
     #[test]
+    fn a_pushed_download_report_is_read_from_its_engine_download_line() {
+        let update = DownloadUpdate::new("d4", "manual.pdf", "/tmp/manual.pdf")
+            .with_url("https://example.org/manual.pdf")
+            .with_received(400)
+            .with_total(400)
+            .with_status(DownloadStatus::Completed);
+        let wire = WireDownload::from(&update);
+        let line = format!(
+            "{}{}",
+            super::DOWNLOAD_PREFIX,
+            serde_json::to_string(&wire).expect("a download is serializable")
+        );
+        assert_eq!(
+            parse_engine_line(&line).expect("an engine line"),
+            Ok(EngineLine::Download(wire)),
+            "an engine-download line carries the report the adapter pushed"
+        );
+    }
+
+    #[test]
     fn a_cursor_line_names_its_view_and_shape() {
         let parsed = parse_engine_line("engine-cursor {\"view\":3,\"cursor\":\"pointer\"}")
             .expect("a cursor line")

@@ -111,9 +111,11 @@ editors/                    the editor clients, one directory per editor (M13, A
     test/                   the ERT suite and its in-Emacs protocol double (maak emacs)
 resources/                  the demo film -- the short GIF the README shows and the long
                             MP4 it links, each with its manifest and checksum (ADR-089) --
-                            the images and badges the README shows, anansi.png (the hicolor
-                            icon), anansi.desktop and anansi.metainfo.xml (AppStream
-                            metadata, installed by both recipes and scripts/install.scm)
+                            the images and badges the README shows,
+                            anansi-squircle.png (the 1024x1024 rounded-corner logo),
+                            anansi.png (the hicolor icon), anansi.desktop and
+                            anansi.metainfo.xml (AppStream metadata, installed by both
+                            recipes and scripts/install.scm)
   docs/                     one GIF per feature for the manual, with manifests and
                             checksums (maak doc-gifs, ADR-090)
 guix.scm default.nix        the package, one recipe for each of the two package
