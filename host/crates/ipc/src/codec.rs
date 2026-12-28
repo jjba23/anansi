@@ -225,6 +225,8 @@ pub enum EventName {
     ViewContextMenu,
     /// `tab.click`: the person clicked a tab in the strip: activate it or close it.
     TabClick,
+    /// `window.resized`: the window's page area changed size.
+    WindowResized,
     /// `view.hide`: the core took a view out of the window without destroying it.
     ViewHide,
     /// `view.suspend`: the core released a view's engine surface but kept its handle.
@@ -293,7 +295,7 @@ impl fmt::Display for EventDirection {
 
 impl EventName {
     /// Every event, in the order the schema lists them.
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 31] = [
         Self::ViewLoadChanged,
         Self::ViewTitleChanged,
         Self::ViewUrlChanged,
@@ -313,6 +315,7 @@ impl EventName {
         Self::ViewPermissionDecision,
         Self::ViewContextMenu,
         Self::TabClick,
+        Self::WindowResized,
         Self::ViewHide,
         Self::ViewSuspend,
         Self::ViewResume,
@@ -349,6 +352,7 @@ impl EventName {
             Self::ViewPermissionDecision => "view.permission-decision",
             Self::ViewContextMenu => "view.context-menu",
             Self::TabClick => "tab.click",
+            Self::WindowResized => "window.resized",
             Self::ViewHide => "view.hide",
             Self::ViewSuspend => "view.suspend",
             Self::ViewResume => "view.resume",
@@ -378,6 +382,7 @@ impl EventName {
             | Self::ViewPermissionRequest
             | Self::ViewContextMenu
             | Self::TabClick
+            | Self::WindowResized
             | Self::JobProgress
             | Self::JobFinished
             | Self::DownloadProgress

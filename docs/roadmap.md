@@ -21,7 +21,7 @@ The [milestone list](https://github.com/jjba23/anansi/milestones) is the
 progress view.  A tracking issue opens with the goal, the task checklist and
 the exit criteria; each task issue holds its scope and its "done when".
 
-# The active plan (2026-12-28, v1.1.24)
+# The active plan (2026-12-28, v1.1.25)
 
 M9 is closed; the Linux 1.0 blockers in M6/M7/M8 are what stands between this
 tree and 1.0.0.
@@ -95,6 +95,18 @@ evidence.  Beside it `anansi-host` names one feature preset per engine --
 `build-webkit`, `build-servo` and `build-all-engines` tasks; the default build
 and the gate still carry no engine.  What is still M12's is the next slice:
 multiprocess, devtools, native find and the other gaps ADR-082 names.
+
+## Settled in v1.1.25: the panel, the prompt and the frame agree with the window
+
+The right-click context menu offers DevTools (`context:devtools`).  The ordinary
+prompt is now a bottom-aligned overlay over the page rather than a row in the
+bottom bar, so a ten-row M-x palette or buffer list no longer grows the window
+or leaves empty room; the windowed test shows and closes a palette at an
+unchanged window size.  ADR-050's amendment wires the resize path the ADR left
+open: the window reports its page area's logical size as `size` lines, the host
+forwards the coalescible `window.resized` event, and the core applies it with
+`resize-frame!`, so buffers and splits fill the window instead of leaving the
+old 1280×800 frame centred in empty space.
 
 ## Settled in v1.1.24: the pane-hosted session's remaining controls are proved
 
@@ -357,6 +369,7 @@ control rather than a renderer; its first slice is `v1.1.9`'s).
 
 | Tag | What it is | Installable |
 | --- | --- | --- |
+| `1.1.25` | DevTools joins the right-click context menu; the M-x prompt is a bottom overlay so it no longer grows the window; the window reports its page-area size (`size` lines) and the host/core wire `window.resized` to `resize-frame!`, so buffers and splits fill the window (ADR-050's amendment; protocol grows to thirty-one events) | yes |
 | `1.1.24` | #47 settles (ADR-080's amendment): `host/crates/chrome/tests/native_engine.rs` asserts `save_page` PDF and screenshot BMP in the pane-hosted window, a pushed `FindChanged` and a zoom visible in the pane's pixels, a permission deny/allow through `apply_permission`, a pushed `engine-download` report whose bytes land under `ANANSI_DOWNLOAD_DIR`, and a window refusing an unhostable `--engine` name with a sentence; the window's poll timer reads a shared busy cell before borrowing `EngineHost` so a print's nested GTK loop no longer re-enters it; the README shows `resources/anansi-squircle.png`, a 1024x1024 squircle logo | yes |
 | `1.1.23` | #51 settles (ADR-098, ADR-099, ADR-100): the which-key panel's caps (`which-key-max-chars/rows/lines`) and the tab strip's constants (`strip-title-max-chars`, `strip-close-glyph`) become core config rows carried on `keymap.changed` and `chrome.layout`; `prompt.rank` is retired from the wire, the host dispatch, the tests and the handler budget; a download's name and directory stay the host's (ADR-099); `(anansi api)` re-exports every `(anansi face)` and `(anansi policy)` export (ADR-100) and `docs/api.md` is regenerated | yes |
 | `1.1.22` | a checkout installs itself (ADR-097): `scripts/install.scm` writes the recipes' layout into any absolute prefix with wrappers, compiled core, CEF resource links and docs; `maak install` builds a release with the engines this machine can build and installs it; `maak install-smoke` checks that layout inside `maak ci`; the recipes install a PNG icon (`resources/anansi.png`) and `docs/manual.md`; `maak install` honours `ANANSI_PREFIX` (default `$HOME/.local`) | yes |

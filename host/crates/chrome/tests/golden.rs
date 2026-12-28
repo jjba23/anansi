@@ -226,7 +226,7 @@ const CASES: &[Case] = &[
         regions: &[Region {
             name: "prompt",
             x: 0,
-            y: 800,
+            y: 560,
             width: 1280,
             height: 240,
         }],
@@ -442,8 +442,7 @@ fn run() -> Result<(), RunError> {
 
     for case in CASES {
         // A fresh window per state keeps each state's natural size independent of the
-        // one before it: a window that grew for the ten-row prompt does not shrink
-        // again, and that would centre the next state's frame in leftover room.
+        // one before it, so no state's crop depends on what an earlier one left alive.
         let window = ChromeWindow::open(root.path(), None, || {}, |_| {})
             .map_err(|error| format!("the window for {} did not open: {error}", case.name))?;
         sleep(Duration::from_millis(300));

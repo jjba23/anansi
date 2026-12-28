@@ -125,6 +125,7 @@
                                        session-history
                                        session-buffer-for-view
                                        session-view-tab-unloaded?
+                                       resize-frame!
                                        apply-buffer-zoom!
                                        note-view-load! note-title! note-url!
                                        note-new-tab-request! note-find-report!
@@ -529,6 +530,12 @@
 (define %permission-request-event
   "view.permission-request")
 
+;; The event the host sends when the window's page area changed size.  The core
+;; owns the frame's layout, so the window reports the space it has and the core
+;; resizes the frame to fill it (`resize-frame!' sends the new view.show).
+(define %window-resized-event
+  "window.resized")
+
 ;; The events a supervised job reports (M3-09): its progress while it runs, and its
 ;; one end.  They are the protocol's `job.progress` and `job.finished`, spelled once
 ;; here so a typo is a failing test rather than a report nobody applies.
@@ -894,6 +901,26 @@
               (lambda (key procedure message arguments data)
                 (trace "tab.click was refused: ~a"
                        (apply format #f message arguments))))
+       #f]
+      ;; The window's page area changed size: the core owns the frame's layout, so it
+      ;; resizes the frame to the space it was given and tells the host each view's new
+      ;; rectangle (`resize-frame!' sends view.show).  Neither field is about a view, so
+      ;; this arm precedes the `(not buffer)' one.
+      [(equal? name %window-resized-event)
+       (let ((width (assoc-ref event "width"))
+             (height (assoc-ref event "height")))
+         (if (and (integer? width) (positive? width)
+               (integer? height) (positive? height))
+           (catch 'command-error
+                  (lambda ()
+                    (resize-frame! session width height)
+                    (trace "window.resized ~a ~a" width height))
+                  (lambda (key procedure message arguments data)
+                    (trace "window.resized ~a ~a was refused: ~a"
+                           width height
+                           (apply format #f message arguments))))
+           (trace "window.resized ignored a size that is not positive: ~s ~s"
+                  width height)))
        #f]
       ;; A suspended view has no engine and cannot report anything fresh.  Its
       ;; host destroyed the surface, so every event naming it was queued before

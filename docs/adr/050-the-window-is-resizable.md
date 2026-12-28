@@ -87,3 +87,24 @@ The host-to-core message a window-manager resize will travel on, whether the cor
 recomputes the frame's size from it or the host asks the core to, how a page
 renders at a size the engine is told about, and the high-DPI scale that arrives with
 the same conversation.
+
+## Amendment: the window reports its page area and the core resizes the frame
+
+The resize path option 2 named has landed.  The window's poll checks the page
+area's allocated logical size and writes `size {"width": W, "height": H}` when it
+changes; the reader parses it as `WindowInput::Resized`; the host sends the
+coalescible host-to-core event `window.resized` with both numbers.  The core's
+loop applies it with `resize-frame!`, which sets the active frame's size and sends
+`view.show` for every pane, so the panes take the space the window gave them
+instead of leaving the old 1280x800 frame centred in empty room (or clipping it).
+New and hidden tabs copy the active frame's size when they become current, as
+`activate-tab!` and `tab-new` already did.
+
+The ordinary prompt is now an overlay at the bottom of the page (`present_prompt`
+keeps it there; `host_engine` raises it above the engine's pane area and rings),
+so opening the ten-row M-x palette or a buffer list no longer changes the window's
+minimum height or the page area's allocation.  A context menu stays an overlay at
+its pointer anchor.  The protocol's event list grows by `window.resized`
+(thirty-one events, sixteen host to core and fifteen core to host), the schema pins its
+`width` and `height` as positive integers, and the port contract documents the
+window's `size` line alongside the state and engine lines.

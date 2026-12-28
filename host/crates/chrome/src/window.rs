@@ -115,8 +115,8 @@ use crate::engine_host::{EngineHost, EngineQueue};
 use crate::engine_wire::ENGINE_PREFIX;
 use crate::inbox::{Inbox, Message};
 use crate::input::{
-    DISPLAY_PREFIX, INPUT_PREFIX, Outbox, PROMPT_HOVER_PREFIX, PROMPT_PREFIX, Pointer, Surface,
-    TAB_PREFIX, connect_controllers, refresh_cursor,
+    DISPLAY_PREFIX, INPUT_PREFIX, Outbox, PROMPT_HOVER_PREFIX, PROMPT_PREFIX, Pointer, SIZE_PREFIX,
+    Surface, TAB_PREFIX, connect_controllers, refresh_cursor,
 };
 use crate::native::{NativeChrome, PromptChoice, TabChoice, WHICH_KEY_INSET};
 use crate::page::{PageFrame, PageSurface};
@@ -159,6 +159,13 @@ pub enum WindowInput {
     /// at.  The host uses the scale to attach and present pages at the resolution the
     /// window really has (M7-04).
     Display(DisplayInfo),
+    /// The page area's logical size in points, whenever it changed.
+    Resized {
+        /// The page area's width in logical points.
+        width: u32,
+        /// The page area's height in logical points.
+        height: u32,
+    },
     /// The person clicked a tab in the strip: activate it or close it, by the core's id.
     TabClick {
         /// The core's tab id, the same id the tab strip row carried.
@@ -183,6 +190,13 @@ pub enum TabAction {
 struct TabLine {
     tab: u64,
     action: TabAction,
+}
+
+/// The page area's size as it crosses the window's output pipe.
+#[derive(Debug, Deserialize, Serialize)]
+struct SizeLine {
+    width: u32,
+    height: u32,
 }
 
 /// The argument that names the engine the window is asked to host (ADR-080).
@@ -884,6 +898,20 @@ fn parse_line(line: &str) -> Option<WindowLine> {
                         }),
                 );
             }
+            if let Some(json) = line.strip_prefix(SIZE_PREFIX) {
+                return Some(
+                    serde_json::from_str::<SizeLine>(json)
+                        .map(|size| {
+                            WindowLine::Input(WindowInput::Resized {
+                                width: size.width,
+                                height: size.height,
+                            })
+                        })
+                        .unwrap_or_else(|error| {
+                            WindowLine::Malformed(format!("{error}: size {json}"))
+                        }),
+                );
+            }
             if let Some(json) = line.strip_prefix(PROMPT_HOVER_PREFIX) {
                 return Some(match serde_json::from_str::<String>(json.trim()) {
                     Ok(id) => WindowLine::Input(WindowInput::PromptHover(id)),
@@ -1099,7 +1127,14 @@ pub fn run_window_process() -> ExitCode {
         let area = area.clone();
         let cursor_panes = Rc::clone(&panes);
         let cursor_pointer = pointer.clone();
+        let page_size_outbox = Rc::clone(&outbox);
+        let last_size: Rc<Cell<(i32, i32)>> = Rc::new(Cell::new((0, 0)));
         gtk::glib::timeout_add_local(poll, move || {
+            let size = (area.width(), area.height());
+            if size.0 > 0 && size.1 > 0 && size != last_size.get() {
+                last_size.set(size);
+                page_size_outbox.page_size(size.0, size.1);
+            }
             if let Some(hosted) = hosted.as_ref() {
                 // The adapter's synchronous calls pump the context (a print nests a GTK
                 // loop, a snapshot waits for its pixels).  A tick that fires inside that
@@ -1423,11 +1458,13 @@ fn host_engine(
     // The pane layer only holds the engine's widgets; it must not steal a click
     // that belongs to the page area's controllers below it (ADR-092).
     area.set_can_target(false);
-    // The panel is an overlay child the window added first, so the two layers go in
-    // underneath it: taken out and put back on top, because GTK 4's Rust bindings have no
-    // reorder and the panel must stay above the page it describes.
+    // The panel and prompt are overlay children the window added first, so the two
+    // layers go in underneath them: taken out and put back on top, because GTK 4's Rust
+    // bindings have no reorder and both must stay above the page they describe.
     let panel = bar.which_key_label();
+    let prompt = bar.prompt_box();
     layer.remove_overlay(&panel);
+    layer.remove_overlay(&prompt);
     layer.add_overlay(&area);
     let busy = Rc::new(Cell::new(false));
     let host = EngineHost::new(&area, Rc::clone(outbox), Rc::clone(&busy))?;
@@ -1443,6 +1480,7 @@ fn host_engine(
     });
     layer.add_overlay(&rings);
     layer.add_overlay(&panel);
+    layer.add_overlay(&prompt);
     Ok(Hosted {
         host: Rc::new(RefCell::new(host)),
         queue: EngineQueue::default(),
@@ -1887,6 +1925,23 @@ mod tests {
         assert_eq!(
             page_directory(["--other", "/tmp/x"].map(str::to_owned).into_iter()),
             None
+        );
+    }
+
+    #[test]
+    fn the_pipe_parser_keeps_the_page_area_size() {
+        match parse_line("size {\"width\":800,\"height\":600}") {
+            Some(WindowLine::Input(WindowInput::Resized { width, height })) => {
+                assert_eq!((width, height), (800, 600), "the size names both sides");
+            }
+            other => panic!("the size line was read as {other:?}"),
+        }
+        assert!(
+            matches!(
+                parse_line("size {\"width\":0}"),
+                Some(WindowLine::Malformed(_))
+            ),
+            "a size without both sides is reported, not dropped"
         );
     }
 

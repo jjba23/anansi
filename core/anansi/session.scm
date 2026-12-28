@@ -2878,6 +2878,7 @@ engine to ask.
     ("context:reload" "Reload" "load this page again" reload)
     ("context:stop" "Stop" "cancel the load in progress" stop)
     ("context:find" "Find in page" "search this page" find-in-page)
+    ("context:devtools" "DevTools" "open the page inspector" devtools)
     ("context:bookmark" "Bookmark this page" "add this page to the bookmark tree" bookmark-add)
     ("context:open" "Open address…" "type an address or search text" open)
     ("context:reader" "Reader mode" "read the article in a quiet column" reader-toggle)

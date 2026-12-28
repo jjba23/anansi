@@ -21,6 +21,14 @@ members = ["host/crates/*"]
 # The version of this checkout, and the only one: the git tag says it too, and a
 # test compares the two rather than keeping a second copy.  The tree is still
 # experimenting, so every number here but 1.0.0 is an experimental snapshot --
+# 1.1.25 makes the panel, prompt and frame agree with the window: the right-click
+# context menu offers DevTools; the M-x palette and every ordinary prompt float
+# over the bottom of the page instead of taking a bar row, so they no longer
+# grow the window; the window reports its page-area size as `size` lines, the
+# host sends the coalescible `window.resized` event and the core resizes its
+# frame with `resize-frame!`, so buffers and splits take all the space they are
+# given; ADR-050's amendment records the resize path.
+#
 # 1.1.24 closes #47 (ADR-080's amendment): the pane-hosted WebKit session's
 # remaining controls are asserted in `host/crates/chrome/tests/native_engine.rs`
 # -- save-page PDF and BMP in a windowed session, a pushed find and a zoom
@@ -384,7 +392,7 @@ members = ["host/crates/*"]
 # view has its own request context and proxy, and block, upgrade and redirect
 # rules are applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-version = "1.1.24"
+version = "1.1.25"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

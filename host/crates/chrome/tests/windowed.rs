@@ -1019,11 +1019,54 @@ fn exercise_which_key(
             input.window_size()?
         ));
     }
+
+    // The M-x palette floats over the bottom of the page: ten rows must not grow the
+    // window (a bar row would), and closing it must leave the size where it was.
+    let rows: Vec<PromptRow> = (0..10)
+        .map(|index| {
+            PromptRow::new(format!("cmd:{index}"), format!("command number {index}"))
+                .with_detail("run this command")
+        })
+        .collect();
+    let palette = Prompt::new("M-x", "", 3, rows).with_total(11);
+    window.show(prompt_state(Some(palette)));
+    sleep(Duration::from_millis(200));
+    if input.window_size()? != size {
+        return Err(format!(
+            "the M-x prompt resized the window: {size:?} became {:?}",
+            input.window_size()?
+        ));
+    }
+    window.show(prompt_state(None));
+    sleep(Duration::from_millis(100));
+    if input.window_size()? != size {
+        return Err(format!(
+            "the window changed size after the M-x prompt closed: {size:?} became {:?}",
+            input.window_size()?
+        ));
+    }
     println!(
-        "which-key panel: C-x, t, the focused pane's corner, an unchanged size and a click \
-         reached the page"
+        "which-key panel and M-x prompt: C-x, t, the focused pane's corner, an unchanged \
+         size and a click reached the page"
     );
     Ok(())
+}
+
+/// The same pane pair as the which-key proof, with the prompt over the page.
+fn prompt_state(prompt: Option<Prompt>) -> WindowState {
+    WindowState::new(
+        ChromeState::mode_line(
+            "https://example.org/",
+            "the prompt path",
+            LoadState::Finished,
+        )
+        .with_faces(which_key_faces())
+        .with_prompt(prompt),
+        vec![
+            Pane::new(VIEW, LEFT_RECT, false).showing(Some(THIRD)),
+            Pane::new(SECOND_VIEW, RIGHT_RECT, true).showing(Some(RIGHT_FRAME)),
+        ],
+    )
 }
 
 /// The page's bottom row: the last green row at `x`, found by scanning up from below.
@@ -1356,7 +1399,8 @@ fn collect(inputs: &Receiver<WindowInput>, patience: Duration) -> Result<Vec<Pag
                 | WindowInput::PromptHover(_)
                 | WindowInput::PromptOutside
                 | WindowInput::TabClick { .. }
-                | WindowInput::Display(_),
+                | WindowInput::Display(_)
+                | WindowInput::Resized { .. },
             ) => {}
             Err(mpsc::RecvTimeoutError::Timeout) => return Ok(events),
             Err(mpsc::RecvTimeoutError::Disconnected) => {

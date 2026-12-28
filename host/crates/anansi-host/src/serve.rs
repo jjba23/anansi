@@ -441,6 +441,7 @@ fn report_key(event: &Outgoing) -> Option<(EventName, &str)> {
         | EventName::Command
         | EventName::PromptInput
         | EventName::TabClick
+        | EventName::WindowResized
         | EventName::ViewPermissionDecision
         | EventName::ViewShow
         | EventName::ViewHide
@@ -546,6 +547,9 @@ async fn pump(
                     }
                     WindowInput::Display(display) => {
                         browser.display_changed(display);
+                    }
+                    WindowInput::Resized { width, height } => {
+                        browser.window_resized(width, height);
                     }
                 }
             }

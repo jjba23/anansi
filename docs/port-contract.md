@@ -222,6 +222,12 @@ The window program writes lines on standard output, in this order:
    and which tab is active, so the window reports the click and the host sends it
    to the core as a `tab.click` event; the core applies it through the same switch
    and close paths the keyboard commands use.
+7. `size <json>` with the page area's logical size,
+   `{"width": <points>, "height": <points>}`, whenever the allocation changes.
+   The host sends it to the core as a `window.resized` event and the core resizes
+   its frame with `resize-frame!`, answering with its views' new rectangles
+   through `view.show`; a window whose page area grows therefore gives the panes
+   the space instead of centring the old frame in empty room.
 
 A line the host does not know is ignored, so a newer window may write more
 without breaking an older host; an `input` line that is not valid JSON is a wire

@@ -84,6 +84,13 @@ pub(crate) const TAB_PREFIX: &str = "tab ";
 /// (M7-04, ADR-083).
 pub(crate) const DISPLAY_PREFIX: &str = "display ";
 
+/// The prefix that makes a line the page area's new size.
+///
+/// The window owns the page area's allocation, so it reports the logical width and
+/// height the frame is drawn in whenever they change; the host sends it to the core,
+/// which owns the frame's layout and resizes it to fill the space.
+pub(crate) const SIZE_PREFIX: &str = "size ";
+
 /// The window's one writer to the host.
 ///
 /// Every line the window says -- `ready`, `closed`, an error and every input event --
@@ -164,6 +171,13 @@ impl Outbox {
             return;
         };
         let _ = self.line(&format!("{DISPLAY_PREFIX}{json}"));
+    }
+
+    /// Write the page area's logical size, for the core's frame layout.
+    pub(crate) fn page_size(&self, width: i32, height: i32) {
+        let _ = self.line(&format!(
+            "{SIZE_PREFIX}{{\"width\":{width},\"height\":{height}}}"
+        ));
     }
 }
 

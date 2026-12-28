@@ -4238,9 +4238,10 @@
         (assert-true (and (member "context:back" ids)
                        (member "context:reload" ids)
                        (member "context:find" ids)
+                       (member "context:devtools" ids)
                        (member "context:commands" ids)
                        #t)
-          #:name "with page actions and the whole command registry")
+          #:name "with page actions, devtools and the whole command registry")
         (assert-equal #:expect '()
           #:got (filter (lambda (id)
                           (member id '("context:open-link-new-tab"

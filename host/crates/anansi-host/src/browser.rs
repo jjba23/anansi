@@ -3345,6 +3345,24 @@ impl Browser {
         true
     }
 
+    /// Tell the core the page area changed size, when a serving loop is there.
+    ///
+    /// The core owns the frame's layout, so the host reports the space the window gave
+    /// it and the core resizes the frame with `resize-frame!`, answering with the views'
+    /// new rectangles through `view.show`.
+    pub fn window_resized(&mut self, width: u32, height: u32) {
+        if width == 0 || height == 0 {
+            return;
+        }
+        let Some(commands) = self.commands.as_ref() else {
+            return;
+        };
+        let _ = commands.send(Outgoing::new(
+            EventName::WindowResized,
+            json!({ "width": width, "height": height }),
+        ));
+    }
+
     /// Forward a click on a tab in the strip to the core, and answer whether one was.
     ///
     /// The window hit-tests its own tab labels and names the tab by the core's id and
@@ -6116,6 +6134,24 @@ mod tests {
             control.record().entries().len(),
             before,
             "the page must not see the release either"
+        );
+    }
+
+    #[test]
+    fn a_window_resize_reaches_the_core_as_its_page_area_size() {
+        let engine = double();
+        let mut browser = Browser::with_sink(Engines::Mock(engine), None, None);
+        let (commands, mut routed) = tokio::sync::mpsc::unbounded_channel();
+        browser.set_command_sink(commands);
+        browser.window_resized(800, 600);
+        let resized = routed.try_recv().expect("the resize reached the core");
+        assert_eq!(resized.name, EventName::WindowResized);
+        assert_eq!(resized.payload["width"], 800);
+        assert_eq!(resized.payload["height"], 600);
+        browser.window_resized(0, 600);
+        assert!(
+            routed.try_recv().is_err(),
+            "a zero side is not a window size and is not sent"
         );
     }
 

@@ -1,3 +1,50 @@
+# v1.1.25 -- the panel, the prompt and the frame agree with the window
+
+This is `v1.1.25`.  Three chrome fixes settle what the window should do with
+the room it has: the right-click menu offers DevTools, the M-x palette no
+longer grows the window, and panes and buffers take all the space the window
+gives them.
+
+## DevTools is in the context menu
+
+`%context-menu-actions` gains `("context:devtools" "DevTools" "open the page
+inspector" devtools)`, filtered by the command registry like every other row.
+A right click on a page now offers DevTools beside Find in page, Bookmark this
+page and the rest; the context-menu spec and the manual's completion table
+name it.
+
+## The M-x prompt is an overlay, not a bar row (ADR-050's amendment)
+
+The ordinary prompt moved out of the bottom bar into the page area's overlay,
+bottom-aligned and sized to its rows.  Opening the ten-row M-x palette (or a
+buffer list) no longer changes the window's minimum height and leaves no empty
+room where it used to sit; the context menu stays an overlay at its pointer
+anchor, and the window process raises the prompt above the pane area and rings
+when it hosts an engine.  `host/crates/chrome/tests/windowed.rs` now shows a
+ten-row palette and closes it without the window changing size, and the palette
+golden crop moves to the overlay's position.
+
+## The window's page area resizes the core's frame
+
+ADR-050's option 2 landed: the window's poll reports the page area's logical
+size as `size {"width": W, "height": H}` whenever it changes, the host parses
+it as `WindowInput::Resized` and forwards the coalescible host-to-core event
+`window.resized` with both numbers, and the core's loop applies it with
+`resize-frame!`, which resizes the active frame and sends `view.show` for every
+pane.  A larger window no longer centres the old 1280×800 frame in empty room
+and a narrow window no longer clips it; splits and buffers take the space the
+window gave them, and new or hidden tabs copy the active frame's size on switch.
+The schema's closed event list grows to thirty-one events (sixteen host to
+core, fifteen core to host), `docs/port-contract.md` documents the `size` line,
+and ADR-050 carries the amendment.
+
+## What is still not here
+
+#44, a distribution-repository package beyond Guix and Nix, is still open.  The
+macOS crate still refuses its twelve framework services (M10), the Chromium
+conformance job still waits on its runner image (#28), and the film in
+`resources/` is still `v1.1.17`'s.
+
 # v1.1.24 -- the pane-hosted WebKit session's remaining controls are proved, and the README logo is a squircle
 
 This is `v1.1.24`.  It closes

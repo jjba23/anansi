@@ -1266,7 +1266,9 @@ Every prompt in anansi is one vertical list.  The core owns the rows, the
 filter, the selection, the marks and the preview; the window draws the list it
 is sent and never chooses a row.  The style is orderless, every row can carry a
 short annotation, and the question shows the selected position over the total
-number of matches.
+number of matches.  The prompt floats over the bottom of the page rather than
+taking a row in the bar, so a palette or buffer list takes the room its rows
+need without resizing the window or moving the panes behind it.
 
 ## Which command asks what
 
@@ -1283,7 +1285,7 @@ number of matches.
 | `consult-search` (`M-s r`) | every source `consult` reads, plus one row that searches the web for a non-empty query |
 | `insert-char` (`C-x 8 RET`) | curated characters plus the character a typed code point names |
 | `insert-emoji` (`C-x 8 e`) | curated emoji, searched by name, group, alias word or code point |
-| `context-menu` | Open link in new tab and Search selected text when the click found them, then Back, Forward, Reload, Stop, Find in page, Bookmark this page, Open address, Reader mode, Small web, Dark mode, Close tab and every command |
+| `context-menu` | Open link in new tab and Search selected text when the click found them, then Back, Forward, Reload, Stop, Find in page, DevTools, Bookmark this page, Open address, Reader mode, Small web, Dark mode, Close tab and every command |
 | `hint` | every visible link, button, form control, `summary` and ARIA link or button the page is showing, by its label: the label is the title, the element's words the detail, its kind and site the annotation and a link's address the preview |
 | `hint-new-tab` | the same labels over the page's links alone, which are the elements that have an address to open in a tab |
 | `jump-heading` | the page's `h1` through `h6` and ARIA headings that are showing, in document order, with the level in the detail and one `#` per level in the annotation |

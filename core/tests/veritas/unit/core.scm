@@ -26,6 +26,7 @@
   #:use-module (veritas veritas)
   #:use-module (anansi core)
   #:use-module (anansi session)
+  #:use-module ((anansi frame) #:select (frame-size))
   #:use-module (anansi window)
   #:use-module (anansi buffer)
   #:use-module (anansi hook)
@@ -2201,6 +2202,32 @@
                        (cons "tab" 99)
                        (cons "action" "activate")))
           #:name "an unknown id changes nothing")))
+
+    (test "a window.resized event resizes the core's frame and ignores a zero size"
+      (let* ((session (make-session #:request (lambda (method parameters) '())
+                                    #:close (lambda () #t)
+                                    #:send (lambda (message) #t)))
+             (frame (session-frame session)))
+        (assert-equal #:expect #f
+          #:got ((@@ (anansi core) apply-event!)
+                 session
+                 (list (cons "event" "window.resized")
+                       (cons "width" 800)
+                       (cons "height" 600)))
+          #:name "the resize event is not a load report")
+        (assert-equal #:expect '(800 . 600)
+          #:got (frame-size frame)
+          #:name "the core's frame takes the space the window reported")
+        (assert-equal #:expect #f
+          #:got ((@@ (anansi core) apply-event!)
+                 session
+                 (list (cons "event" "window.resized")
+                       (cons "width" 0)
+                       (cons "height" 600)))
+          #:name "a zero width is ignored rather than refused into a dead session")
+        (assert-equal #:expect '(800 . 600)
+          #:got (frame-size frame)
+          #:name "and the frame keeps the last valid size")))
 
     (test "M-6-01c a permission request answers with the stored decision"
       (let* ((sent (vector '()))

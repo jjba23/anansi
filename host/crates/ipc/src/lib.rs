@@ -140,7 +140,7 @@ pub const METHODS: &[&str] = &[
 /// decision leaves a page waiting on a callback nobody answers, a
 /// dropped job or download end leaves a row that never goes away, and a dropped node is history
 /// the derived index never had.
-/// Fifteen travel host to core and fifteen core to host ([`EventDirection`](crate::EventDirection)); an event name outside this
+/// Sixteen travel host to core and fifteen core to host ([`EventDirection`](crate::EventDirection)); an event name outside this
 /// list is a malformed message, not something a receiver is expected to skip.
 pub const EVENTS: &[&str] = &[
     "view.load-changed",
@@ -152,6 +152,7 @@ pub const EVENTS: &[&str] = &[
     "prompt.input",
     "view.context-menu",
     "tab.click",
+    "window.resized",
     "view.show",
     "view.focus",
     "keymap.changed",

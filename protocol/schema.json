@@ -167,7 +167,7 @@
       "enum": ["view.create", "view.command", "view.destroy", "tree.subtree", "tree.siblings", "tree.search", "tree.rebuild", "job.start", "job.cancel", "download.cancel", "download.open", "download.reveal", "policy.set", "quit"]
     },
     "eventName": {
-      "description": "Every event in the protocol, in either direction. Like the method list, it is closed: an event name outside it is a malformed message, because a peer that has to ignore unknown events would never notice that the other side forgot to send a known one. Each event's direction is part of its declaration in $defs.events: the host reports view.load-changed, view.title-changed, view.url-changed, view.crashed, view.find-changed, a routed command, prompt input, a page's request for a new tab, a secondary click that asks for the context menu, a click on the tab strip, a supervised job's progress and end and a download's progress and end to the core, and the core tells the host where a view is, whether it has focus, which compiled keymap to route with, what its mode line, tab strip, prompt and echo area show, and what a reload or a mode changed through view.show, view.focus, keymap.changed, faces.changed, chrome.mode-line, chrome.rows, view.hide, view.suspend, view.resume, tab.strip, prompt and prompt.close (README.md, the IPC). The core also states what its trees gained through tree.append, so the host can write the derived index (host.md, the IPC; M4-03). The view reports, the job and download progress, the layout, the keymap, the mode line and the tab strip are coalescible because only the newest value is meaningful; command, prompt.input, tab.click, view.permission-request, view.permission-decision, job.finished, download.finished and tree.append are reliable, because a dropped keystroke is a command or character the user gave, a dropped tab click is a switch the person asked for, a dropped permission request or decision leaves a page waiting on a callback nobody answers, a dropped job or download end leaves a row that never goes away, and a dropped node is history the index never had. Fifteen travel host to core and fifteen core to host. A test asserts that this enum, the keys of $defs.events and anansi_ipc::EVENTS agree.",
+      "description": "Every event in the protocol, in either direction. Like the method list, it is closed: an event name outside it is a malformed message, because a peer that has to ignore unknown events would never notice that the other side forgot to send a known one. Each event's direction is part of its declaration in $defs.events: the host reports view.load-changed, view.title-changed, view.url-changed, view.crashed, view.find-changed, a routed command, prompt input, a page's request for a new tab, a secondary click that asks for the context menu, a click on the tab strip, the window's page area changing size, a supervised job's progress and end and a download's progress and end to the core, and the core tells the host where a view is, whether it has focus, which compiled keymap to route with, what its mode line, tab strip, prompt and echo area show, and what a reload or a mode changed through view.show, view.focus, keymap.changed, faces.changed, chrome.mode-line, chrome.rows, view.hide, view.suspend, view.resume, tab.strip, prompt and prompt.close (README.md, the IPC). The core also states what its trees gained through tree.append, so the host can write the derived index (host.md, the IPC; M4-03). The view reports, the job and download progress, the layout, the keymap, the mode line and the tab strip are coalescible because only the newest value is meaningful; command, prompt.input, tab.click, view.permission-request, view.permission-decision, job.finished, download.finished and tree.append are reliable, because a dropped keystroke is a command or character the user gave, a dropped tab click is a switch the person asked for, a dropped permission request or decision leaves a page waiting on a callback nobody answers, a dropped job or download end leaves a row that never goes away, and a dropped node is history the index never had. Sixteen travel host to core and fifteen core to host. A test asserts that this enum, the keys of $defs.events and anansi_ipc::EVENTS agree.",
       "type": "string",
       "enum": [
         "view.load-changed",
@@ -179,6 +179,7 @@
         "prompt.input",
         "view.context-menu",
         "tab.click",
+        "window.resized",
         "view.show",
         "view.focus",
         "keymap.changed",
@@ -473,6 +474,7 @@
         { "$ref": "#/$defs/events/view.permission-decision" },
         { "$ref": "#/$defs/events/view.context-menu" },
         { "$ref": "#/$defs/events/tab.click" },
+        { "$ref": "#/$defs/events/window.resized" },
         { "$ref": "#/$defs/events/view.hide" },
         { "$ref": "#/$defs/events/view.suspend" },
         { "$ref": "#/$defs/events/view.resume" },
@@ -1521,6 +1523,26 @@
             "type": "string",
             "enum": ["activate", "close"],
             "description": "What the click asked for: a primary click activates the tab, a middle click closes it."
+          }
+        }
+      },
+      "window.resized": {
+        "description": "The window's page area changed size. The window reports the logical width and height of the area it draws the frame in, and the core resizes its frame to fill it so the panes take the space the window made available, then tells the host each view's new rectangle through view.show. Coalescible: only the newest size of the window is worth applying, so an undelivered earlier one may be dropped.",
+        "direction": "host-to-core",
+        "coalescible": true,
+        "type": "object",
+        "required": ["event", "width", "height"],
+        "properties": {
+          "event": { "const": "window.resized" },
+          "width": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The page area's width in logical points."
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The page area's height in logical points."
           }
         }
       },

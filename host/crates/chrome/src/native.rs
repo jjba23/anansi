@@ -600,9 +600,6 @@ pub struct NativeChrome {
     main_column: Option<gtk::Box>,
     /// The page area's overlay in a browser window, or `None` for a standalone bar.
     page_layer: Option<gtk::Overlay>,
-    /// Whether the prompt widget currently lives as an overlay over the page
-    /// rather than in the bottom bar.
-    prompt_in_overlay: bool,
 }
 
 impl NativeChrome {
@@ -784,7 +781,6 @@ impl NativeChrome {
             window_root: None,
             main_column: None,
             page_layer: None,
-            prompt_in_overlay: false,
         })
     }
 
@@ -849,6 +845,17 @@ impl NativeChrome {
         bar.which_key.set_margin_bottom(WHICH_KEY_INSET);
         bar.which_key.set_can_target(false);
         page_layer.add_overlay(&bar.which_key);
+        // The prompt is an overlay at the bottom of the page rather than a bar row:
+        // a ten-row palette that took a row grew the window and centred a smaller
+        // frame in the leftover room, and a smaller prompt left that room behind.
+        // Over the page it takes no layout height, so a prompt neither resizes the
+        // window nor moves the panes.
+        bar.prompt.unparent();
+        bar.prompt.set_halign(gtk::Align::Fill);
+        bar.prompt.set_valign(gtk::Align::End);
+        bar.prompt.set_hexpand(true);
+        bar.prompt.set_vexpand(false);
+        page_layer.add_overlay(&bar.prompt);
         // The layout decides whether the strip is above the page, beside it or
         // absent, so the pieces are kept apart and `apply_layout` places them.
         root.append(&main);
@@ -956,6 +963,12 @@ impl NativeChrome {
     #[must_use]
     pub(crate) fn which_key_label(&self) -> gtk::Label {
         self.which_key.clone()
+    }
+
+    /// The prompt box, for the window that raises it above the engine's pane area.
+    #[must_use]
+    pub(crate) fn prompt_box(&self) -> gtk::Box {
+        self.prompt.clone()
     }
 
     /// Show `strip` in the tab row, reusing the labels that are already there.
@@ -1277,27 +1290,27 @@ impl NativeChrome {
     /// The overlay child is added last, so the menu is above the page, its focus
     /// rings and the which-key panel.
     fn present_prompt(&mut self, menu: bool) {
-        if menu != self.prompt_in_overlay && menu {
-            if let Some(layer) = self.page_layer.clone() {
-                self.prompt.unparent();
-                layer.add_overlay(&self.prompt);
-                self.prompt_in_overlay = true;
+        if self.page_layer.is_some() {
+            if menu {
+                self.prompt.add_css_class(CONTEXT_MENU);
+                self.prompt.set_halign(gtk::Align::Start);
+                self.prompt.set_valign(gtk::Align::Start);
+                self.prompt.set_hexpand(false);
+                self.prompt.set_vexpand(false);
+            } else {
+                self.prompt.remove_css_class(CONTEXT_MENU);
+                self.prompt.set_halign(gtk::Align::Fill);
+                self.prompt.set_valign(gtk::Align::End);
+                self.prompt.set_hexpand(true);
+                self.prompt.set_vexpand(false);
+                reset_prompt_margins(&self.prompt);
             }
-        } else if menu != self.prompt_in_overlay {
-            self.prompt.unparent();
-            self.column.prepend(&self.prompt);
-            self.prompt_in_overlay = false;
-        }
-        if menu && self.prompt_in_overlay {
-            self.prompt.add_css_class(CONTEXT_MENU);
-            self.prompt.set_halign(gtk::Align::Start);
-            self.prompt.set_valign(gtk::Align::Start);
-            self.prompt.set_hexpand(false);
-            self.prompt.set_vexpand(false);
         } else {
             self.prompt.remove_css_class(CONTEXT_MENU);
             self.prompt.set_halign(gtk::Align::Fill);
             self.prompt.set_valign(gtk::Align::Fill);
+            self.prompt.set_hexpand(false);
+            self.prompt.set_vexpand(false);
             reset_prompt_margins(&self.prompt);
         }
     }
