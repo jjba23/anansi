@@ -135,6 +135,16 @@ flake.nix flake.lock        the Nix dev shell and packages.anansi, the smoke che
                             locked flake inputs
 maak.scm                    one task file for the whole gate
 manifest.scm channels.scm   the Guix environment the tasks run in, and the channel pin
+website/                    the project's website (maak site, ADR-101): the same
+                            Markdown the tree is documented in, rendered to
+                            website/dist/ -- which is git-ignored, like reports/
+  site.scm                  the render: every page into website/dist/
+  prune.scm                 writes dist/olive.min.css, pruned to the classes the pages use
+  site/
+    landing.scm             the front page, written in hygguile components
+    page.scm                the shell every page wears: head, bar, sidebar, footer
+    docs.scm                the corpus: README.md, the chapters, the ADR records
+    markdown.scm            Markdown to SXML, written against this tree's corpus
 reports/                    git-ignored artifacts the tasks write (bench, soak, release,
                             conformance, the demo film)
 ```
@@ -181,6 +191,11 @@ any shell with the same tools.  The tasks, one line each:
   launcher its version, host version and `--doctor` on every `maak ci`
   (ADR-097).
 - `maak api-docs` regenerates `docs/api.md` from the live module.
+- `maak site` renders the website into `website/dist/`: the front page,
+  README.md, every chapter under `docs/` and every ADR record, with
+  `dist/olive.min.css` pruned to the classes those pages use.  `maak site-serve`
+  serves it on `localhost:8099`.  Neither is a step of the gate, and neither is
+  needed to build or run the browser (ADR-101).
 - `maak docs-consistency` reads the documents against the tree they describe
   (links and images, ADR numbers, paths, tasks, variables, CLI flags, lost
   layout entries, the manual's tables, the engine capability matrix and the ADR

@@ -10,6 +10,8 @@
 ;;   maak fmt-check the gate's first step on its own
 ;;   maak lint      the gate's second step on its own
 ;;   maak docs      the gate's third step on its own
+;;   maak site      render the website into website/dist, docs and records included
+;;   maak site-serve  serve website/dist on localhost, for reading it
 ;;   maak build     the gate's fourth step on its own
 ;;   maak tiers     the host compiled against each tier's platform crate (M8-02)
 ;;   maak unit      the gate's fifth step on its own
@@ -75,7 +77,8 @@
            doc-gifs film fmt fmt-check gif guix-package install install-smoke lint
            nix-package packaged-conformance reshot
            release release-check
-           release-dry-run release-publish servo servo-probe soak tiers
+           release-dry-run release-publish servo servo-probe site site-serve
+           soak tiers
            toolchain tor-exit siblings siblings-fetch siblings-test unit video
            webkit webkit-probe window)
   #:use-module (ice-9 popen)
@@ -92,7 +95,7 @@
 ;; own tooling -- of which the portability lint and the docs gate are the first
 ;; two.  Naming the roots leaves the generated `reports/' directory out.
 (define %scheme-roots
-  '("core" "config" "scripts" "siblings/pins.scm"))
+  '("core" "config" "scripts" "website" "siblings/pins.scm"))
 
 ;; sift is a Scheme reader, and this tree's Scheme is not all ASCII: the core's
 ;; error-page spec holds a CJK character literal (`#\中'), and a Guile with no
@@ -385,6 +388,142 @@ wrongly without a UTF-8 locale."
   (run (list (core-interpreter) %docs-consistency)
        #:env (append %sift-env (list "GUILE_LOAD_PATH=./core:."))
        #:verbose? #t))
+
+;; ====== The site ======
+
+;; The website is built out of two sister projects: `hygguile', whose
+;; components every page is made of, and `olive-css', whose stylesheet the
+;; pages link.  Both are read from a checkout beside this one -- the way the
+;; projects this tree's author keeps are laid out -- unless `ANANSI_HYGGUILE' or
+;; `ANANSI_OLIVE_CSS' names another one, which is what makes the tasks runnable
+;; on a machine that keeps them somewhere else.
+(define (site-checkout variable fallback)
+  "The checkout VARIABLE names, or the sibling FALLBACK beside this tree."
+  (let ((named (getenv variable)))
+    (or named fallback)))
+
+;; Where the site is rendered.  It is generated, and `website/dist' is in
+;; `.gitignore': what is committed is the Scheme that renders it, not the pages.
+(define %site-dist
+  "website/dist")
+
+;; The port `maak site-serve' answers on: a constant, like `maak demo' URL,
+;; because a task that asked for one would be a task with a question in it.
+(define %site-port
+  8099)
+
+(define (shell-first-line command)
+  "The first line COMMAND writes to its standard output, or #f.
+
+The command is a shell line rather than an argv list because what it asks is a
+question about a directory the shell globs."
+  (catch #t
+    (lambda ()
+      (let* ((port (open-input-pipe command))
+             (line (read-line port)))
+        (close-pipe port)
+        (and line
+             (not (string-null? (string-trim-both line)))
+             (string-trim-both line))))
+    (lambda arguments #f)))
+
+(define (guile-can-load-uuid? program)
+  "True when PROGRAM can load the @code{(uuid generate)} module."
+  (let ((null (open-file "/dev/null" "w")))
+    (dynamic-wind
+      (lambda () #t)
+      (lambda ()
+        (catch #t
+               (lambda ()
+                 (let ((status (parameterize ((current-output-port null)
+                                              (current-error-port null))
+                                 (system* program "-c" "(use-modules (uuid generate))"))))
+                   (and (status:exit-val status)
+                        (zero? (status:exit-val status)))))
+               (lambda arguments #f)))
+      (lambda () (close-port null)))))
+
+(define (guile-uuid-load-path program)
+  "A `-L' path that makes @code{(uuid generate)} loadable, or #f.
+
+hygguile mints the ids its components carry with guile-uuid, which its own
+manifest and package provide and a bare interpreter does not.  A machine whose
+Guix store has built the framework already holds it, so rather than refusing a
+site build over a library the tree's own environment would have, the store's
+copy is added to the load path and named in the log."
+  (if (guile-can-load-uuid? program)
+      #f
+      (shell-first-line
+       "ls -d /gnu/store/*guile-uuid-*/share/guile/site/3.0 2>/dev/null | head -n 1")))
+
+(define (site)
+  "Render the project's website into `website/dist'.
+
+The site publishes what the tree already says: README.md, every chapter under
+`docs/' and the ADR records, rendered from the Markdown they are written in, so
+the page a visitor reads and the file a reviewer reads on GitHub cannot drift
+apart.  The front page is `website/site/landing.scm', written in hygguile
+components, and `website/prune.scm' writes `dist/olive.min.css' as Olive's own
+sheet pruned to the classes the rendered pages use.
+
+The site is a build of this tree, not part of the browser: neither `build' nor
+`ci' compiles it, and nothing in it is on the core's load path.  A machine with
+no hygguile or no olive-css checkout prints a named skip and succeeds."
+  (let ((hygguile (site-checkout "ANANSI_HYGGUILE" "../hygguile"))
+        (olive (site-checkout "ANANSI_OLIVE_CSS" "../olive-css")))
+    (cond
+      ((not (file-exists? (string-append hygguile "/src/hygguile/hygguile.scm")))
+       (log-info (string-append
+                  "skipped: no hygguile checkout at " hygguile
+                  ", so the pages have no components; name one with "
+                  "ANANSI_HYGGUILE~%")))
+      ((not (file-exists? (string-append olive "/src/olive-css/tree-shaking.scm")))
+       (log-info (string-append
+                  "skipped: no olive-css checkout at " olive
+                  ", so the stylesheet cannot be pruned; name one with "
+                  "ANANSI_OLIVE_CSS~%")))
+      (else
+       (let ((uuid (guile-uuid-load-path "guile")))
+         (when uuid
+           (log-info "anansi site: guile-uuid from the store: ~a~%" uuid))
+         (run (append (list "guile")
+                      (if uuid (list "-L" uuid) '())
+                      (list "-L" (string-append hygguile "/src")
+                            "-L" "website"
+                            "website/site.scm"))
+              #:env (list (string-append "ANANSI_HYGGUILE=" hygguile)
+                          (string-append "ANANSI_OLIVE_CSS=" olive)
+                          "LC_ALL=C.UTF-8")
+              #:verbose? #t)
+         (run (list "guile"
+                    "-L" (string-append olive "/src")
+                    "website/prune.scm")
+              #:env (list (string-append "ANANSI_HYGGUILE=" hygguile)
+                          "LC_ALL=C.UTF-8")
+              #:verbose? #t))))))
+
+(define (site-serve)
+  "Serve `website/dist' on http://localhost:8099, for reading the site locally.
+
+The server is whatever this machine has: `python3 -m http.server' is enough for
+a directory of files with no build step behind it, and a machine with neither
+prints a named skip.  A site that has not been rendered yet is rendered first,
+so the task is always a page a reader can open."
+  (if (program-on-path? "python3")
+      (begin
+        (unless (file-exists? (string-append %site-dist "/index.html"))
+          (site))
+        (log-info "anansi site: http://localhost:~a/ (Ctrl-C to stop)~%"
+                  %site-port)
+        (run (list "python3" "-m" "http.server"
+                   "--bind" "127.0.0.1"
+                   "--directory" %site-dist
+                   (number->string %site-port))
+             #:verbose? #t))
+      (log-info (string-append
+                 "skipped: python3 is not on PATH, so the site cannot be "
+                 "served from here; `website/dist' is a directory of files "
+                 "and any static server will do~%"))))
 
 (define (emacs)
   "Byte-compile the Emacs client and run its ERT suite against a protocol double.

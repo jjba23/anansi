@@ -26,3 +26,8 @@
 # Pinned sibling checkouts (maak siblings-fetch).  A pin, not a copy: the
 # release tag and commit live in siblings/pins.scm.
 /siblings/checkouts/
+
+# The website (maak site, ADR-101).  What is committed is the Scheme that
+# renders it: the pages are a render of the documents the tree already carries,
+# and the images the pages link are copies of resources/.
+/website/dist/
