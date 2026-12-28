@@ -29,9 +29,15 @@
 ;;                       [--cef-root DIR | --no-cef] [--no-compile]
 ;;
 ;;   --prefix DIR     where to install (default $HOME/.local; must be absolute)
+;;   --destdir DIR    stage the install under DIR as the package managers do:
+;;                    files land under DIR + prefix while the wrappers name
+;;                    prefix, as a Debian or Void package build needs
 ;;   --build-dir DIR  where the built binaries are (default target/release)
 ;;   --guile PATH     the Guile 3 interpreter that can load `(json)'
 ;;                    (default $ANANSI_GUILE, else `guile' on PATH)
+;;   --guild PATH     the guild compiler for the core's ahead-of-time cache
+;;                    (default the `guild' beside --guile; Debian's is
+;;                    `guild-3.0')
 ;;   --cef-root DIR   the CEF distribution root (default $ANANSI_CEF, else
 ;;                    $CEF_PATH, else ~/.cache/anansi/cef when it holds one)
 ;;   --no-cef         install no CEF resources and name no CEF root
@@ -60,8 +66,9 @@
   (format (current-error-port) "install: ~a~%" (apply format #f message arguments))
   (format (current-error-port)
           (string-append
-           "usage: scripts/install.scm [--prefix DIR] [--build-dir DIR]\n"
-           "                             [--guile PATH] [--cef-root DIR | --no-cef]\n"
+           "usage: scripts/install.scm [--prefix DIR] [--destdir DIR]\n"
+           "                             [--build-dir DIR] [--guile PATH]\n"
+           "                             [--guild PATH] [--cef-root DIR | --no-cef]\n"
            "                             [--no-compile]\n"))
   (exit 2))
 
@@ -243,16 +250,20 @@ in front of the reader and not swallowed into a string."
   "Return an alist of the options, or exit 2 on a bad command line."
   (let loop ((rest arguments)
              (prefix #f)
+             (destdir "")
              (build-dir "target/release")
              (guile (or (getenv "ANANSI_GUILE") "guile"))
+             (guild #f)
              (cef-root 'default)
              (no-cef? #f)
              (no-compile? #f))
     (cond
       [(null? rest)
        (list (cons 'prefix (or prefix (default-prefix)))
+             (cons 'destdir destdir)
              (cons 'build-dir build-dir)
              (cons 'guile guile)
+             (cons 'guild guild)
              (cons 'cef-root (if no-cef? #f cef-root))
              (cons 'no-compile? no-compile?))]
       [else
@@ -262,32 +273,50 @@ in front of the reader and not swallowed into a string."
              (display-help)
              (exit 0)]
             [(string=? argument "--no-cef")
-             (loop (cdr rest) prefix build-dir guile cef-root #t no-compile?)]
+             (loop (cdr rest) prefix destdir build-dir guile guild cef-root #t no-compile?)]
             [(string=? argument "--no-compile")
-             (loop (cdr rest) prefix build-dir guile cef-root no-cef? #t)]
+             (loop (cdr rest) prefix destdir build-dir guile guild cef-root no-cef? #t)]
             [(string=? argument "--prefix")
              (when (null? (cdr rest)) (usage-error "--prefix needs a directory"))
-             (loop (cddr rest) (cadr rest) build-dir guile cef-root no-cef? no-compile?)]
+             (loop (cddr rest) (cadr rest) destdir build-dir
+                   guile guild cef-root no-cef? no-compile?)]
+            [(string=? argument "--destdir")
+             (when (null? (cdr rest)) (usage-error "--destdir needs a directory"))
+             (loop (cddr rest) prefix (cadr rest) build-dir
+                   guile guild cef-root no-cef? no-compile?)]
             [(string=? argument "--build-dir")
              (when (null? (cdr rest)) (usage-error "--build-dir needs a directory"))
-             (loop (cddr rest) prefix (cadr rest) guile cef-root no-cef? no-compile?)]
+             (loop (cddr rest) prefix destdir (cadr rest)
+                   guile guild cef-root no-cef? no-compile?)]
             [(string=? argument "--guile")
              (when (null? (cdr rest)) (usage-error "--guile needs a program"))
-             (loop (cddr rest) prefix build-dir (cadr rest) cef-root no-cef? no-compile?)]
+             (loop (cddr rest) prefix destdir build-dir (cadr rest)
+                   guild cef-root no-cef? no-compile?)]
+            [(string=? argument "--guild")
+             (when (null? (cdr rest)) (usage-error "--guild needs a program"))
+             (loop (cddr rest) prefix destdir build-dir guile (cadr rest)
+                   cef-root no-cef? no-compile?)]
             [(string=? argument "--cef-root")
              (when (null? (cdr rest)) (usage-error "--cef-root needs a directory"))
-             (loop (cddr rest) prefix build-dir guile (cadr rest) no-cef? no-compile?)]
+             (loop (cddr rest) prefix destdir build-dir guile guild
+                   (cadr rest) no-cef? no-compile?)]
             [(string-prefix? "--prefix=" argument)
-             (loop (cdr rest) (substring argument 9)
-                   build-dir guile cef-root no-cef? no-compile?)]
+             (loop (cdr rest) (substring argument 9) destdir build-dir
+                   guile guild cef-root no-cef? no-compile?)]
+            [(string-prefix? "--destdir=" argument)
+             (loop (cdr rest) prefix (substring argument 10) build-dir
+                   guile guild cef-root no-cef? no-compile?)]
             [(string-prefix? "--build-dir=" argument)
-             (loop (cdr rest) prefix (substring argument 12)
-                   guile cef-root no-cef? no-compile?)]
+             (loop (cdr rest) prefix destdir (substring argument 12)
+                   guile guild cef-root no-cef? no-compile?)]
             [(string-prefix? "--guile=" argument)
-             (loop (cdr rest) prefix build-dir (substring argument 8)
+             (loop (cdr rest) prefix destdir build-dir (substring argument 8)
+                   guild cef-root no-cef? no-compile?)]
+            [(string-prefix? "--guild=" argument)
+             (loop (cdr rest) prefix destdir build-dir guile (substring argument 8)
                    cef-root no-cef? no-compile?)]
             [(string-prefix? "--cef-root=" argument)
-             (loop (cdr rest) prefix build-dir guile (substring argument 11)
+             (loop (cdr rest) prefix destdir build-dir guile guild (substring argument 11)
                    no-cef? no-compile?)]
             [else (usage-error "unknown option ~s" argument)]))])))
 
@@ -299,12 +328,17 @@ in front of the reader and not swallowed into a string."
       (refuse "no --prefix was given and HOME is not set, so there is no default prefix"))))
 
 (define (display-help)
-  (display "usage: scripts/install.scm [--prefix DIR] [--build-dir DIR] [--guile PATH]\n")
+  (display "usage: scripts/install.scm [--prefix DIR] [--destdir DIR]\n")
+  (display "                            [--build-dir DIR] [--guile PATH] [--guild PATH]\n")
   (display "                            [--cef-root DIR | --no-cef] [--no-compile]\n\n")
   (display "  --prefix DIR     where to install (default $HOME/.local; must be absolute)\n")
+  (display "  --destdir DIR    stage the install under DIR; files land under DIR+prefix\n")
+  (display "                   while the wrappers name prefix, as package builds need\n")
   (display "  --build-dir DIR  where the built binaries are (default target/release)\n")
   (display "  --guile PATH     the Guile 3 interpreter that can load (json)\n")
   (display "                   (default ANANSI_GUILE, else guile on PATH)\n")
+  (display "  --guild PATH     the guild compiler for the core's compiled cache\n")
+  (display "                   (default the guild beside --guile)\n")
   (display "  --cef-root DIR   the CEF distribution root (default ANANSI_CEF, else\n")
   (display "                   CEF_PATH, else ~/.cache/anansi/cef when it holds one)\n")
   (display "  --no-cef         install no CEF resources and name no CEF root\n")
@@ -376,13 +410,25 @@ unchanged."
 
 (define (install options)
   (let* ((prefix (trim-trailing-slashes (assoc-ref options 'prefix)))
+         (destdir (let ((given (trim-trailing-slashes
+                                (or (assoc-ref options 'destdir) ""))))
+                    (if (and (not (string-null? given))
+                          (not (string-prefix? "/" given)))
+                      (path-join (getcwd) given)
+                      given)))
+         (root (if (string-null? destdir) prefix (string-append destdir prefix)))
          (build-dir (assoc-ref options 'build-dir))
          (guile-program (assoc-ref options 'guile))
+         (guild-program (assoc-ref options 'guild))
          (cef-option (assoc-ref options 'cef-root))
          (no-compile? (assoc-ref options 'no-compile?))
-         (bin (path-join prefix "bin"))
+         (bin (path-join root "bin"))
+         ;; The wrappers name the logical prefix, while the files land under
+         ;; root: a package build stages into debian/<pkg> or a DESTDIR.
          (site (path-join prefix "share/guile/site/3.0"))
-         (ccache (path-join prefix "lib/guile/3.0/site-ccache")))
+         (ccache (path-join prefix "lib/guile/3.0/site-ccache"))
+         (site-root (path-join root "share/guile/site/3.0"))
+         (ccache-root (path-join root "lib/guile/3.0/site-ccache")))
     (unless (string-prefix? "/" prefix)
       (refuse "the prefix ~a is not an absolute path" prefix))
     (unless (string-prefix? "/" build-dir)
@@ -408,14 +454,14 @@ unchanged."
              ;; The layout: the same directories the two package recipes create.
              (directories
               (list bin
-                    (path-join site "anansi")
-                    (path-join site "config")
-                    (path-join site "siblings")
-                    ccache
-                    (path-join prefix "share/applications")
-                    (path-join prefix "share/icons/hicolor/256x256/apps")
-                    (path-join prefix "share/metainfo")
-                    (path-join prefix "share/doc/anansi"))))
+                    (path-join site-root "anansi")
+                    (path-join site-root "config")
+                    (path-join site-root "siblings")
+                    ccache-root
+                    (path-join root "share/applications")
+                    (path-join root "share/icons/hicolor/256x256/apps")
+                    (path-join root "share/metainfo")
+                    (path-join root "share/doc/anansi"))))
         (when (and cef-root (not cef-platform))
           (format (current-error-port)
                   "install: ~a holds no libcef.so, so no CEF resources are installed~%"
@@ -426,23 +472,23 @@ unchanged."
         (for-each (lambda (stale)
                     (when (file-exists? stale)
                       (run! "rm" "-rf" stale)))
-                  (list (path-join site "anansi")
-                        (path-join site "config")
-                        (path-join site "siblings")))
+                  (list (path-join site-root "anansi")
+                        (path-join site-root "config")
+                        (path-join site-root "siblings")))
         (unless no-compile?
-          (when (file-exists? ccache)
-            (run! "rm" "-rf" ccache))
-          (mkdir-p ccache))
+          (when (file-exists? ccache-root)
+            (run! "rm" "-rf" ccache-root))
+          (mkdir-p ccache-root))
         (for-each mkdir-p
-                  (list (path-join site "anansi") (path-join site "config")
-                        (path-join site "siblings")))
-        (run! "cp" "-R" (repo-path "core/anansi/.") (path-join site "anansi"))
+                  (list (path-join site-root "anansi") (path-join site-root "config")
+                        (path-join site-root "siblings")))
+        (run! "cp" "-R" (repo-path "core/anansi/.") (path-join site-root "anansi"))
         (run! "install" "-m644" (repo-path "config/key-specs.scm")
-              (path-join site "config/key-specs.scm"))
+              (path-join site-root "config/key-specs.scm"))
         (run! "install" "-m644" (repo-path "config/budgets.scm")
-              (path-join site "config/budgets.scm"))
+              (path-join site-root "config/budgets.scm"))
         (run! "install" "-m644" (repo-path "siblings/pins.scm")
-              (path-join site "siblings/pins.scm"))
+              (path-join site-root "siblings/pins.scm"))
         ;; The three binaries, renamed so each wrapper can take the name the
         ;; launcher looks for; the host and the window stay beside it.
         (run! "install" "-m755" anansi (path-join bin "anansi.real"))
@@ -450,17 +496,17 @@ unchanged."
         (run! "install" "-m755" window (path-join bin "anansi-window.real"))
         ;; Desktop entry, icon, AppStream metadata and the documents.
         (run! "install" "-m644" (repo-path "resources/anansi.desktop")
-              (path-join prefix "share/applications/anansi.desktop"))
+              (path-join root "share/applications/anansi.desktop"))
         (run! "install" "-m644" (repo-path "resources/anansi.png")
-              (path-join prefix "share/icons/hicolor/256x256/apps/anansi.png"))
+              (path-join root "share/icons/hicolor/256x256/apps/anansi.png"))
         (run! "install" "-m644" (repo-path "resources/anansi.metainfo.xml")
-              (path-join prefix "share/metainfo/anansi.metainfo.xml"))
+              (path-join root "share/metainfo/anansi.metainfo.xml"))
         (for-each
          (lambda (name)
            (let ((source (repo-path name)))
              (when (file-exists? source)
                (run! "install" "-m644" source
-                     (path-join prefix "share/doc/anansi" (basename name))))))
+                     (path-join root "share/doc/anansi" (basename name))))))
          '("README.md" "LICENSE" "docs/manual.md"))
         ;; CEF's resources, beside the binaries: CEF resolves its .pak files,
         ;; icudtl.dat and the locales from the executable's own directory.  They
@@ -477,13 +523,14 @@ unchanged."
            %cef-resources))
         ;; The core ahead of time, through the rule the recipes share.
         (unless no-compile?
-          (let ((guild (path-join (parent-directory guile) "guild")))
+          (let ((guild (or guild-program
+                         (path-join (parent-directory guile) "guild"))))
             (if (file-exists? guild)
               (if (string-null? json-load)
                 (run! "bash" (repo-path "scripts/compile-core.sh")
-                      site ccache guild)
+                      site-root ccache-root guild)
                 (run! "bash" (repo-path "scripts/compile-core.sh")
-                      site ccache guild json-load))
+                      site-root ccache-root guild json-load))
               (format (current-error-port)
                       "install: no guild beside ~a, so the core is installed uncompiled~%"
                       guile))))
@@ -500,9 +547,9 @@ unchanged."
                         (child-wrapper-text prefix name cef-platform)
                         #o755))
          '("anansi-host" "anansi-window"))
-        (format #t "anansi: installed into ~a~%" prefix)
+        (format #t "anansi: installed into ~a~%" root)
         (format #t "  launcher: ~a~%" (path-join bin "anansi"))
-        (format #t "  core:     ~a~%" (path-join site "anansi"))
+        (format #t "  core:     ~a~%" (path-join site-root "anansi"))
         (format #t "  engines:  ~a~%"
                 (cond
                   [cef-platform "chromium resources linked (plus what the build compiled in)"]

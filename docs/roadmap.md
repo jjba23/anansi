@@ -21,7 +21,7 @@ The [milestone list](https://github.com/jjba23/anansi/milestones) is the
 progress view.  A tracking issue opens with the goal, the task checklist and
 the exit criteria; each task issue holds its scope and its "done when".
 
-# The active plan (2026-12-28, v1.1.26)
+# The active plan (2026-12-28, v1.1.27)
 
 M9 is closed; the Linux 1.0 blockers in M6/M7/M8 are what stands between this
 tree and 1.0.0.
@@ -95,6 +95,20 @@ evidence.  Beside it `anansi-host` names one feature preset per engine --
 `build-webkit`, `build-servo` and `build-all-engines` tasks; the default build
 and the gate still carry no engine.  What is still M12's is the next slice:
 multiprocess, devtools, native find and the other gaps ADR-082 names.
+
+## Settled in v1.1.27: anansi is packaged for Void Linux and Debian
+
+`packaging/void/anansi/template` is an xbps-src recipe and
+`packaging/debian/anansi/debian/` a debhelper source package, both building the
+WebKitGTK engine and installing the recipes' layout through
+`scripts/install.scm` with `--destdir` (and `--guild` for Debian's
+`guild-3.0`).  The Debian package carries `control`, `rules`, `changelog`,
+`copyright`, `watch`, `upstream/metadata` and an autopkgtest `smoke`; the Void
+template names the GTK 4, WebKitGTK 6.0, libsoup 3, SQLite, Guile and
+guile-json dependencies in Void's spellings and leaves Chromium to the separate
+CEF package (`cef.scm`/`cef.nix`, ADR-088).  `scripts/install.scm` gains
+`--destdir` and `--guild`, and `docs/repository.md` lists `packaging/`.
+Inclusion in the distributions' own archives (#44) remains open.
 
 ## Settled in v1.1.26: the published film is re-recorded
 
@@ -379,6 +393,7 @@ control rather than a renderer; its first slice is `v1.1.9`'s).
 
 | Tag | What it is | Installable |
 | --- | --- | --- |
+| `1.1.27` | Void and Debian packaging: `packaging/void/anansi/template` (xbps-src, cargo build style with WebKitGTK) and `packaging/debian/anansi/debian/` (debhelper control, rules, changelog, copyright, watch, metadata, autopkgtest smoke), both installing the recipes' layout through `scripts/install.scm --destdir`; `scripts/install.scm` gains `--destdir` and `--guild` | yes |
 | `1.1.26` | the published film is re-recorded on v1.1.25's chrome: `resources/anansi-demo.gif` (short cut), `resources/anansi-demo.mp4` (long cut) and all fifteen per-feature clips under `resources/docs/` are rebuilt by `maak reshot` with refreshed manifests and SHA-256s; the new clips show the DevTools context-menu row, the M-x overlay prompt and the resized frame filling the window | yes |
 | `1.1.25` | DevTools joins the right-click context menu; the M-x prompt is a bottom overlay so it no longer grows the window; the window reports its page-area size (`size` lines) and the host/core wire `window.resized` to `resize-frame!`, so buffers and splits fill the window (ADR-050's amendment; protocol grows to thirty-one events) | yes |
 | `1.1.24` | #47 settles (ADR-080's amendment): `host/crates/chrome/tests/native_engine.rs` asserts `save_page` PDF and screenshot BMP in the pane-hosted window, a pushed `FindChanged` and a zoom visible in the pane's pixels, a permission deny/allow through `apply_permission`, a pushed `engine-download` report whose bytes land under `ANANSI_DOWNLOAD_DIR`, and a window refusing an unhostable `--engine` name with a sentence; the window's poll timer reads a shared busy cell before borrowing `EngineHost` so a print's nested GTK loop no longer re-enters it; the README shows `resources/anansi-squircle.png`, a 1024x1024 squircle logo | yes |

@@ -118,6 +118,11 @@ resources/                  the demo film -- the short GIF the README shows and 
                             recipes and scripts/install.scm)
   docs/                     one GIF per feature for the manual, with manifests and
                             checksums (maak doc-gifs, ADR-090)
+packaging/                  the distribution packages: debian/anansi/debian/ (the
+                            debhelper source, installed through scripts/install.scm
+                            with --destdir) and void/anansi/template (the xbps-src
+                            recipe); both build the WebKitGTK engine and stage
+                            the same layout the store recipes install
 guix.scm default.nix        the package, one recipe for each of the two package
                             managers (M8-01): the same tree under $out, the
                             launcher wrapped, a smoke test each

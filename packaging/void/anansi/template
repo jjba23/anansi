@@ -1,0 +1,51 @@
+# Template file for 'anansi'
+#
+# SPDX-License-Identifier: MIT
+# Copyright © Josep Bigorra <jjbigorra@gmail.com>
+#
+# anansi is a GTK 4 browser window around a Guile Scheme core: the host and
+# the engine adapters are Rust, the core is Guile and the two speak one JSON
+# protocol.  Void carries GTK 4, WebKitGTK 6.0 and Guile, so the package builds
+# the WebKit runtime engine (the system library) and installs the core, the
+# configuration vocabulary, the desktop entry, the icon, the AppStream metadata
+# and the documents through `scripts/install.scm' -- the same layout the Guix
+# and Nix recipes install, staged with --destdir for the package build.
+#
+# Chromium is not compiled in here: it needs the pinned CEF distribution, which
+# this repository packages separately (`cef.scm' / `cef.nix'); an installed
+# anansi names the engine it cannot serve rather than fetching anything.
+#
+# The checksum is SKIP because this template lives in the tree the archive it
+# would name contains; a packaging copy pins the SHA-256 of the release tag once
+# it is published.
+pkgname=anansi
+version=1.1.27
+revision=1
+build_style=cargo
+configure_args="--features anansi-host/webkit-runtime"
+hostmakedepends="pkg-config guile guile-json"
+makedepends="gtk4-devel libwebkitgtk60-devel libsoup3-devel sqlite-devel guile-devel"
+depends="guile guile-json gtk4 libwebkitgtk60 libsoup3 sqlite hicolor-icon-theme"
+short_desc="Keyboard-driven web browser with a Guile Scheme core"
+maintainer="Josep Bigorra <jjbigorra@gmail.com>"
+license="MIT"
+homepage="https://github.com/jjba23/anansi"
+changelog="https://raw.githubusercontent.com/jjba23/anansi/trunk/docs/release-notes.md"
+distfiles="${homepage}/archive/refs/tags/v${version}.tar.gz"
+checksum=SKIP
+wrksrc="${pkgname}-${version}"
+
+# The suite is `maak ci`'s job: it needs Veritas, a display for the windowed
+# checks and network for a few fixtures, none of which belongs in a package
+# build.
+make_check=no
+
+do_install() {
+	guile scripts/install.scm \
+		--prefix=/usr \
+		--destdir="${DESTDIR}" \
+		--build-dir="target/${RUST_TARGET}/release" \
+		--guile=/usr/bin/guile \
+		--guild=/usr/bin/guild \
+		--no-cef
+}

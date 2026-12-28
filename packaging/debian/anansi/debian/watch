@@ -1,0 +1,8 @@
+# The release archive is the tag GitHub publishes, which is the archive the
+# Void template and the local install path fetch as well.  `uscan
+# --download-current-version' fetches the version the package is at.
+
+version=4
+opts=filenamemangle=s%^.*?/v?(\d\S+)\.tar\.gz$%anansi-$1.tar.gz% \
+   https://github.com/jjba23/anansi/tags \
+   .*/v?(\d\S+)\.tar\.gz

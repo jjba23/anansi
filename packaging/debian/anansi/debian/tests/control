@@ -1,0 +1,8 @@
+# The installed package is asked what an installer asks a browser: it starts
+# its core, answers its version and doctor report, names the engine it carries,
+# and the layout it installed is present.  Nothing here reaches a display or
+# the network.
+
+Tests: smoke
+Depends: anansi
+Restrictions: allow-stderr

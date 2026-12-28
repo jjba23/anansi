@@ -1,0 +1,52 @@
+#!/usr/bin/make -f
+# anansi -- a keyboard-driven browser with a Guile Scheme core
+#
+# SPDX-License-Identifier: MIT
+# Copyright © Josep Bigorra <jjbigorra@gmail.com>
+#
+# Cargo.toml asks for Rust 1.92 (edition 2024), which a distribution may not
+# ship yet: build this package where cargo and rustc can satisfy rust-version,
+# from backports or a toolchain installed beside the distribution's own.
+# `cargo build' fetches crates.io; a hermetic build vendors the registry first
+# (cargo vendor, plus a .cargo/config.toml source replacement) and adds
+# --offline to the cargo commands below.
+#
+# The package builds the WebKitGTK engine (a system library) and installs the
+# layout scripts/install.scm stages for both store recipes and the local install:
+# the three binaries, the core and configuration vocabulary, the compiled core,
+# the desktop entry, icon, AppStream metadata and the documents.  Chromium is
+# not compiled in, because it needs the pinned CEF distribution this tree
+# packages separately (`cef.scm' / `cef.nix').
+
+export DH_VERBOSE = 1
+export LC_ALL = C.UTF-8
+
+GUILE := $(or $(shell command -v guile-3.0 2>/dev/null),$(shell command -v guile 2>/dev/null))
+GUILD := $(or $(shell command -v guild-3.0 2>/dev/null),$(shell command -v guild 2>/dev/null))
+
+%:
+	dh $@
+
+override_dh_auto_build:
+	cargo build --release --locked --features anansi-host/webkit-runtime
+
+# The full suite is maak ci's job: the window and engine tests need a display,
+# Veritas and network, and `cargo test --workspace' would start them all inside
+# a package build.  The pure contract crates still run here, and the installed
+# package is asked the installer's questions in debian/tests/smoke.
+override_dh_auto_test:
+	cargo test --locked -p anansi-view -p anansi-ipc
+
+override_dh_auto_install:
+	@test -n "$(GUILE)" && test -n "$(GUILD)" || \
+	  { echo "debian/rules: guile-3.0 and guile-3.0-dev are needed for the core and the compiled cache" >&2; exit 1; }
+	$(GUILE) scripts/install.scm \
+	  --prefix=/usr \
+	  --destdir=$(CURDIR)/debian/anansi \
+	  --build-dir=target/release \
+	  --guile=$(GUILE) \
+	  --guild=$(GUILD) \
+	  --no-cef
+
+override_dh_auto_clean:
+	cargo clean

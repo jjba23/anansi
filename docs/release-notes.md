@@ -1,3 +1,49 @@
+# v1.1.27 -- anansi is packaged for Void Linux and Debian
+
+This is `v1.1.27`.  The tree now carries its own distribution packaging beside
+the Guix and Nix recipes: an xbps-src template for Void Linux and a debhelper
+source package for Debian.
+
+## Void and Debian recipes
+
+- `packaging/void/anansi/template` is the Void recipe: `build_style=cargo` with
+  `--features anansi-host/webkit-runtime`, the GTK 4, WebKitGTK 6.0, libsoup 3,
+  SQLite, Guile and guile-json dependencies in their Void spellings, and
+  `do_install` calling `scripts/install.scm` with `--prefix=/usr --destdir`.
+  The checksum is `SKIP` in this tree (a tree cannot carry the digest of the
+  archive holding the template); a packaging copy pins the published tag.
+- `packaging/debian/anansi/debian/` is the Debian source package: `control`
+  names the same build inputs in Debian's spellings (`libgtk-4-dev (>= 4.18)`,
+  `libwebkitgtk-6.0-dev`, `libsoup-3.0-dev`, `libsqlite3-dev`, `guile-3.0`,
+  `guile-3.0-dev`, `guile-json`, `cargo`, `rustc`), `rules` builds the WebKit
+  engine and runs `scripts/install.scm --prefix=/usr --destdir=... --guild=...`,
+  and `debian/tests/smoke` asks the installed launcher its version, doctor
+  report, engine list and layout paths.  `watch` and `upstream/metadata` name
+  the release tags and tracker, and the changelog carries the 1.1.27 entry.
+- Both recipes build the WebKitGTK engine (a system library) and install the
+  same layout the store recipes do -- the launcher and sibling binaries, the
+  Guile core and configuration vocabulary, the compiled core cache, desktop
+  entry, hicolor icon, AppStream metadata and documents.  Chromium is not
+  compiled in either package: it needs the pinned CEF distribution, which the
+  tree packages separately in `cef.scm`/`cef.nix` and which a distribution
+  package does not download at build time.
+
+## `scripts/install.scm` stages a package root
+
+`scripts/install.scm` gains `--destdir DIR` and `--guild PATH`: the files land
+under `DIR + prefix` while the generated wrappers still name the logical prefix
+(`/usr`), which is what Debian's `debian/<pkg>` staging and Void's `DESTDIR`
+need; `--guild` lets Debian's versioned `guild-3.0` compile the core's
+ahead-of-time cache.  `maak install-smoke` continues to check the same layout in
+`maak ci`.
+
+## What is still not here
+
+Inclusion of anansi in the distributions' own archives (#44) is a separate step
+from carrying the recipes; the macOS crate still refuses its twelve framework
+services (M10), and the Chromium conformance job still waits on its runner image
+(#28).
+
 # v1.1.26 -- the published film is re-recorded on the new chrome
 
 This is `v1.1.26`.  It re-records every film the tree publishes after the chrome

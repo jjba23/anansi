@@ -1,0 +1,34 @@
+Source: anansi
+Section: web
+Priority: optional
+Maintainer: Josep Bigorra <jjbigorra@gmail.com>
+Build-Depends: debhelper-compat (= 13),
+               cargo,
+               rustc,
+               pkg-config,
+               libgtk-4-dev (>= 4.18),
+               libwebkitgtk-6.0-dev,
+               libsoup-3.0-dev,
+               libsqlite3-dev,
+               guile-3.0,
+               guile-3.0-dev,
+               guile-json
+Standards-Version: 4.7.0
+Homepage: https://github.com/jjba23/anansi
+Vcs-Git: https://github.com/jjba23/anansi.git -b trunk
+Vcs-Browser: https://github.com/jjba23/anansi
+Rules-Requires-Root: no
+
+Package: anansi
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}, guile-3.0, guile-json, libwebkitgtk-6.0-4, hicolor-icon-theme
+Recommends: xdg-utils
+Description: keyboard-driven web browser with a Guile Scheme core
+ anansi puts a real rendering engine behind an Emacs-shaped command loop:
+ WebKitGTK renders the page, and Guile Scheme owns everything a user can
+ change -- buffers, windows, tabs, commands, keys, history, bookmarks and the
+ session itself.
+ .
+ The core is Guile, the host and the engine adapters are Rust, and the two
+ speak a JSON protocol over a local socket.  A missing engine is a runtime
+ error with a reason, never emulated.

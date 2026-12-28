@@ -1,0 +1,11 @@
+anansi (1.1.27-1) unstable; urgency=medium
+
+  * Initial packaging: the browser (host and window), the Guile core and its
+    configuration vocabulary, the compiled core cache, the desktop entry, the
+    hicolor icon, the AppStream metadata and the documents, installed through
+    scripts/install.scm with --destdir.
+  * The package builds the WebKitGTK 6.0 engine and depends on the system
+    library rather than bundling a browser runtime; Chromium is named as the
+    engine this package does not carry.
+
+ -- Josep Bigorra <jjbigorra@gmail.com>  Mon, 28 Dec 2026 18:30:00 +0100

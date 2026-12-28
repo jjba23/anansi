@@ -1,0 +1,35 @@
+#!/bin/sh
+
+# anansi's autopkgtest: the questions an installer asks the installed package.
+
+set -eu
+
+fail() {
+	echo "smoke: $*" >&2
+	exit 1
+}
+
+# 1. The launcher runs the core under the interpreter this package depends on
+#    and answers with a version.
+anansi --version | head -n 1 | grep -qE '^anansi [0-9]+\.[0-9]+\.[0-9]+' ||
+	fail "anansi --version printed no version line"
+
+# 2. The host binary is installed beside the launcher and answers its version.
+anansi-host --version | grep -qE '[0-9]+\.[0-9]+\.[0-9]+' ||
+	fail "anansi-host --version printed no version line"
+
+# 3. The doctor report answers from the installed tree.
+anansi --doctor >/dev/null || fail "anansi --doctor refused"
+
+# 4. The engine this package compiles in (WebKitGTK) is reported available.
+anansi --engines | grep -qi 'webkit' ||
+	fail "anansi --engines did not name WebKitGtk"
+
+# 5. The layout the package installs is on disk.
+test -f /usr/share/applications/anansi.desktop || fail "desktop entry is missing"
+test -f /usr/share/icons/hicolor/256x256/apps/anansi.png || fail "icon is missing"
+test -f /usr/share/metainfo/anansi.metainfo.xml || fail "AppStream metadata is missing"
+test -f /usr/share/guile/site/3.0/anansi/api.scm || fail "the core is missing"
+test -f /usr/share/guile/site/3.0/config/key-specs.scm || fail "the config vocabulary is missing"
+
+echo "smoke: ok"

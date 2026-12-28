@@ -551,7 +551,9 @@
     ;; manual shows them for a build that already exists.
     ("--build-dir" . "scripts/install.scm")
     ("--cef-root" . "scripts/install.scm")
+    ("--destdir" . "scripts/install.scm")
     ("--guile" . "scripts/install.scm")
+    ("--guild" . "scripts/install.scm")
     ("--no-cef" . "scripts/install.scm")
     ("--no-compile" . "scripts/install.scm")
     ("--prefix" . "scripts/install.scm")
