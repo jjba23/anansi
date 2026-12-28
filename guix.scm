@@ -46,9 +46,9 @@
 ;;   share/guile/site/3.0/anansi/   the core, as `(anansi ...)' modules
 ;;   share/guile/site/3.0/config/   the configuration vocabulary the core imports
 ;;   lib/guile/3.0/site-ccache/     the same modules compiled ahead of time (M8-01)
-;;   share/applications/anansi.desktop, share/icons/hicolor/256x256/apps/anansi.jpeg
+;;   share/applications/anansi.desktop, share/icons/hicolor/256x256/apps/anansi.png
 ;;   share/metainfo/anansi.metainfo.xml   AppStream metadata for catalogs
-;;   share/doc/anansi/README.md, LICENSE
+;;   share/doc/anansi/README.md, LICENSE, manual.md
 ;;
 ;; The launcher is *wrapped*: `ANANSI_CORE_DIR' names the store's core,
 ;; `ANANSI_GUILE' the store's interpreter, and `GUILE_LOAD_PATH' carries the site
@@ -98,7 +98,7 @@
 (define-public anansi
   (package
     (name "anansi")
-    (version "1.1.21")
+    (version "1.1.22")
     (source
      (local-file %source-dir
                  #:recursive? #t
@@ -189,7 +189,10 @@
                (install-file "siblings/pins.scm" (string-append site "/siblings"))
                (install-file "resources/anansi.desktop"
                              (string-append out "/share/applications"))
-               (install-file "resources/anansi.jpeg"
+               ;; The icon is a PNG in the hicolor theme: `Icon=anansi' in the
+               ;; desktop entry is resolved by icon lookups that expect png or
+               ;; svg, and the README's JPEG is not a theme icon.
+               (install-file "resources/anansi.png"
                              (string-append out
                                             "/share/icons/hicolor/256x256/apps"))
                ;; AppStream metadata (M8-01): a software catalog describes the
@@ -198,6 +201,7 @@
                              (string-append out "/share/metainfo"))
                (install-file "README.md" (string-append out "/share/doc/anansi"))
                (install-file "LICENSE" (string-append out "/share/doc/anansi"))
+               (install-file "docs/manual.md" (string-append out "/share/doc/anansi"))
                ;; Chromium's resources, beside the three binaries: CEF resolves
                ;; its .pak files, icudtl.dat and the locales from the
                ;; executable's own directory (the adapter leaves CEF's

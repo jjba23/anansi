@@ -61,8 +61,10 @@ inside it.
 Both package recipes (`guix.scm` and `default.nix`, M8-01) install the same tree:
 the three binaries, the core and the configuration vocabulary on Guile's site
 path with the core compiled ahead of time into `lib/guile/3.0/site-ccache`, the
-pinned CEF runtime beside the binaries, the desktop entry and AppStream metadata
-under `share/applications` and `share/metainfo`, and a wrapped launcher.
+pinned CEF runtime beside the binaries, the desktop entry, PNG icon and
+AppStream metadata under `share/applications`, `share/icons/hicolor` and
+`share/metainfo`, the README, LICENSE and manual under `share/doc/anansi`, and a
+wrapped launcher.
 
 ## With your own toolchain
 
@@ -76,6 +78,40 @@ guile -c '(use-modules (json))' && echo "this guile is fine"
 ```
 
 If it is not, name the one that is: `export ANANSI_GUILE`/path/to/guile=.
+
+## Install from a checkout (no Guix or Nix)
+
+`maak install` builds a release with the engines this machine can build and
+installs the same layout the package recipes write into `$HOME/.local`, or into
+the absolute prefix `ANANSI_PREFIX` names (ADR-097):
+
+```shell
+maak install
+ANANSI_PREFIX=/usr/local maak install
+```
+
+The engine features are chosen from what is on the machine:
+`anansi-host/cef-runtime` when a CEF distribution is found (`ANANSI_CEF`,
+`CEF_PATH` or `~/.cache/anansi/cef`, ADR-041),
+`anansi-host/webkit-runtime` when `pkg-config` finds `webkitgtk-6.0.pc`, and
+neither otherwise -- the task logs which it chose, and an installed launcher
+with no engine still answers why in `anansi --engines`.  The script can also
+install a build that already exists:
+
+```shell
+guile scripts/install.scm --prefix /path/to/prefix --build-dir target/release \
+  --guile /path/to/guile-with-json
+```
+
+It installs the launcher and sibling wrappers (naming `ANANSI_CORE_DIR`,
+`ANANSI_GUILE`, the Guile load paths and, when CEF was found, `ANANSI_CEF` and
+`LD_LIBRARY_PATH`), the core and its compiled cache, the configuration
+vocabulary, the siblings record, the desktop entry, PNG icon, AppStream
+metadata, and the README, LICENSE and manual under `share/doc/anansi`.  CEF's
+resources are links into the distribution, never copies.  `maak install-smoke`
+(part of `maak ci`) installs a debug build into
+`reports/packaging/install-smoke` and asks the installed launcher its version,
+host version and `--doctor`.
 
 ## Chromium (only if you want the real engine)
 
@@ -254,6 +290,8 @@ the runtime's resources are installed beside the binaries, so an installed
 | `maak build-webkit` | builds the workspace with only the WebKit engine | WebKitGTK (optional) | no |
 | `maak build-servo` | builds the workspace with only the experimental Servo engine | libservo (built) | no |
 | `maak build-all-engines` | builds the workspace with all three engines | CEF, WebKitGTK, libservo | no |
+| `maak install` | builds a release with the engines this machine can build and installs the recipes' layout into `ANANSI_PREFIX` (default `$HOME/.local`) | the engines this machine can build | no |
+| `maak install-smoke` | installs `target/debug` into `reports/packaging/install-smoke` and asks the installed version, host version and `--doctor` (part of `maak ci`) | no | no |
 | `maak unit` | both test suites | no | no |
 | `maak bench` | the walking-skeleton benchmark artifact | no | no |
 | `maak bench-memory` | the real 20-tab memory artifact, with CEF | yes | no (offscreen) |

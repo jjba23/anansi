@@ -102,16 +102,18 @@ config/                     the configuration vocabulary as data: budgets.scm (t
 scripts/                    the tree's own tooling, run by =maak=: portability-lint.scm,
                             docs-gate.scm, docs-consistency.scm, budget-gate.scm, release.scm,
                             siblings.scm, policy-bundle.scm, policy-snapshot.scm, demo-gif.scm,
-                            compile-core.sh (the core ahead of time, called by both recipes)
+                            compile-core.sh (the core ahead of time, called by both recipes),
+                            install.scm (the recipes' layout into any prefix, without a package
+                            manager; `maak install` and `maak install-smoke`, ADR-097)
 editors/                    the editor clients, one directory per editor (M13, ADR-049):
   emacs/                    the Emacs Lisp client: the wire and the projections
     anansi-client.el anansi.el   the transport/state helpers and the commands
     test/                   the ERT suite and its in-Emacs protocol double (maak emacs)
 resources/                  the demo film -- the short GIF the README shows and the long
                             MP4 it links, each with its manifest and checksum (ADR-089) --
-                            the images and badges the README shows, anansi.desktop and
-                            anansi.metainfo.xml (AppStream metadata, installed by both
-                            package recipes)
+                            the images and badges the README shows, anansi.png (the hicolor
+                            icon), anansi.desktop and anansi.metainfo.xml (AppStream
+                            metadata, installed by both recipes and scripts/install.scm)
   docs/                     one GIF per feature for the manual, with manifests and
                             checksums (maak doc-gifs, ADR-090)
 guix.scm default.nix        the package, one recipe for each of the two package
@@ -158,7 +160,13 @@ release= runs the ritual
 guix.scm, the notes, the tag), `release-dry-run` writes the tarball, the
 CycloneDX SBOM, the notes and their manifest twice and requires identical bytes,
 `release` creates the tag and the notes, and `release-publish` pushes and
-creates the GitHub release; `maak api-docs` regenerates `docs/api.md` from the
+creates the GitHub release; `maak install` builds a release with the engines this
+machine can build and installs the recipes' layout into a prefix
+(`ANANSI_PREFIX`, default `$HOME/.local`) through `scripts/install.scm`, while
+`maak install-smoke` installs `target/debug` into
+`reports/packaging/install-smoke` and asks the installed launcher its version,
+host version and `--doctor` on every `maak ci` (ADR-097); `maak api-docs`
+regenerates `docs/api.md` from the
 live module; `maak docs-consistency` reads the documents against the tree they
 describe -- links and images, ADR numbers, paths, tasks, variables, CLI flags,
 lost layout entries, the manual's tables, the engine capability matrix and the ADR

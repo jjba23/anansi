@@ -21,6 +21,13 @@ members = ["host/crates/*"]
 # The version of this checkout, and the only one: the git tag says it too, and a
 # test compares the two rather than keeping a second copy.  The tree is still
 # experimenting, so every number here but 1.0.0 is an experimental snapshot --
+# 1.1.22 adds the install path a checkout without Guix or Nix was missing
+# (ADR-097): `scripts/install.scm` writes the recipes' layout into any absolute
+# prefix with launcher and sibling wrappers, compiled core and CEF resource
+# links; `maak install` builds a release with the engines this machine can
+# build and runs it; `maak install-smoke` checks the layout inside `maak ci`;
+# both recipes install a PNG hicolor icon and `docs/manual.md`.
+#
 # 1.1.21 starts the macOS port's platform layer (ADR-096): `platform-macos`
 # resolves its four directories in Apple's Library layout and implements the
 # private filesystem, `exec`, `stop_request` and the local `AF_UNIX` transport,
@@ -361,7 +368,7 @@ members = ["host/crates/*"]
 # view has its own request context and proxy, and block, upgrade and redirect
 # rules are applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-version = "1.1.21"
+version = "1.1.22"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

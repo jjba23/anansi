@@ -547,6 +547,14 @@
     ("--only-failed" . "veritas")
     ("--webkit" . "scripts/budget-gate.scm")
     ("--webkit-native" . "scripts/budget-gate.scm")
+    ;; The local install script (ADR-097): `maak install' passes these, and the
+    ;; manual shows them for a build that already exists.
+    ("--build-dir" . "scripts/install.scm")
+    ("--cef-root" . "scripts/install.scm")
+    ("--guile" . "scripts/install.scm")
+    ("--no-cef" . "scripts/install.scm")
+    ("--no-compile" . "scripts/install.scm")
+    ("--prefix" . "scripts/install.scm")
     ;; The demo film (ADR-089): its own options, quoted by the manual, the record
     ;; and the repository layout where they say how to film one feature, a cut or
     ;; one format.

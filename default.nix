@@ -10,9 +10,9 @@
 #   share/guile/site/3.0/anansi/   the core, as `(anansi ...)' modules
 #   share/guile/site/3.0/config/   the configuration vocabulary the core imports
 #   lib/guile/3.0/site-ccache/     the same modules compiled ahead of time (M8-01)
-#   share/applications/anansi.desktop, share/icons/hicolor/256x256/apps/anansi.jpeg
+#   share/applications/anansi.desktop, share/icons/hicolor/256x256/apps/anansi.png
 #   share/metainfo/anansi.metainfo.xml   AppStream metadata for catalogs
-#   share/doc/anansi/README.md, LICENSE
+#   share/doc/anansi/README.md, LICENSE, manual.md
 #
 # The launcher is wrapped for the same three reasons it is in the Guix package:
 # `ANANSI_CORE_DIR' names the store's core, `ANANSI_GUILE' the store's
@@ -60,7 +60,7 @@
 
 rustPlatform.buildRustPackage {
   pname = "anansi";
-  version = "1.1.21";
+  version = "1.1.22";
 
   src = ./.;
 
@@ -135,11 +135,14 @@ rustPlatform.buildRustPackage {
     install -m644 config/key-specs.scm config/budgets.scm "$siteDir/config/"
     install -m644 siblings/pins.scm "$siteDir/siblings/"
     install -m644 resources/anansi.desktop "$out/share/applications/anansi.desktop"
-    install -m644 resources/anansi.jpeg "$out/share/icons/hicolor/256x256/apps/anansi.jpeg"
+    # The icon is a PNG in the hicolor theme: `Icon=anansi' in the desktop entry
+    # is resolved by icon lookups that expect png or svg, and the README's JPEG
+    # is not a theme icon.
+    install -m644 resources/anansi.png "$out/share/icons/hicolor/256x256/apps/anansi.png"
     # AppStream metadata (M8-01): a software catalog describes the browser from
     # `share/metainfo` without reading this recipe.
     install -m644 resources/anansi.metainfo.xml "$out/share/metainfo/anansi.metainfo.xml"
-    install -m644 README.md LICENSE "$out/share/doc/anansi/"
+    install -m644 README.md LICENSE docs/manual.md "$out/share/doc/anansi/"
 
     # The core compiled ahead of time into the site-ccache the wrapper names in
     # GUILE_LOAD_COMPILED_PATH (M8-01): `scripts/compile-core.sh` is the rule

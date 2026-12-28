@@ -1,3 +1,58 @@
+# v1.1.22 -- a checkout installs itself, and the icon is an icon
+
+This is `v1.1.22`.  The packaging got the install path it was missing: a
+checkout with Rust, Guile and GTK 4.18 can install the recipes' layout into any
+prefix with `maak install` (ADR-097), and `maak ci` proves that layout with
+`maak install-smoke` on a machine with neither Guix nor Nix.  The two package
+recipes gained the polish an install should have -- a PNG icon hicolor lookups
+can find, and the manual beside the README.
+
+## Install a checkout without a package manager
+
+- **`scripts/install.scm`** writes the tree `guix.scm` and `default.nix` write:
+  the three binaries, the core and configuration vocabulary on Guile's site
+  path, the pinned siblings record, the core compiled ahead of time into
+  `lib/guile/3.0/site-ccache`, the desktop entry, the PNG icon, the AppStream
+  metadata, the README, LICENSE and manual, and -- when a CEF distribution is
+  found -- links to its resources beside the binaries.  The prefix is
+  `--prefix`/`ANANSI_PREFIX` (absolute), defaulting to `$HOME/.local`; the
+  script refuses a missing binary, a relative prefix, or a Guile that cannot
+  load `(json)` by name.
+- **`maak install`** builds a release with `--locked` and the engines the
+  machine can build: `anansi-host/cef-runtime` when a CEF distribution is
+  present (`ANANSI_CEF`, `CEF_PATH` or `~/.cache/anansi/cef`),
+  `anansi-host/webkit-runtime` when `pkg-config` finds `webkitgtk-6.0.pc`, and
+  neither otherwise; it logs the choice, then runs the script.
+- **`maak install-smoke`** joins `maak ci`: it installs `target/debug` into
+  `reports/packaging/install-smoke` with no CEF resources and no ahead-of-time
+  compilation, checks one path per layout entry, and asks the installed
+  `anansi` and `anansi-host` the same version, host-version and `--doctor`
+  questions the Guix and Nix smoke tasks ask.
+- **The wrappers make local binaries run.**  The recipes' store builds get a
+  RUNPATH from the packager; a local binary has none, so the script installs
+  `.real` binaries and three `#!/bin/sh` wrappers that export the prefix's
+  `ANANSI_CORE_DIR`, `ANANSI_GUILE`, the two Guile load paths, and -- when CEF
+  is linked -- `ANANSI_CEF` and `LD_LIBRARY_PATH`, then `exec` the real
+  program.  The `exec` keeps the process id the launcher supervises.
+
+## Packaging polish
+
+- **The icon is a PNG.**  `resources/anansi.png` is a 256x256 PNG made from the
+  README's JPEG; the desktop entry's `Icon=anansi` is resolved by hicolor icon
+  lookups that expect png or svg, and all three installers put it under
+  `share/icons/hicolor/256x256/apps/anansi.png`.
+- **The manual ships with the package.**  `docs/manual.md` joins `README.md` and
+  `LICENSE` under `share/doc/anansi/` in `guix.scm`, `default.nix` and
+  `scripts/install.scm`.
+
+## What is still not here
+
+#44, a distribution-repository recipe beyond Guix and Nix, is still open: what
+this release adds is a package-manager-free install of the same layout, not a
+Debian/RPM/Arch/Void/Flatpak recipe.  The CI packaging smoke still waits on the
+byggsteg image (#28), the macOS crate still refuses its twelve framework
+services (M10), and the film in `resources/` is still `v1.1.17`'s.
+
 # v1.1.21 -- the macOS platform answers, and the packaged core is compiled
 
 This is `v1.1.21`.  Two lines of work move together: the first slice of the

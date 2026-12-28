@@ -45,7 +45,7 @@ Click it for the long film: all forty scenes, 77 s, H.264 at 1280x1080.*
 🧪 **Experimental.** anansi is already a browser to live in: two real engines
 behind one contract, a Guile core that owns the browser state and reloads from
 source while the window stays up, and a Rust host that owns the platform. The
-last tag is `v1.1.21`; the [release notes](docs/release-notes.md) say what each
+last tag is `v1.1.22`; the [release notes](docs/release-notes.md) say what each
 tag added and the [roadmap](docs/roadmap.md) says what is next. No tag promises
 a stable API yet.
 
@@ -91,9 +91,11 @@ a stable API yet.
   stylesheet is its faces (hover states included), the mode line and the window's
   title come from the core, and no user-facing table is written in Rust
   (ADR-095).
-- **Install and check**: Guix and Nix packages; `maak` tasks for formatting,
-  lint, docs, builds, tiers, budgets, a soak, conformance and the release
-  ritual; a frozen port contract and a generated API reference.
+- **Install and check**: Guix and Nix packages, and `maak install` from a
+  checkout (no package manager, into `$HOME/.local` or `ANANSI_PREFIX`);
+  `maak install-smoke` keeps the install layout in the gate; `maak` tasks for
+  formatting, lint, docs, builds, tiers, budgets, a soak, conformance and the
+  release ritual; a frozen port contract and a generated API reference.
 
 ### What is not here yet
 
@@ -152,7 +154,7 @@ settings page.
 | Rust 1.92+, edition 2024 | the host, the adapter, the tests | `rustup` or the Guix manifest |
 | Guile 3 with `guile-json` | the core | the gate picks an interpreter that can `(use-modules (json))` |
 | GTK 4.18 or newer, with its development files | the browser window, and the `anansi-chrome` crate every workspace build compiles | `gtk4-devel` on Void and Fedora, `libgtk-4-dev` on Debian, `gtk4` on Arch; 4.16 is too old for `gtk4-rs`' `v4_18` feature. Build-time only, no display is needed to compile it |
-| A CEF distribution | only for the real engine | the Guix and Nix packages carry it as `anansi-cef` (M8-06, ADR-088); a checkout fetches and checksum-verifies the pinned one with `maak cef-fetch`; see below |
+| A CEF distribution | only for the real engine | the Guix and Nix packages carry it as `anansi-cef` (M8-06, ADR-088); `maak install` links a cached distribution; a checkout fetches and checksum-verifies the pinned one with `maak cef-fetch`; see below |
 | WebKitGTK 6.0 development files (`webkitgtk-6.0.pc`), optional | only for the WebKit engine | `webkitgtk6.0-devel` on Void and Fedora, `libwebkitgtk-6.0-dev` on Debian, `webkitgtk-6.0` on Arch; `maak ci` and `maak build` never need it, and `maak conformance-webkit` prints a named skip when the file is absent. It is also what `ANANSI_ENGINE=webkit maak browse` and `ANANSI_ENGINE=webkit maak window` need |
 | About 3.5 GB of disk | the pinned CEF runtime | not needed for `maak demo` or `maak ci` |
 | libservo 0.9 (crates.io), optional | only for the experimental Servo engine (`--features servo`) | compiled from the pinned crates on first build; no display and no system library; `maak ci` never builds it (ADR-082) |
@@ -274,6 +276,7 @@ for the packaged path.
 ## Quick start
 
 ```shell
+maak install               # build a release with the engines here and install it
 maak demo                  # the whole pipeline, no browser, no display
 maak window                # the real browser window and real Chromium
 ANANSI_ENGINE=webkit maak window  # the same window and page surface, on WebKitGTK

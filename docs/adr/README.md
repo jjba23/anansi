@@ -65,6 +65,7 @@
 | [ADR-094](094-element-hints-and-headings-are-read-from-the-page.md) | the page's elements come to the keyboard as prompt rows | accepted | 2026-12-27 | the chrome's interaction, and M2-08's first slice (the reopen stack) |
 | [ADR-095](095-the-host-keeps-no-table-of-its-own.md) | the host keeps no table of its own | accepted | 2026-12-27 | the hackability contract, after ADR-051 and ADR-052 |
 | [ADR-096](096-the-macos-platform-starts-with-the-library-layout-and-posix.md) | the macOS platform starts with the Library layout and the POSIX capabilities | accepted | 2026-12-28 | M10-01, the macOS platform services |
+| [ADR-097](097-a-checkout-installs-the-recipes-layout-without-a-package-manager.md) | a checkout installs the recipes' layout without a package manager | accepted | 2026-12-28 | M8-01, the local install path |
 
 # The numbers that have no file
 

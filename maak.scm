@@ -15,6 +15,8 @@
 ;;   maak unit      the gate's fifth step on its own
 ;;   maak guix-package  build guix.scm and smoke the installed launcher (M8-01)
 ;;   maak nix-package   build default.nix through the flake and smoke it (M8-01)
+;;   maak install       build a release and install it into a prefix, no Guix/Nix
+;;   maak install-smoke install target/debug into a temporary prefix and smoke it
 ;;   maak demo      the pipeline, run once end to end with the scripted double
 ;;   maak window    the browser window: a page in Chromium, its mode line, its frame
 ;;   maak gif       film the window, the live sites and the config as the short GIF
@@ -70,8 +72,8 @@
            build-all-engines build-chromium build-servo build-webkit cef
            cef-fetch cef-stop ci conformance conformance-chromium conformance-webkit demo docs
            docs-consistency emacs
-           doc-gifs film fmt fmt-check gif guix-package lint nix-package
-           packaged-conformance reshot
+           doc-gifs film fmt fmt-check gif guix-package install install-smoke lint
+           nix-package packaged-conformance reshot
            release release-check
            release-dry-run release-publish servo servo-probe soak tiers
            toolchain tor-exit siblings siblings-fetch siblings-test unit video
@@ -2417,6 +2419,133 @@ A machine without @code{nix} gets a named skip."
           (log-info "nix package: ~a" out)
           (package-smoke "the Nix package" out)))))
 
+;; ====== Installing from a checkout (M8-01, ADR-097) ======
+;;
+;; `scripts/install.scm' writes the recipes' layout into any prefix, for a
+;; machine with neither Guix nor Nix.  `maak install' builds a release with the
+;; engines this machine can build and then hands it to the script; `maak
+;; install-smoke' installs the debug build into `reports/packaging/install-smoke'
+;; and asks the installed launcher the same version, host-version and doctor
+;; questions the package smoke asks.  The gate runs the smoke, so the layout
+;; cannot drift without a red `maak ci'.
+
+(define %install-script
+  "scripts/install.scm")
+
+(define (install)
+  "Build a release and install it into a prefix, without Guix or Nix.
+
+The prefix is @env{ANANSI_PREFIX} when it is set, else @code{$HOME/.local}; it
+has to be absolute.  The engines compiled in are the ones this machine can
+build: @code{anansi-host/cef-runtime} when a CEF distribution is present
+(@env{ANANSI_CEF}, @env{CEF_PATH} or the standard cache) and
+@code{anansi-host/webkit-runtime} when @code{pkg-config} finds
+@code{webkitgtk-6.0.pc}; the task logs which features it chose, and a build with
+neither is still an installable browser that names its engines' reasons.  The
+release is built with @code{--locked}, and then @code{scripts/install.scm}
+writes the same tree @code{guix.scm} and @code{default.nix} install: the three
+binaries, the core and its compiled cache, the config vocabulary, the desktop
+entry, the icon, the AppStream metadata, the docs and the CEF resource links
+(ADR-097)."
+  (let* ((named-prefix (getenv "ANANSI_PREFIX"))
+         (home (getenv "HOME"))
+         (prefix (cond
+                   [(and named-prefix (not (string-null? named-prefix))) named-prefix]
+                   [(and home (not (string-null? home))) (string-append home "/.local")]
+                   [else
+                    (task-error "no ANANSI_PREFIX was given and HOME is not set"
+                                #:hint "Set ANANSI_PREFIX to an absolute prefix, for example /usr/local.")]))
+         (root (cef-root))
+         (cef? (and root (cef-distribution? root)))
+         (webkit? (webkit-dev-available?))
+         (features (append (if cef? '("anansi-host/cef-runtime") '())
+                           (if webkit? '("anansi-host/webkit-runtime") '())))
+         (guile (core-interpreter)))
+    (unless (string-prefix? "/" prefix)
+      (task-error (string-append "ANANSI_PREFIX=" prefix " is not an absolute path")
+                  #:hint "Name an absolute prefix, for example /usr/local or $HOME/.local."))
+    (log-info "install: engines: ~a~%"
+              (cond
+                [(null? features)
+                 "none (no CEF distribution and no webkitgtk-6.0.pc on this machine)"]
+                [else (string-join features ", ")]))
+    (run (append (list "cargo" "build" "--release" "--locked" "--workspace")
+                 (if (null? features)
+                   '()
+                   (list "--features" (string-join features ","))))
+         #:env (if cef? (list (string-append "CEF_PATH=" root)) '())
+         #:verbose? #t)
+    (run (append (list guile %install-script
+                       "--prefix" prefix
+                       "--build-dir" "target/release"
+                       "--guile" guile)
+                 (if cef? (list "--cef-root" root) '()))
+         #:verbose? #t)))
+
+(define (install-smoke)
+  "Install target/debug into a temporary prefix and smoke the installed program.
+
+This is the gate's check of the install layout (ADR-097):
+@code{scripts/install.scm} writes the recipe layout into
+@code{reports/packaging/install-smoke} and this task asks the installed
+@code{anansi} and @code{anansi-host} the same version, host-version and
+@code{--doctor} questions the Guix and Nix smoke tasks ask, plus one existence
+question per layout entry so a missing file names itself.  It installs the
+debug build @code{maak build} produced, with no CEF resources and no
+ahead-of-time compilation -- the package recipes' smoke and
+@code{scripts/compile-core.sh} are where those are exercised -- so the check is
+fast and needs no browser, display or network."
+  (let* ((prefix (string-append (getcwd) "/reports/packaging/install-smoke"))
+         (guile (core-interpreter))
+         (expected (declared-version)))
+    (unless expected
+      (task-error "Cargo.toml names no version in [workspace.package]"
+                  #:hint "The install smoke compares the installed launcher's version with it."))
+    (when (file-exists? prefix)
+      (run (list "rm" "-rf" prefix) #:verbose? #t))
+    (run (list "mkdir" "-p" "reports/packaging") #:verbose? #t)
+    (run (list guile %install-script
+               "--prefix" prefix
+               "--build-dir" "target/debug"
+               "--guile" guile
+               "--no-cef" "--no-compile")
+         #:verbose? #t)
+    (for-each
+     (lambda (relative)
+       (unless (file-exists? (string-append prefix "/" relative))
+         (task-error (string-append "the install layout is missing " relative)
+                     #:hint "scripts/install.scm and the package recipes share one layout; a missing entry here is an install that would fail on a clean machine.")))
+     '("bin/anansi" "bin/anansi.real" "bin/anansi-host" "bin/anansi-host.real"
+       "bin/anansi-window" "bin/anansi-window.real"
+       "share/guile/site/3.0/anansi/api.scm"
+       "share/guile/site/3.0/config/key-specs.scm"
+       "share/guile/site/3.0/config/budgets.scm"
+       "share/guile/site/3.0/siblings/pins.scm"
+       "lib/guile/3.0/site-ccache"
+       "share/applications/anansi.desktop"
+       "share/icons/hicolor/256x256/apps/anansi.png"
+       "share/metainfo/anansi.metainfo.xml"
+       "share/doc/anansi/README.md"
+       "share/doc/anansi/LICENSE"
+       "share/doc/anansi/manual.md"))
+    (let* ((anansi (string-append prefix "/bin/anansi"))
+           (host (string-append prefix "/bin/anansi-host"))
+           (launcher-version (captured-line anansi "--version"))
+           (host-version (captured-line host "--version")))
+      (unless (string-contains launcher-version expected)
+        (task-error (string-append "the installed launcher says \"" launcher-version
+                                   "\" and this tree is " expected)
+                    #:hint "The wrapper's ANANSI_CORE_DIR, ANANSI_GUILE or GUILE_LOAD_PATH is wrong, or scripts/install.scm did not install the core."))
+      (unless (string-contains host-version expected)
+        (task-error (string-append "the installed host says \"" host-version
+                                   "\" and this tree is " expected)
+                    #:hint "anansi-host is installed beside the launcher from the same build; check scripts/install.scm."))
+      (unless (zero? (status:exit-val (system* anansi "--doctor")))
+        (task-error "the installed `anansi --doctor` refused"
+                    #:hint "The doctor report is the host's; a refusal here is a sentence to read above."))
+      (log-info "install-smoke: ~a says ~a and ~a says ~a; --doctor answered from ~a~%"
+                anansi launcher-version host host-version prefix))))
+
 ;; ====== The toolchain the gate runs in ======
 
 ;; Issue #28: the GitHub Gates job ran `maak ci' in a container image that had
@@ -2493,6 +2622,7 @@ expectation."
   (docs-consistency)
   (build)
   (tiers)
+  (install-smoke)
   (unit)
   (emacs)
   (siblings-test))

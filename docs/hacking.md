@@ -53,8 +53,9 @@ of its own, so you can run one while iterating.
 | 5 | `maak docs-consistency` | a document that disagrees with the tree: a broken link or image, an ADR with no record, a path, `maak` task, `ANANSI_*` variable or `anansi` CLI flag the tree does not have, a layout entry missing from `docs/repository.md`, a settings or key table row that disagrees with `config/key-specs.scm` or `core/anansi/keys.scm`, a capability-matrix cell that disagrees with the adapter's audit, or an ADR missing its standard header or its index row |
 | 6 | `maak build` | a lockfile that does not match the manifests (`--locked`) |
 | 7 | `maak tiers` | a host that stops compiling against another tier's platform crate (`--no-default-features --features platform-macos` / `platform-windows`, `--lib --bins`) |
-| 8 | `maak unit` | the Rust suite and the Veritas suite |
-| 9 | `maak siblings-test` | the pinned siblings' own suites |
+| 8 | `maak install-smoke` | the install layout `scripts/install.scm` and the package recipes share: a missing file, or an installed launcher that does not answer its version, the host's version and `--doctor` (ADR-097) |
+| 9 | `maak unit` | the Rust suite and the Veritas suite |
+| 10 | `maak siblings-test` | the pinned siblings' own suites |
 
 The Veritas run in `maak unit` is bounded (issue #33): it runs under coreutils'
 `timeout` (1200 s by default; `ANANSI_VERITAS_TIMEOUT`<seconds>= overrides it),

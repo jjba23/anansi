@@ -21,7 +21,7 @@ The [milestone list](https://github.com/jjba23/anansi/milestones) is the
 progress view.  A tracking issue opens with the goal, the task checklist and
 the exit criteria; each task issue holds its scope and its "done when".
 
-# The active plan (2026-12-28, v1.1.21)
+# The active plan (2026-12-28, v1.1.22)
 
 M9 is closed; the Linux 1.0 blockers in M6/M7/M8 are what stands between this
 tree and 1.0.0.
@@ -91,6 +91,25 @@ evidence.  Beside it `anansi-host` names one feature preset per engine --
 `build-webkit`, `build-servo` and `build-all-engines` tasks; the default build
 and the gate still carry no engine.  What is still M12's is the next slice:
 multiprocess, devtools, native find and the other gaps ADR-082 names.
+
+## Settled in v1.1.22: a checkout installs itself
+
+ADR-097 adds the install path a checkout with neither Guix nor Nix was missing:
+`scripts/install.scm` writes the recipes' layout into any absolute prefix
+(`--prefix` or `ANANSI_PREFIX`, default `$HOME/.local`) -- the three binaries
+with wrappers, the site tree and its compiled cache, the config vocabulary, the
+siblings record, desktop entry, PNG icon, AppStream metadata, docs, and links to
+a discovered CEF distribution's resources -- and refuses a missing binary, a
+relative prefix or a Guile that cannot load `(json)` by name.  `maak install`
+builds a release with the engines this machine can build (Chromium when a CEF
+distribution is present, WebKit when `webkitgtk-6.0.pc` is, neither otherwise)
+and runs the script; `maak install-smoke` installs `target/debug` into
+`reports/packaging/install-smoke` and asks the installed version, host-version
+and `--doctor` questions inside `maak ci`.  The two recipes also install a PNG
+icon (a hicolor lookup expects png or svg, not `anansi.jpeg`) and
+`docs/manual.md`.  #44 (a distribution-repository package beyond Guix and Nix)
+remains open: this release improves the source and local install paths, not a
+repository recipe.
 
 ## Settled in v1.1.21: the macOS platform answers, and the packaged core is compiled
 
@@ -301,6 +320,7 @@ control rather than a renderer; its first slice is `v1.1.9`'s).
 
 | Tag | What it is | Installable |
 | --- | --- | --- |
+| `1.1.22` | a checkout installs itself (ADR-097): `scripts/install.scm` writes the recipes' layout into any absolute prefix with wrappers, compiled core, CEF resource links and docs; `maak install` builds a release with the engines this machine can build and installs it; `maak install-smoke` checks that layout inside `maak ci`; the recipes install a PNG icon (`resources/anansi.png`) and `docs/manual.md`; `maak install` honours `ANANSI_PREFIX` (default `$HOME/.local`) | yes |
 | `1.1.21` | the macOS platform answers and the packaged core is compiled (ADR-096): `platform-macos` resolves its four directories in Apple's Library layout and implements the private filesystem, `exec`, `stop_request` and the local `AF_UNIX` transport, while its twelve macOS-framework services remain named refusals; `scripts/compile-core.sh` compiles the Guile core into `lib/guile/3.0/site-ccache` for both `guix.scm` and `default.nix`, `resources/anansi.metainfo.xml` installs under `share/metainfo/`, and `scripts/release.scm` reads its digest from `sha256sum`, `shasum -a 256` or `openssl dgst -sha256` | yes |
 | `1.1.20` | the host keeps no table of its own (ADR-095): face `:hover` attributes render the interaction stylesheet so a mode can restyle hover and `native.rs` keeps no CSS; the policy bundle's eighth section `downloads` carries `(anansi download)`'s unsafe-extension list to the host, which installs it on `policy.set` (bundle version 2); `chrome.mode-line` carries an optional `title` (the focused page's title and the browser's name) that the window applies with `set_title` | yes |
 | `1.1.19` | the page comes to the keyboard (ADR-094): `hint` / `hint-new-tab` / `jump-heading` read the focused page with one `view.command` `evaluate` and offer its links, controls and headings as prompt rows (`C-c h` / `C-c n` / `C-c j` in emacs, `M-l` in cua, `f` / `F` in vi), `describe-bindings` (`C-h b`) prints the composed grammar, `tab-reopen` (`C-x t u`) pops a twenty-deep reopen stack; the CI workflow parses again after failing in zero seconds since v1.1.8, because `continue-on-error` is not legal on a job that calls a reusable workflow and the Servo job is now opt-in via `ANANSI_SERVO_CI` | yes |
