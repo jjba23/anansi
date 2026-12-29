@@ -258,7 +258,9 @@
               `(a (@ (href ,(root "resources/anansi-demo.mp4"))
                      (title "the long film, 77 s"))
                   ,(img #:src (root "resources/anansi-demo.gif")
-                        #:alt "anansi's window: tabs, the which-key panel, the prompt, and the core reloading from source"
+                        #:alt (string-append
+                               "anansi's window: tabs, the which-key panel, "
+                               "the prompt, and the core reloading from source")
                         #:loading 'eager
                         #:rounding '(rounded-2xl)))
               #:caption (list "the short film (36 s) — "
@@ -288,22 +290,50 @@
                                              items-start))))
                  ,(feature-card 'globe
                                 "Real engines, one contract"
-                                "Chromium through CEF and WebKitGTK as the supported two, Servo behind an opt-in flag. No HTML parser, no CSS engine, no compositor of our own, and no policy that branches on which engine is drawing.")
+                                (string-append
+                                 "Chromium through CEF and WebKitGTK as the "
+                                 "supported two, Servo behind an opt-in flag. No "
+                                 "HTML parser, no CSS engine, no compositor of "
+                                 "our own, and no policy that branches on which "
+                                 "engine is drawing."))
                  ,(feature-card 'keyboard
                                 "The keyboard comes first"
-                                "Emacs-style keys by default, M-x with completion, a which-key panel under a held prefix, hints read off the page, the page's own outline, and describe- commands that answer from the live browser.")
+                                (string-append
+                                 "Emacs-style keys by default, M-x with "
+                                 "completion, a which-key panel under a held "
+                                 "prefix, hints read off the page, the page's "
+                                 "own outline, and describe- commands that answer "
+                                 "from the live browser."))
                  ,(feature-card 'code
                                 "Hack it while it runs"
-                                "Modes are Guile files — reader, small-web, user-css, blocklist, dark, force-https, zoom — and the core reloads from source without the window disappearing.")
+                                (string-append
+                                 "Modes are Guile files — reader, small-web, "
+                                 "user-css, blocklist, dark, force-https, zoom — "
+                                 "and the core reloads from source without the "
+                                 "window disappearing."))
                  ,(feature-card 'app-window
                                 "A real window"
-                                "GTK 4 chrome: the tab strip, the mode line, the echo area, the prompt. What the window shows is the core's: the stylesheet is its faces, and the window's title comes from the core.")
+                                (string-append
+                                 "GTK 4 chrome: the tab strip, the mode line, "
+                                 "the echo area, the prompt. What the window "
+                                 "shows is the core's: the stylesheet is its "
+                                 "faces, and the window's title comes from "
+                                 "the core."))
                  ,(feature-card 'plugs
                                 "Yours from Emacs"
-                                "An opt-in editor client endpoint projects the session into Emacs: a session buffer, completing-read over the live registry, and Org links.")
+                                (string-append
+                                 "An opt-in editor client endpoint projects "
+                                 "the session into Emacs: a session buffer, "
+                                 "completing-read over the live registry, and "
+                                 "Org links."))
                  ,(feature-card 'shield-check
                                 "Yours to audit"
-                                "Per-view proxy contexts over Tor, KeePassXC-backed password fill, per-site permissions, content rules and a site crawl into an outline and a sitemap. MIT, in the open."))))
+                                (string-append
+                                 "Per-view proxy contexts over Tor, "
+                                 "KeePassXC-backed password fill, per-site "
+                                 "permissions, content rules and a site crawl "
+                                 "into an outline and a sitemap. MIT, in the "
+                                 "open.")))))
 
 (define (quickstart root)
   "The two commands that take a reader from nothing to a window."
@@ -318,12 +348,27 @@
                    (card-body
                     `((div (@ (class ,(mk-class '(flex flex-col gap-2))))
                            ,(card-title "install it")
-                           ,(snippet "git clone https://github.com/jjba23/anansi\ncd anansi\n\n# Guix\nguix time-machine --channels=channels.scm -- install -f guix.scm\n\n# Nix\nnix build .#anansi\n\n# or from a checkout, into $HOME/.local\nmaak install")))))
+                           ,(snippet
+                             (string-append
+                              "git clone https://github.com/jjba23/anansi\n"
+                              "cd anansi\n\n"
+                              "# Guix\n"
+                              "guix time-machine --channels=channels.scm -- "
+                              "install -f guix.scm\n\n"
+                              "# Nix\n"
+                              "nix build .#anansi\n\n"
+                              "# or from a checkout, into $HOME/.local\n"
+                              "maak install"))))))
                  ,(card
                    (card-body
                     `((div (@ (class ,(mk-class '(flex flex-col gap-2))))
                            ,(card-title "run it")
-                           ,(snippet "maak demo          # the whole pipeline, no browser\nmaak window        # the real window, real Chromium\n\nANANSI_ENGINE=webkit maak window\n                   # the same window, on WebKitGTK"))))))
+                           ,(snippet
+                             (string-append
+                              "maak demo          # the whole pipeline, no browser\n"
+                              "maak window        # the real window, real Chromium\n\n"
+                              "ANANSI_ENGINE=webkit maak window\n"
+                              "                   # the same window, on WebKitGTK")))))))
             ,(p (list "The "
                       (a "manual" #:href (root "docs/manual.html"))
                       " has the key schemes, the modes, the commands and the "

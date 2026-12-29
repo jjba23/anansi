@@ -21,6 +21,11 @@ members = ["host/crates/*"]
 # The version of this checkout, and the only one: the git tag says it too, and a
 # test compares the two rather than keeping a second copy.  The tree is still
 # experimenting, so every number here but 1.0.0 is an experimental snapshot --
+# 1.1.30 ships the website (rendered and published to GitHub Pages from
+# .github/workflows/site.yml), face-styled element hints with #:hints selectors
+# (ADR-094's update), named Debian and Void packaging tasks (ADR-102), and
+# runtime-library lookup for `maak build-chromium` (NSS, NSPR, CUPS, udev).
+#
 # 1.1.29 is the documentation release: the README shows a 256x256 copy of the
 # logo (`resources/anansi-squircle-small.png`, 39,545 bytes) at 128 points,
 # states what anansi is in one sentence and links the projects and standards it
@@ -417,7 +422,7 @@ members = ["host/crates/*"]
 # view has its own request context and proxy, and block, upgrade and redirect
 # rules are applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-version = "1.1.29"
+version = "1.1.30"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

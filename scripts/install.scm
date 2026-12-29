@@ -206,7 +206,7 @@ in front of the reader and not swallowed into a string."
    "(use-modules (ice-9 format) (srfi srfi-1))"
    " (let ((find-it (lambda (paths name)"
    " (find (lambda (dir) (file-exists? (string-append dir \"/\" name))) paths))))"
-   " (format #t \"~a ~a\""
+   " (format #t \"~a|~a\""
    " (or (find-it %load-path \"json.scm\") \"\")"
    " (or (find-it %load-compiled-path \"json.go\") \"\")))"))
 
@@ -214,7 +214,7 @@ in front of the reader and not swallowed into a string."
   (let-values (((status text)
                 (capture guile "-c" %json-sites-expression)))
     (if (zero? status)
-      (let ((parts (string-tokenize (trimmed text))))
+      (let ((parts (string-split (trimmed text) #\|)))
         (list (if (pair? parts) (car parts) "")
               (if (pair? (cdr parts)) (cadr parts) "")))
       (list "" ""))))

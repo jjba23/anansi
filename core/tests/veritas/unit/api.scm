@@ -191,7 +191,8 @@ the set, not the walk."
     ;; rules, or the producers that answer them -- and the two readers that
     ;; resolve either.  With these a mode file is a file and nothing else: no
     ;; core change is needed to add a rule the host applies.
-    mode-intercept mode-content mode-intercept-rules mode-content-rules
+    mode-intercept mode-content mode-hints
+    mode-intercept-rules mode-content-rules mode-hint-rules
     make-mode-registry mode-registry? define-mode mode-registry-ref
     mode-registry-modes
     compose-modes composition? composition-keymap composition-conflicts
@@ -276,7 +277,7 @@ the set, not the walk."
     face-registry-add! face? face-name face-documentation face-class
     face-light face-dark face-attributes face-names face-themes
     face-attributes? defface define-default-faces! apply-appearance!
-    faces-css describe-face-text list-faces-text
+    faces-css face-css describe-face-text list-faces-text
     policy-version policy-forwarded-events policy-declared-capabilities
     make-policy policy? policy-keys policy-events policy-prompt
     policy-intercept policy-chrome policy-content policy-capabilities

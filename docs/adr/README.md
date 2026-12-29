@@ -70,6 +70,7 @@
 | [ADR-099](099-a-downloads-name-and-directory-stay-the-hosts.md) | a download's name and directory stay the host's | accepted | 2026-12-28 | #51 and M4-09 (the download table) |
 | [ADR-100](100-the-face-and-policy-vocabularies-join-the-public-surface.md) | the face and policy vocabularies join the public surface | accepted | 2026-12-28 | the hackability contract (item 6, no private APIs) |
 | [ADR-101](101-the-website-is-a-render-of-the-documents-the-tree-carries.md) | the website is a render of the documents the tree already carries | accepted | 2026-12-29 | the website (`maak site`) |
+| [ADR-102](102-the-distribution-recipes-are-debian-and-void.md) | the distribution recipes are Debian and Void, built by named tasks | accepted | 2026-12-29 | M8-07 (#44), distribution repository packages |
 
 # The numbers that have no file
 

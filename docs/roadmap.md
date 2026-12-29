@@ -21,7 +21,7 @@ The [milestone list](https://github.com/jjba23/anansi/milestones) is the
 progress view.  A tracking issue opens with the goal, the task checklist and
 the exit criteria; each task issue holds its scope and its "done when".
 
-# The active plan (2026-12-28, v1.1.29)
+# The active plan (2026-12-29, v1.1.30)
 
 M9 is closed; the Linux 1.0 blockers in M6/M7/M8 are what stands between this
 tree and 1.0.0.
@@ -61,7 +61,7 @@ the milestone's release is 1.1.0.
 | [#11](https://github.com/jjba23/anansi/issues/11) | M7-04: IME, scaling, monitors, bidi | Settled (ADR-084): two-pass composition in a page (the host sends the core's claimed chords with every window state; the window's `GtkIMMulticontext` sees only unclaimed keys and WebKit draws the pre-edit and inserts the commit through a page-owned `WebKitInputMethodContext`), the window reports its surface's scale and monitors (`display <json>`) so pages render at device pixels, the monitor model, and `resources/fixtures/bidi.html` |
 | [#42](https://github.com/jjba23/anansi/issues/42) | M7-06: security follow-ups | Settled in `v0.54.0` (ADR-079): the socket reads `SO_PEERCRED` through `anansi-platform` and refuses a peer from another user before the hello (R-2); a mode's capabilities are the closed five, a prompt on first enable and a session grant `describe-mode` prints (R-3); the configuration language is a positive allow-list and its evaluation has a wall-clock bound (R-1). R-4's client-wire half is tracked in #22 (M13); module-level capability enforcement stays a later decision |
 | [#43](https://github.com/jjba23/anansi/issues/43) | M8-06: package the pinned CEF runtime | Settled in `v1.1.13` (ADR-088): `anansi-cef` in `cef.scm` and `cef.nix` pins the archive by SHA-256, unpacks it into the layout `cef-dll-sys` reads, and both browser packages link `cef-runtime`, install the runtime's resources beside the binaries and name it as `ANANSI_CEF`, so an installed `anansi --engines` answers chromium available with no cache and no network -- proved by the extended `maak guix-package`/`nix-package` smoke and by `maak packaged-conformance` |
-| [#44](https://github.com/jjba23/anansi/issues/44) | M8-07: distribution repository package | At least one of Debian/RPM/Arch/Void/Flatpak installs the same layout and passes the same smoke questions |
+| [#44](https://github.com/jjba23/anansi/issues/44) | M8-07: distribution repository package | Debian and Void recipes are in `packaging/`, `maak debian-package` builds and smokes the extracted `.deb` tree, `maak void-package` builds and checks the `.xbps` version, both skip by name when their tool or checkout is absent, `maak release-check` reads both versions, and the manual names them; a real package build remains gated on an image that carries debhelper or xbps-src, and the Void task does not unpack or smoke the `.xbps` yet (ADR-102).  RPM, Arch and Flatpak are absent |
 
 ## Follow-ups filed after v1.1.1
 
@@ -141,6 +141,43 @@ the frosted-glass surfaces; `protocol/fixtures/keys-emacs.json` and
 
 `maak reshot` re-recorded the demo film and doc clips with the solid prompt
 panel.
+
+## Settled in v1.1.30: the website ships, hints wear a face, and Chromium links again
+
+The website renders into `website/dist` and is published at
+<https://jjba23.github.io/anansi/> by `.github/workflows/site.yml`.  The
+workflow runs on pushes to `trunk`, pull requests and `workflow_dispatch`,
+checks out anansi, `hygguile` and `olive-css`, fetches the pinned `guile-uuid`
+commit, installs `guile-3.0` and `guile-gcrypt`, and deploys `website/dist` on
+`trunk`; `website/site.scm` now deletes the previous output recursively and
+`website/prune.scm` scans the used classes in one pass (ADR-101's amendment).
+Element hints (#50) gain the `hint-label` face (`face-css`, `:font` and the
+`anansi-hint-label` class), same-origin frame labels, cross-origin frame names,
+`stale` refusals, repeated-prompt cleanup and `#:hints` include/exclude
+selectors on modes (`mode-hints`/`mode-hint-rules`, ADR-094's update).  The
+`maak build-chromium` and CEF tasks ask `pkg-config` for NSS, NSPR, CUPS and
+udev and put their directories in `LIBRARY_PATH` and `LD_LIBRARY_PATH`; the
+Guix manifest and Nix development shell carry those libraries (#52).
+
+The two recipes added in v1.1.27 now have named tasks and a CI job
+(ADR-102): `maak debian-package` stages the tree, builds the `.deb` with
+`dpkg-buildpackage -us -uc -b`, checks its version and layout and smokes the
+extracted launcher, host, `--doctor` and `--engines` (WebKitGTK available);
+`maak void-package` installs the template into an xbps-src checkout named by
+`ANANSI_XBPS_SRC` and checks the built `.xbps` names the declared version.
+Both print a named skip when their tool or checkout is absent (an invalid
+`ANANSI_XBPS_SRC` is refused naming it), the packaging CI job runs them beside
+the Guix and Nix tasks, and `maak release-check` now reads the Debian
+changelog and Void template versions.  The manual names the two
+supported distribution formats and records that RPM, Arch and Flatpak do not
+exist.
+
+No distribution tool was on the machine this landed on, so the `.deb` build,
+the xbps-src build and the autopkgtest smoke were not run here; the tasks' own
+static and named-skip paths were checked, the Void task's checkout discovery
+and version check were checked against a stub checkout, and the `.deb` smoke
+runs from the package's extracted tree when `dpkg-buildpackage`/`dh` are
+present.  The Void task does not unpack or smoke the `.xbps` yet.
 
 ## Settled in v1.1.27: anansi is packaged for Void Linux and Debian
 
@@ -492,6 +529,7 @@ control rather than a renderer; its first slice is `v1.1.9`'s).
 
 | Tag | What it is | Installable |
 | --- | --- | --- |
+| `1.1.30` | the website ships: `website/site.scm` and `website/prune.scm` render `website/dist` cleanly, `.github/workflows/site.yml` builds and deploys it to GitHub Pages with pinned `guile-uuid` and sister checkouts, and ADR-101 records the publishing decision; element hints (#50) wear the `hint-label` face, work in same-origin frames, refuse stale elements and take per-mode `#:hints` selectors; `maak debian-package`/`maak void-package` and the packaging CI job cover the Debian and Void recipes (#44, ADR-102); `maak build-chromium` and the CEF tasks add NSS/NSPR/CUPS/udev library directories from `pkg-config` to `LIBRARY_PATH`/`LD_LIBRARY_PATH`, and `manifest.scm`/the Nix dev shell carry those libraries (#52) | yes |
 | `1.1.29` | the docs read easier: `resources/anansi-squircle-small.png` (256x256, 39,545 bytes) is the logo the README shows, at 128 points; the README states what anansi is in one sentence and links the projects and standards it names, with the ADR row pointing at `docs/adr/README.md`; 77 Markdown files are re-wrapped so no paragraph runs past four lines or three sentences (2,924 to 5,251 paragraphs, the longest 40 lines to 13) and seven flattened `- item` runs are bullet lists again; text-preserving, with no change to the browser | yes |
 | `1.1.28` | page ends and an opaque prompt panel: `scroll-to-top` / `scroll-to-end` bound to `HOME` / `END` in every scheme (`M-<` / `M->` in emacs, `C-HOME` / `C-END` in cua, `gg` / `G` in vi); the host stops adding a second `S-` to shifted characters, fixing `M-<`/`M->` and existing capitals; the prompt box gains the `anansi-prompt` class and the `prompt` face (opaque in both themes, part of frosted glass), with regenerated key/policy fixtures, refreshed palette golden and re-recorded film | yes |
 | `1.1.27` | Void and Debian packaging: `packaging/void/anansi/template` (xbps-src, cargo build style with WebKitGTK) and `packaging/debian/anansi/debian/` (debhelper control, rules, changelog, copyright, watch, metadata, autopkgtest smoke), both installing the recipes' layout through `scripts/install.scm --destdir`; `scripts/install.scm` gains `--destdir` and `--guild` | yes |

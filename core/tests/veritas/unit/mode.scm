@@ -55,6 +55,14 @@
      (make-mode 'rules "A mode with the intercept rules a property gives it."
                 #:intercept rules))))
 
+;; The sentence a mode declaring the element-hint RULES is refused with, or `#f'
+;; when it is accepted.
+(define (hints-refusal rules)
+  (refusal-message
+   (lambda ()
+     (make-mode 'rules "A mode with the element-hint rules a property gives it."
+                #:hints rules))))
+
 ;; A mode called NAME with KEYMAP, PRIORITY and the rest of its defaults, so the
 ;; properties below spell only the slot they are about.
 (define* (mode name #:key keymap (priority 0) events capabilities enable disable)
@@ -273,6 +281,38 @@
                                              (cons "headers" (list (cons "" "on"))))))
         #:name "a header with an empty name is refused"))
 
+    (test "a mode compiles include and exclude hint rules, and refuses the rest"
+      (let* ((rules (list (list (cons "action" "include")
+                                (cons "selector" "[data-hint]"))
+                          (list (cons "action" "exclude")
+                                (cons "selector" ".login input"))))
+             (hinter (make-mode 'hinter
+                                "Hint annotated elements and skip login fields."
+                                #:hints rules)))
+        (assert-true (mode? hinter)
+          #:name "a mode with hint rules is accepted")
+        (assert-equal #:expect rules
+          #:got (mode-hint-rules hinter #f #f)
+          #:name "and the rules come back in the order they were written")
+        (assert-equal #:expect rules
+          #:got (mode-hints hinter)
+          #:name "mode-hints reads the declared source"))
+      (assert-matches #:pattern (make-regexp "hint action is one of")
+        #:got (hints-refusal (list (list (cons "action" "hide")
+                                         (cons "selector" ".ad"))))
+        #:name "an action the hint script does not implement is refused")
+      (assert-matches #:pattern (make-regexp "empty selector")
+        #:got (hints-refusal (list (list (cons "action" "include")
+                                         (cons "selector" ""))))
+        #:name "an empty hint selector is refused")
+      (assert-matches #:pattern (make-regexp "empty selector")
+        #:got (hints-refusal (list (list (cons "action" "include")
+                                         (cons "selector" "   "))))
+        #:name "a whitespace-only hint selector is refused")
+      (assert-matches #:pattern (make-regexp "has no .selector. key")
+        #:got (hints-refusal (list (list (cons "action" "include"))))
+        #:name "a hint rule with no selector is refused"))
+
     ;; ====== The registry ======
     (test "a registry holds each mode once, in definition order"
       (let* ((registry (make-mode-registry))
@@ -469,7 +509,10 @@
           #:name "the declared capabilities are listed")
         (assert-matches #:pattern (make-regexp "C-c k runs read-page")
           #:got text
-          #:name "the keys it claims are listed by sequence and command")))
+          #:name "the keys it claims are listed by sequence and command")
+        (assert-matches #:pattern (make-regexp "Hint rules: 0")
+          #:got text
+          #:name "the hint rule count is reported with the other rule sections")))
 
     (test "the description reports which layer won a conflict"
       (let* ((lower (mode 'reader #:keymap (keymap-with 'read-page) #:priority 10))

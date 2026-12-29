@@ -326,6 +326,45 @@
           #:got (refusal-message (lambda () (faces-css '() 'light)))
           #:name "a value that is not a registry is refused by name")))
 
+    (test "face-css renders one named face and a redefinition reaches it"
+      (let* ((registry (define-default-faces! (make-face-registry)))
+             (light (face-css registry 'hint-label 'light))
+             (dark (face-css registry 'hint-label 'dark)))
+        (assert-true (and light
+                       (string-contains light
+                                        (string-append ".anansi-hint-label { color: #1a1a1a;"
+                                                       " background-color: #ffd54f;"))
+                       #t)
+          #:name "the hint-label face renders the class the page boxes carry")
+        (assert-true (and (string-contains light "font: bold 12px/1.2 monospace;") #t)
+          #:name "the label keeps its compact monospace font")
+        (assert-true (and dark (not (string=? light dark)) #t)
+          #:name "the dark theme renders its own rule")
+        (defface registry 'hint-label
+                 "A restyled hint label."
+                 #:class "anansi-hint-label"
+                 #:light '((:background . "#000000"))
+                 #:dark '((:background . "#ffffff")))
+        (assert-equal #:expect ".anansi-hint-label { background-color: #000000; }"
+          #:got (face-css registry 'hint-label 'light)
+          #:name "a mode that redefines the face restyles the next collection's sheet")
+        (assert-equal #:expect #f
+          #:got (face-css registry 'missing 'light)
+          #:name "a face the registry does not hold answers #f")
+        (let ((plain (make-face-registry)))
+          (defface plain 'plain "A face that draws no class."
+                   #:light '((:foreground . "#000000")) #:dark '())
+          (assert-equal #:expect #f
+            #:got (face-css plain 'plain 'light)
+            #:name "a face with no class contributes no rule")))
+      (assert-matches #:pattern (make-regexp "light or dark")
+        #:got (refusal-message
+               (lambda () (face-css (one-face) 'sample 'system)))
+        #:name "face-css refuses a theme that is not light or dark")
+      (assert-matches #:pattern (make-regexp "face registry is needed")
+        #:got (refusal-message (lambda () (face-css '() 'sample 'light)))
+        #:name "face-css checks its registry like faces-css"))
+
     (test "describe-face prints the name, the paragraph, both themes and the class"
       (let* ((registry (one-face))
              (text (describe-face-text (face-registry-ref registry 'sample))))
@@ -404,7 +443,13 @@
                            (faces-css registry 'dark)
                            ".anansi-prompt { color: #e6e6e6; background-color: #232830;")
                        #t)
-          #:name "and its dark surface keeps the page from showing through")))))
+          #:name "and its dark surface keeps the page from showing through")
+        (assert-true (and (member 'hint-label (face-names registry)) #t)
+          #:name "the hint labels are a face role of the theme")
+        (assert-true (and (string-contains (faces-css registry 'light)
+                                           ".anansi-hint-label {")
+                       #t)
+          #:name "and the chrome sheet publishes the class the page boxes carry")))))
 
 (define (spec)
   (veritas-run face-suite))

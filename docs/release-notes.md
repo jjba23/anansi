@@ -1,3 +1,91 @@
+# v1.1.30 -- the website ships, hints wear a face, and Chromium links again
+
+This is `v1.1.30`.  The tree now renders and publishes its own website, element
+hints take their look from a face and accept per-mode selectors, the Debian and
+Void recipes have named tasks in the gate, and `maak build-chromium` finds the
+libraries `libcef.so` links in a Guix or Nix shell.
+
+## The website renders and is published
+
+- `website/site.scm` removes the previous `website/dist` with a recursive
+  `delete-tree` instead of the unbound `delete-file-recursively`, so a rebuild
+  starts from an empty directory.  `website/prune.scm` scans the classes the
+  pages use in one pass instead of rescanning the framework's sheet for every
+  token; `maak site` renders the 78 pages and the pruned `olive.min.css` (about
+  13 KB) in about 47 seconds on the machine this release was cut on.
+- `.github/workflows/site.yml` builds the site on every push to `trunk`, every
+  pull request and `workflow_dispatch`.  It runs on `ubuntu-24.04`, checks out
+  anansi, `hygguile` and `olive-css`, fetches the pinned `guile-uuid` commit
+  from Codeberg, installs Guile 3 and `guile-gcrypt`, runs the render and the
+  prune, and uploads `website/dist` as the Pages artifact.  A pull request
+  builds without deploying; a push to `trunk` deploys through the `deploy` job
+  with `pages: write` and `id-token: write`.
+- GitHub Pages is enabled with `build_type: workflow`, and the site is
+  published at <https://jjba23.github.io/anansi/>.  ADR-101 is amended with the
+  publishing decision, `docs/repository.md` names the workflow, and the README
+  links the site.  `maak site` stays out of `maak ci` for the reason ADR-101
+  gave: a checkout without the two sister projects still builds and tests the
+  browser.
+- `docs/migration.md` is restored and linked from the documentation table;
+  the README typo about the Emacs client is repaired.
+
+## Element hints: a face, frames and selectors (#50, ADR-094)
+
+- `hint-label` is the default face for hint labels, with class
+  `anansi-hint-label` and a compact `bold 12px/1.2 monospace` font through the
+  new `:font` attribute.  `face-css` returns a face's resting rule for a theme,
+  and the session renders the rule into every document it reads, so a mode that
+  redefines `hint-label` with `defface` restyles the next collection's labels.
+- Repeated collections clear the previous labels and stylesheet, and opening
+  `hint` while its own prompt is open closes that prompt first, so labels do
+  not stack.  Links and controls inside a same-origin `iframe` are labelled
+  with the rest of the page; a cross-origin frame is named in the echo area.
+  Following a label whose element was removed or replaced is refused as
+  `stale` rather than clicking a stranger.
+- `make-mode` and `define-mode` accept `#:hints`, include and exclude selectors
+  for `hint` and `hint-new-tab`; `mode-hints` and `mode-hint-rules` are public,
+  and an empty selector or unknown action is refused when the mode is defined.
+  The test suite adds frame, selector, face and repeated-prompt checks.
+
+## Distribution packaging tasks (#44, ADR-102)
+
+- `maak debian-package` stages the tree, builds the `.deb` with
+  `dpkg-buildpackage -us -uc -b`, checks its version and layout and smokes the
+  extracted launcher, host, `--doctor` and `--engines`.  `maak void-package`
+  builds the template through the xbps-src checkout named by `ANANSI_XBPS_SRC`
+  (or one found from PATH or the default locations), refusing an invalid value
+  by name, and checks the `.xbps` names the declared version.
+- Both tasks print a named skip when their tool or checkout is absent, the CI
+  packaging job runs them beside the Guix and Nix tasks, and
+  `maak release-check` reads the Debian changelog and Void template versions.
+  The manual and ADR-102 name Debian and Void as the supported distribution
+  formats; no RPM spec, Arch `PKGBUILD` or Flatpak manifest exists.
+
+## Chromium links against its runtime libraries (#52)
+
+- `libcef.so` names NSS, NSPR, CUPS and udev among its `DT_NEEDED` entries, so
+  GNU ld has to resolve those symbols while linking the adapter.  `maak
+  build-chromium`, `build-all-engines`, `install` and the CEF probe tasks now
+  ask `pkg-config` for those libraries' directories and put them in
+  `LIBRARY_PATH` for the link and `LD_LIBRARY_PATH` for the loader; `nss`'
+  `lib/nss` directory is included rather than assumed.
+- `manifest.scm` adds `nspr`, `nss`, `cups-minimal` and `eudev` to the pinned
+  Guix shell, and the Nix development shell adds `nspr`, `nss`, `cups` and
+  `eudev`.  The documented Guix shell now answers `pkg-config --libs-only-L
+  nspr nss cups libudev` with the four directories, and a `cef-probe` build
+  with that `LIBRARY_PATH` links the cached distribution.
+
+## What is still not here
+
+The `.deb` and `.xbps` builds, the Debian autopkgtest smoke and the Void unpack
+and smoke were not run on the machine that cut this release: `dpkg-buildpackage`,
+`dh`, `dpkg-deb` and `xbps-src` were absent, so the packaging tasks took their
+named-skip paths (the Void checkout discovery and version check were exercised
+against a stub).  The demo film still has no scene for hints, the heading
+outline or `tab-reopen`; `maak reshot` needs a private Xvfb and a real engine.
+The Chromium conformance job still waits on its runner image (#28, #2), and the
+macOS and Windows ports remain open (M10, M11).
+
 # v1.1.29 -- the docs read easier, a lighter logo and a plainer README
 
 This is `v1.1.29`.  No browser behaviour changed: it is the documentation

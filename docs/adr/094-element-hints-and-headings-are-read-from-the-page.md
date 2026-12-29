@@ -165,3 +165,71 @@ which keeps Servo out of the release gate without an illegal key.
   what `tab-reopen` can bring back honestly.
 
   The subtree half stays M2-08's.
+
+## Update (2026-12-29): frames, themed labels, a mode's hint policy, and the gaps that stay refused
+
+The follow-ups in #50 close three of the original gaps and name the rest as
+refusals rather than leaving them vague.
+
+- **Same-origin frames are read; cross-origin frames are named.**
+
+  The hint prologue walks every visible `iframe`'s `contentDocument`
+  recursively, so the page and its same-origin frames are one document list:
+  labels are painted in the frame that owns the element, the store keeps the
+  element across documents, and the clear prologue removes boxes and the
+  injected sheet from every readable document.
+
+  An `iframe` whose `contentDocument` cannot be read is collected by its `src`,
+  its `name` or a numbered `frame N` fallback and returned in the answer's
+  `frames` array.  `hint` and `hint-new-tab` name every skipped frame in the echo
+  area (`hint skipped cross-origin frame: ...`), including when the readable
+  documents hold nothing to hint; nothing is silently left out.
+- **The labels wear a face, not a fixed chip.**
+
+  `hint-label` is a default face with class `anansi-hint-label` and the compact
+  `bold 12px/1.2 monospace` font (`:font`, a CSS `font` shorthand added to the
+  face vocabulary); the collect script paints boxes with the face's class and
+  no hard-coded colours.  `(anansi face)` now exports `face-css`, which returns
+  one face's resting rule for a theme, and the session renders `hint-label` from
+  its face registry (rule and class) into a style element marked
+  `data-anansi-hint-style` in each document it reads (both rules with a
+  `prefers-color-scheme` query when the theme is `system`).  A mode that
+  redefines `hint-label` with `defface` restyles the next collection's labels.
+  Every collection clears the previous boxes and sheet before painting, so
+  repeated `hint` commands never stack labels; opening `hint` while its own
+  prompt is open closes that prompt first, so the close does not erase the new
+  labels.
+- **A mode supplies include and exclude selectors.**
+
+  `make-mode` and `define-mode` take `#:hints`: a list (or producer) of rules
+  with an `action` of `include` or `exclude` and a non-empty CSS `selector`.
+  An unknown action, an empty selector or a rule missing the selector is refused
+  where the mode is defined.  `mode-hint-rules` resolves the slot like the
+  intercept and content rule slots, and `hint`/`hint-new-tab` compile the
+  focused buffer's enabled modes' selectors into the collect script; an
+  `exclude` matches an element or any ancestor via `closest`.  `mode-hints` and
+  `mode-hint-rules` join the public surface, and `describe-mode` prints the
+  hint-rule count.
+- **Following an element is still the page script's `click()`, and no engine
+  element handle is promised.**
+
+  The engine capability surface has no element-handle operation, and this
+  update does not add one: a label names an element the page keeps in
+  `window.__anansiHints`, and following it calls `click()`.  A page handler that
+  cancels the event or intercepts a link is the page's answer (the command still
+  reports `followed`); an element that was removed or replaced between the
+  labels and the choice is refused by name as `stale` rather than clicking a
+  stranger.  A pointer the engine owns is a renderer-interface change for a
+  later decision, not a hidden promise here.
+- **Subtree close and reopen stay M2-08's and are refused today.**
+
+  `tab-reopen` restores whole tabs only; `tab-close` on a tab with children is
+  refused by name, and closing the last tab is refused too.  The reopen stack
+  and its twenty-entry bound are unchanged.
+- **The film has no scene for these features yet.**
+
+  `resources/` and `resources/docs/` are still v1.1.26's: `scripts/demo-gif.scm`
+  has no scene for hints, the heading outline or `tab-reopen`, and `maak reshot`
+  needs a private `Xvfb` and a real engine that the machine cutting this update
+  did not have.  The clips are not re-recorded or embedded here; this is the
+  remaining film gap in #50, named rather than claimed.

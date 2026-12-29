@@ -78,6 +78,36 @@ AppStream metadata under `share/applications`, `share/icons/hicolor` and
 `share/metainfo`, the README, LICENSE and manual under `share/doc/anansi`, and a
 wrapped launcher.
 
+## Distribution packages (Debian and Void)
+
+The tree carries two distribution recipes beside Guix and Nix, both building
+the WebKitGTK engine and staging the same layout `scripts/install.scm` writes
+(ADR-102):
+
+- `packaging/debian/anansi/debian/` is a debhelper 13 source package with
+  `control`, `rules`, `changelog`, `copyright`, `watch`, `upstream/metadata`
+  and an autopkgtest `smoke` test.  `maak debian-package` builds the `.deb` in a
+  staging copy under `reports/packaging/debian`, checks its version against the
+  tree and smokes the tree extracted from it; it prints a named skip when
+  `dpkg-buildpackage`, debhelper's `dh` or `dpkg-deb` is missing.
+- `packaging/void/anansi/template` is an xbps-src template with
+  `build_style=cargo` and a `do_install` calling `scripts/install.scm`;
+  `maak void-package` builds it through a void-packages checkout (named by
+  `ANANSI_XBPS_SRC`, else the directory of `xbps-src` on PATH, else
+  `/void-packages` or `~/void-packages`) and checks the package's version.  It
+  refuses by name when `ANANSI_XBPS_SRC` is not a checkout, and prints a named
+  skip when no checkout is found.
+
+Neither distribution package compiles Chromium in: the pinned CEF runtime is
+`cef.scm`/`cef.nix` (ADR-088), not something a distribution package downloads.
+The CI packaging job runs both tasks with the Guix and Nix tasks; each is a
+named skip when its tool is absent.  `maak release-check` reads the Debian
+changelog's upstream version and the Void template's `version=` line beside the
+other version copies.
+
+No RPM spec, Arch Linux `PKGBUILD` or Flatpak manifest exists in the tree, and
+none is promised: Debian and Void are the supported distribution formats.
+
 ## With your own toolchain
 
 You need Rust 1.92 or newer, Guile 3 with `(json)` available, and — for the full
@@ -331,6 +361,8 @@ the binaries, so an installed `anansi` starts and reports Chromium with no
 | `maak build-all-engines` | builds the workspace with all three engines | CEF, WebKitGTK, libservo | no |
 | `maak install` | builds a release with the engines this machine can build and installs the recipes' layout into `ANANSI_PREFIX` (default `$HOME/.local`) | the engines this machine can build | no |
 | `maak install-smoke` | installs `target/debug` into `reports/packaging/install-smoke` and asks the installed version, host version and `--doctor` (part of `maak ci`) | no | no |
+| `maak debian-package` | builds `packaging/debian/anansi/debian` with debhelper and smokes the `.deb`'s extracted tree (M8-07) | no | no |
+| `maak void-package` | builds `packaging/void/anansi/template` through xbps-src and checks its version (M8-07) | no | no |
 | `maak unit` | both test suites | no | no |
 | `maak bench` | the walking-skeleton benchmark artifact | no | no |
 | `maak bench-memory` | the real 20-tab memory artifact, with CEF | yes | no (offscreen) |
@@ -1046,6 +1078,21 @@ They are drawn by the page itself, in boxes the page keeps out of the way
 page may show more elements than the alphabet can name: the first 702 are
 hinted.
 
+The labels wear the `hint-label` face (`anansi-hint-label` class), so the theme
+picks their colours and a mode's `defface` restyles them.  The session renders
+the face's resting rule and class for the current theme into the page
+(`face-css` is the public reader) and re-renders them on the next collection
+after a mode changes the face.  The default face keeps the compact
+`bold 12px/1.2 monospace` font the labels always had.  Each collection removes
+the previous labels and sheet before painting, so a second `hint` cannot stack
+labels.
+
+A link or control inside a same-origin `iframe` is labelled with the rest of the
+page, and the labels are cleared from every readable frame when the prompt
+closes.  A cross-origin frame cannot be read, so it is named in the echo area
+(`hint skipped cross-origin frame: ...`), including when the page has nothing
+else to hint.
+
 `hint-new-tab` (`C-c n`, `F` in vi) is the same gesture over the page's links
 alone, and the chosen one opens in a new tab through `tab-new`, so the new tab
 is a child of this one by `open-new-tab-policy`.
@@ -1069,8 +1116,21 @@ A page that changed under the labels -- a live list re-rendered, a navigation in
 another pane -- answers `stale` when the chosen label is no longer there, and
 the echo area says so instead of clicking whatever now sits in that place.
 
+Following a label is the page script's `click()`: the core keeps no engine
+element handle, so a page that cancels the event or intercepts the navigation is
+making its own answer, and the command reports `followed`.  An element removed
+or replaced under a label is refused as `stale` instead of clicking a stranger.
+
 A page with nothing to hint, or no heading to jump to, says so and opens no
 prompt; a host that cannot evaluate a script refuses by name.
+
+A mode can widen or narrow what `hint` and `hint-new-tab` consider hintable with
+`#:hints` include and exclude selectors (see Modes).
+
+There is no film clip for this chapter yet: the demo film has no scene for
+hints, the heading outline or `tab-reopen`, and `maak reshot` needs a private
+`Xvfb` and a real engine.  That remaining film gap is named in ADR-094's update
+rather than implied.
 
 Both commands read the page the way the password commands read a login form: one
 script the core builds, one `view.command` `evaluate`, and a JSON answer the core
@@ -1236,6 +1296,24 @@ the page is left as it was rather than half-styled.
 
 A file that cannot be read is reported and skipped; one bad rule does not blank
 the page.
+
+**Hint selectors.**  `#:hints` is the mode's element-hint policy (ADR-094): a
+list of rules (or a producer procedure, like the other rule slots) with an
+`action` of `include` or `exclude` and a non-empty CSS `selector`.  The
+focused buffer's enabled modes add their selectors to the collect script `hint`
+and `hint-new-tab` evaluate: an `include` selector joins the hintable set and an
+`exclude` selector skips matching elements and anything inside them (`closest`).
+An unknown action or an empty selector is refused where the mode is defined.
+
+```scheme
+(define-mode (session-modes session) 'annotator
+             "Hint data-hint elements and never hint login fields."
+             #:hints '((("action" . "include") ("selector" . "[data-hint]"))
+                       (("action" . "exclude") ("selector" . ".login input"))))
+```
+
+`M-x describe-mode` prints the mode's hint-rule count beside its other rule
+slots, and `mode-hints`/`mode-hint-rules` read the slot back.
 
 ```scheme
 (define (blocklist-rules session buffer mode)
@@ -2225,7 +2303,10 @@ The default faces cover the window, the mode line's roles (the buffer and its
 modes, the URL, the title, the load state, the zoom factor and the find count),
 the echo area, the tab strip and its states, the tab's close mark, the prompt
 panel (`prompt`, the solid surface behind the title, input, rows and preview),
-the context menu and the prompt's annotation.
+the context menu, the prompt's annotation and the page's hint labels
+(`hint-label`, class `anansi-hint-label`).  The hint labels are drawn by a page
+script rather than the chrome, so they read the same face through `face-css`;
+redefining `hint-label` restyles the next collection's labels.
 
 Hovering a tab, its close mark or a prompt row is a `:hover` attribute of that
 element's face, so the hover state is rendered as `.class:hover` right after the
@@ -2264,10 +2345,11 @@ stylesheet:
 ```
 
 The attribute names are `:foreground`, `:background`, `:weight`, `:slant`,
-`:underline`, `:padding`, `:box`, `:border-radius`, `:opacity`, `:shadow`,
-`:backdrop-blur` and `:hover` -- the last whose value is another attribute list
-in the same vocabulary, stating what the element does while the pointer is over
-it.
+`:underline`, `:font`, `:padding`, `:box`, `:border-radius`, `:opacity`,
+`:shadow`, `:backdrop-blur` and `:hover` -- the last whose value is another
+attribute list in the same vocabulary, stating what the element does while the
+pointer is over it.  `:font` is a CSS `font` shorthand, such as
+`"bold 12px/1.2 monospace"` on the default `hint-label` face.
 
 A colour is any CSS colour; `:weight` is `normal` or `bold`; `:slant` is
 `normal` or `italic`; `:underline` is `#t` or `#f`; `:opacity` is a number from

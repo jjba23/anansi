@@ -101,10 +101,135 @@
 
 ;; ====== The classes the pages use ======
 
+;; Every file under DIRECTORY the scan reads, recursively.
+(define (scan-files directory)
+  (append-map
+   (lambda (name)
+     (let ((path (string-append directory "/" name)))
+       (if (eq? 'directory (stat:type (stat path)))
+         (scan-files path)
+         (list path))))
+   (scandir directory (lambda (name) (not (member name '("." "..")))))))
+
+;; The string-literal words in SNIPPET, escaped as CSS spells them.
+(define (quoted-class-words snippet)
+  (let ((length (string-length snippet)))
+    (let loop ((i 0)
+               (out '()))
+      (cond
+        [(>= i length) out]
+        [(or (char=? (string-ref snippet i) #\")
+           (char=? (string-ref snippet i) #\'))
+         (let* ((quote (string-ref snippet i))
+                (close (string-index snippet quote (+ i 1))))
+           (if close
+             (loop (+ close 1)
+                   (append (class-names-in-text
+                            (substring snippet (+ i 1) close))
+                           out))
+             out))]
+        [else (loop (+ i 1) out)]))))
+
+(define (whitespace-char? char)
+  "True for the whitespace that may separate an attribute's name and value."
+  (or (char=? char #\space)
+    (char=? char #\tab)
+    (char=? char #\newline)))
+
+(define (skip-whitespace text from)
+  "Return the index of the first non-whitespace character at or after FROM."
+  (let ((length (string-length text)))
+    (let loop ((i from))
+      (if (and (< i length) (whitespace-char? (string-ref text i)))
+        (loop (+ i 1))
+        i))))
+
+(define (attribute-name-end text at)
+  "Return the index after the `class' or `className' attribute at AT."
+  (let ((after (+ at 5)))
+    (if (and (<= (+ after 4) (string-length text))
+          (string=? (substring text after (+ after 4)) "Name"))
+      (+ after 4)
+      after)))
+
+(define (class-attribute-value text after)
+  "Read a quoted class value whose `=' follows AFTER; return (classes . next).
+
+#f means the name was not followed by an equals sign and a quoted value."
+  (let* ((length (string-length text))
+         (equals (skip-whitespace text after)))
+    (cond
+      [(or (>= equals length) (not (char=? (string-ref text equals) #\=))) #f]
+      [else
+        (let* ((quote-at (skip-whitespace text (+ equals 1)))
+               (quote (and (< quote-at length) (string-ref text quote-at))))
+          (cond
+            [(not (and quote (or (char=? quote #\") (char=? quote #\')))) #f]
+            [else
+              (let ((close (string-index text quote (+ quote-at 1))))
+                (and close
+                  (cons (class-names-in-text
+                         (substring text (+ quote-at 1) close))
+                        (+ close 1))))]))])))
+
+;; The classes an HTML page names in a class or className attribute.  A plain
+;; scan finds `class' and reads its quoted value; unlike the library's regexp
+;; loop, it does not rescan the text from every match.
+(define (html-attribute-classes text)
+  (let loop ((from 0)
+             (out '()))
+    (let ((at (string-contains text "class" from)))
+      (cond
+        [(not at) (reverse out)]
+        [(and (> at 0) (char=? (string-ref text (- at 1)) #\:))
+         (loop (+ at 5) out)]
+        [else
+          (let ((value (class-attribute-value
+                        text (attribute-name-end text at))))
+            (if value
+              (loop (cdr value) (append (car value) out))
+              (loop (+ at 5) out)))]))))
+
+;; The classes a page's inline script names through classList calls and the
+;; strings in them.
+(define (script-classes text)
+  (let ((length (string-length text)))
+    (let loop ((from 0)
+               (out '()))
+      (let ((at (string-contains text "classList." from)))
+        (if at
+          (let* ((open (string-index text #\( at))
+                 (close (and open (let scan ((i (+ open 1)) (depth 1))
+                                    (cond
+                                      [(>= i length) #f]
+                                      [(char=? (string-ref text i) #\()
+                                       (scan (+ i 1) (+ depth 1))]
+                                      [(char=? (string-ref text i) #\))
+                                       (if (= depth 1) i (scan (+ i 1) (- depth 1)))]
+                                      [else (scan (+ i 1) depth)])))))
+            (if close
+              (loop (+ close 1)
+                    (append (quoted-class-words
+                             (substring text (+ open 1) close))
+                            out))
+              (loop (+ at 10) out)))
+          (reverse out))))))
+
+;; The classes the built pages carry, escaped the way CSS spells them.  The
+;; library reads whole files with `regexp-exec' offsets, which is quadratic on
+;; the long manual and release-notes pages; these plain scans find the same
+;; classes and finish in a second.
 (define (used-classes)
-  "The classes the built pages carry, escaped the way CSS spells them."
-  (parameterize ((scan-mode '(html js)))
-    (scan-used-classes artifact-directory)))
+  (delete-duplicates
+   (append-map
+    (lambda (path)
+      (if (any (lambda (suffix) (string-suffix? suffix path))
+               '(".html" ".htm" ".js" ".mjs" ".cjs" ".ts"))
+        (let ((text (call-with-input-file path get-string-all)))
+          (append (html-attribute-classes text)
+                  (script-classes text)))
+        '()))
+    (scan-files artifact-directory))))
 
 (define used
   (used-classes))

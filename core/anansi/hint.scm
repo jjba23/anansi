@@ -52,6 +52,7 @@
             hint-follow-script
             hint-clear-script
             parse-hints
+            parse-hint-frames
             make-heading
             heading?
             heading-level
@@ -195,6 +196,15 @@ page it is on, and only a link can be opened in a tab of its own."
 ;; removes the last one and never hints the label it drew a moment ago.
 (define %marker-attribute "data-anansi-hint")
 
+;; The class the label boxes carry: the `hint-label' face's class, so the sheet
+;; the collect script injects from that face reaches every box (ADR-094's
+;; update).
+(define %label-class "anansi-hint-label")
+
+;; The attribute the injected label sheet is marked with, so a clear removes it
+;; with the boxes it styled.
+(define %style-attribute "data-anansi-hint-style")
+
 ;; The selector the collect script reads: every element a keyboard user can act
 ;; on -- links, buttons, form controls, `summary' (which opens a `details'),
 ;; and the ARIA roles a scripted page uses instead of the native tags.
@@ -207,12 +217,10 @@ page it is on, and only a link can be opened in a tab of its own."
 ;; heading role.
 (define %heading-selector "h1,h2,h3,h4,h5,h6,[role=heading]")
 
-;; The prologue the two collect scripts share: an expression that opens a function,
-;; removes the boxes a previous run painted, and defines the four helpers a
-;; collection needs -- `visible' (an element is worth a hint when it has a box),
-;; `words' (the words it shows, cut to `%text-length'), `label' (the alphabet
-;; `hint-label' spells) and `paint' (the box drawn at the element's corner, above
-;; the page and never a pointer target, so the page keeps its own clicks).
+;; The prologue the heading collect script uses: an expression that opens a
+;; function, removes the boxes a previous run painted, and defines the helpers a
+;; heading collection needs -- `visible' (an element is worth a row when it has
+;; a box), `words' (the words it shows, cut to `%text-length') and `label'.
 (define (collect-prologue)
   (string-append
    "(function(){"
@@ -248,61 +256,173 @@ page it is on, and only a link can be opened in a tab of its own."
    "pointer-events:none;';"
    "document.documentElement.appendChild(box);};"))
 
-(define (hint-collect-script)
+;; One list of CSS selectors a caller or a mode supplied, refused by name unless
+;; it is a list of non-empty strings.  A selector is CSS, not JavaScript, so the
+;; script embeds each one as a JSON string.
+(define (check-selectors procedure name value)
+  (unless (and (list? value)
+            (every (lambda (selector)
+                     (and (string? selector)
+                       (not (string-null? (string-trim-both selector)))))
+                   value))
+    (refuse procedure "a hint ~a is a list of non-empty CSS selectors, not ~s"
+            name value))
+  value)
+
+;; The prologue the three hint scripts share: it opens a function, defines
+;; `documents' -- the page and every visible same-origin frame, plus the names of
+;; the cross-origin frames it could not read -- defines `clear' (which removes
+;; every box and injected sheet from all of them), injects the stylesheet CSS
+;; (rendered from the `hint-label' face) into a document, and defines the
+;; helpers a collection needs: `visible', `excluded' (a mode's selectors),
+;; `words', `label' and `paint' (a box at the element's corner, above the page
+;; and never a pointer target, so the page keeps its own clicks).
+(define* (hint-prologue css include exclude #:key (class %label-class))
+  (let ((selector (string-join (cons %hintable-selector include) ", "))
+        (style-selector (string-append "style[" %style-attribute "]")))
+    (string-append
+     "(function(){"
+     "const MARKER=" (js-string %marker-attribute) ";"
+     "const CLASS=" (js-string class) ";"
+     "const CSS=" (js-string css) ";"
+     "const SELECTOR=" (js-string selector) ";"
+     "const EXCLUDES=" (js-string (list->vector exclude)) ";"
+     "const visible=function(element){"
+     "const rect=element.getBoundingClientRect();"
+     "if(rect.width<1||rect.height<1){return false;}"
+     "const style=(element.ownerDocument.defaultView||window).getComputedStyle(element);"
+     "return style.visibility!=='hidden'&&style.display!=='none';};"
+     "const collectDocs=function(root,docs,blocked){"
+     "const frames=root.querySelectorAll('iframe');"
+     "for(let i=0;i<frames.length;i++){"
+     "const frame=frames[i];"
+     "if(!visible(frame)){continue;}"
+     "let doc=null;"
+     "try{doc=frame.contentDocument;}catch(error){doc=null;}"
+     "if(doc&&doc.documentElement){docs.push(doc);collectDocs(doc,docs,blocked);}"
+     "else{blocked.push(frame.getAttribute('src')||frame.getAttribute('name')||"
+     "('frame '+(blocked.length+1)));}"
+     "}};"
+     "const documents=function(){"
+     "const docs=[document];const blocked=[];"
+     "collectDocs(document,docs,blocked);"
+     "return {docs:docs,blocked:blocked};};"
+     "const clear=function(){"
+     "const roots=documents().docs;"
+     "for(let i=0;i<roots.length;i++){"
+     "const doc=roots[i];"
+     "doc.querySelectorAll('['+MARKER+']').forEach(function(box){box.remove();});"
+     "doc.querySelectorAll(" (js-string style-selector) ")"
+     ".forEach(function(sheet){sheet.remove();});"
+     "}"
+     "window.__anansiHints=[];};"
+     "const style=function(doc){"
+     "if(!CSS){return;}"
+     "let sheet=doc.querySelector(" (js-string style-selector) ");"
+     "if(!sheet){sheet=doc.createElement('style');"
+     "sheet.setAttribute(" (js-string %style-attribute) ",'');"
+     "(doc.head||doc.documentElement).appendChild(sheet);}"
+     "sheet.textContent=CSS;};"
+     "const excluded=function(element){"
+     "for(let i=0;i<EXCLUDES.length;i++){"
+     "try{if(element.closest(EXCLUDES[i])){return true;}}catch(error){}"
+     "}"
+     "return false;};"
+     "const words=function(element){"
+     "const raw=(element.innerText||element.value||element.placeholder||"
+     "element.getAttribute('aria-label')||element.getAttribute('title')||"
+     "element.getAttribute('alt')||'').replace(/\\s+/g,' ').trim();"
+     "return raw.length>" (number->string %text-length)
+     "?raw.slice(0," (number->string (- %text-length 1)) ")+'\\u2026':raw;};"
+     "const label=function(index){"
+     "const letters='abcdefghijklmnopqrstuvwxyz';"
+     "if(index<26){return letters[index];}"
+     "const rest=index-26;"
+     "return letters[Math.floor(rest/26)]+letters[rest%26];};"
+     "const paint=function(element,mark,doc){"
+     "const rect=element.getBoundingClientRect();"
+     "const box=doc.createElement('div');"
+     "box.setAttribute(MARKER,mark);"
+     "box.className=CLASS;"
+     "box.textContent=mark;"
+     "box.style.cssText='position:fixed;z-index:2147483647;left:'+"
+     "Math.max(0,rect.left)+'px;top:'+Math.max(0,rect.top)+'px;"
+     "pointer-events:none;';"
+     "doc.documentElement.appendChild(box);};")))
+
+(define* (hint-collect-script #:key (css "") (include '()) (exclude '())
+                              (class %label-class))
   "Return the JavaScript expression that labels the page's elements and lists them.
 
-The script removes the boxes a previous run painted, finds every visible element
-in the hinting selector -- links, buttons, form controls, @code{summary} and the
-ARIA @code{link} and @code{button} roles -- in document order, paints a label at
-its corner, keeps the elements in @code{window.__anansiHints} under their labels
-and answers a JSON array of @code{\"label\"}, @code{\"kind\"}, @code{\"text\"} and
-@code{\"url\"} objects.  A kind is @code{link}, @code{button} or @code{field}; a
-link's @code{url} is its absolute address and every other kind's is null.  The
-labels are the vocabulary `hint-label' spells, so the box a page draws and the row
-the prompt offers name the same element."
+The script removes the boxes and injected sheet a previous run painted, injects
+@var{css} (the stylesheet the `hint-label' face renders to) into each document
+it reads, and finds every visible element in the hinting selector -- links,
+buttons, form controls, @code{summary} and the ARIA @code{link} and
+@code{button} roles -- in document order across the page and every visible
+same-origin frame.  @var{class} is the CSS class each label box wears (the
+`hint-label' face's class).  @var{include} is a list of extra CSS selectors a
+mode added; an element that matches an @var{exclude} selector, or sits inside
+one, is skipped.  Each label is painted at its element's corner, the elements
+stay in @code{window.__anansiHints} under their labels, and the script answers
+a JSON object with a @code{\"hints\"} array of @code{\"label\"}, @code{\"kind\"},
+@code{\"text\"} and @code{\"url\"} objects and a @code{\"frames\"} array naming
+every cross-origin frame it could not read.  A kind is @code{link}, @code{button}
+or @code{field}; a link's @code{url} is its absolute address and every other
+kind's is null, and the labels are the vocabulary `hint-label' spells, so the box
+a page draws and the row the prompt offers name the same element."
+  (unless (string? css)
+    (refuse 'hint-collect-script "a hint stylesheet is a string, not ~s" css))
+  (unless (and (string? class) (not (string-null? (string-trim-both class))))
+    (refuse 'hint-collect-script "a hint label class is a non-empty string, not ~s"
+            class))
+  (check-selectors 'hint-collect-script "include" include)
+  (check-selectors 'hint-collect-script "exclude" exclude)
   (string-append
-   (collect-prologue)
-   "const elements=Array.prototype.slice.call("
-   "document.querySelectorAll(" (js-string %hintable-selector) "));"
+   (hint-prologue css include exclude #:class class)
+   "clear();"
+   "const roots=documents();"
+   "for(let d=0;d<roots.docs.length;d++){style(roots.docs[d]);}"
    "const store=[];"
    "window.__anansiHints=store;"
    "const found=[];"
-   "for(let index=0;index<elements.length&&store.length<"
-   (number->string %label-count) ";index++){"
+   "collect: for(let d=0;d<roots.docs.length;d++){"
+   "const doc=roots.docs[d];"
+   "const elements=Array.prototype.slice.call(doc.querySelectorAll(SELECTOR));"
+   "for(let index=0;index<elements.length;index++){"
+   "if(store.length>=" (number->string %label-count) "){break collect;}"
    "const element=elements[index];"
-   "if(!visible(element)){continue;}"
+   "if(!visible(element)||excluded(element)){continue;}"
    "const name=element.tagName.toLowerCase();"
    "const role=(element.getAttribute('role')||'').toLowerCase();"
    "const kind=(name==='a'||role==='link')?'link':"
    "((name==='input'||name==='select'||name==='textarea')?'field':'button');"
    "const mark=label(store.length);"
    "store.push({element:element,label:mark});"
-   "paint(element,mark);"
+   "paint(element,mark,doc);"
    "found.push({label:mark,kind:kind,text:words(element),"
-   "url:(kind==='link'&&element.href)?String(element.href):null});}"
-   "return JSON.stringify(found);})()"))
+   "url:(kind==='link'&&element.href)?String(element.href):null});"
+   "}}"
+   "return JSON.stringify({hints:found,frames:roots.blocked});})()"))
 
 (define (hint-follow-script label)
   "Return the JavaScript expression that acts on the element LABEL names.
 
 The script looks the element up in the store the collect script filled, removes
-every label box and clicks the element, which activates a link, presses a button
-or focuses a field the way a pointer would.  It answers @code{followed} when the
-element was there and @code{stale} when it was not: a page that changed since the
-labels were painted cannot be acted on by a label that no longer names anything."
+every label box and injected sheet from the page and its same-origin frames, and
+clicks the element, which activates a link, presses a button or focuses a field
+the way a pointer would.  It answers @code{followed} when the element was there
+and @code{stale} when it was not: a page that changed since the labels were
+painted cannot be acted on by a label that no longer names anything."
   (unless (and (string? label) (> (string-length label) 0))
     (refuse 'hint-follow-script
             "a hint's label is a non-empty string, not ~s"
             label))
   (string-append
-   "(function(){"
+   (hint-prologue "" '() '())
    "const label=" (js-string label) ";"
-   "const clear=function(){"
-   "document.querySelectorAll(" (js-string (string-append "[" %marker-attribute "]"))
-   ").forEach(function(box){box.remove();});};"
    "const store=window.__anansiHints||[];"
    "const entry=store.filter(function(item){return item.label===label;})[0];"
-   "clear();window.__anansiHints=[];"
+   "clear();"
    "if(!entry||!entry.element||!entry.element.isConnected){return 'stale';}"
    "entry.element.click();"
    "return 'followed';})()"))
@@ -310,13 +430,13 @@ labels were painted cannot be acted on by a label that no longer names anything.
 (define (hint-clear-script)
   "Return the JavaScript expression that removes every hint label the page drew.
 
-It answers @code{cleared} whatever the page held, so a prompt that closes on a
-page that navigated away in the meantime is not an error."
+It removes the boxes and the injected label sheet from the page and its
+same-origin frames, and answers @code{cleared} whatever the page held, so a
+prompt that closes on a page that navigated away in the meantime is not an
+error."
   (string-append
-   "(function(){"
-   "document.querySelectorAll(" (js-string (string-append "[" %marker-attribute "]"))
-   ").forEach(function(box){box.remove();});"
-   "window.__anansiHints=[];"
+   (hint-prologue "" '() '())
+   "clear();"
    "return 'cleared';})()"))
 
 ;; ====== Reading the answer ======
@@ -330,23 +450,35 @@ page that navigated away in the meantime is not an error."
             label name value))
   value)
 
-(define (parse-hints text)
-  "Return the hints in TEXT, the JSON array `hint-collect-script' answers.
+;; The root of a hint collection: an array (the bare form a page may answer)
+;; or an object whose `hints' key holds one and whose `frames' key names the
+;; cross-origin frames the script could not read.  Anything else is refused by
+;; name.
+(define (hint-entries procedure text datum)
+  (cond
+    [(vector? datum) datum]
+    [(and (list? datum) (vector? (assoc-ref datum "hints")))
+     (assoc-ref datum "hints")]
+    [else
+      (refuse procedure
+              "the page's hint collection is not a JSON array: ~s"
+              text)]))
 
-An empty array is the answer for a page with nothing to hint and is returned as
-@code{'()}.  Anything else -- a value that is not a JSON array, an entry that is
-not an object, a missing label or kind, a kind the core has no word for -- is
-refused by name, because a page cannot be trusted to answer the question that was
-asked and a half-read hint would draw a row that acts on nothing."
+(define (parse-hints text)
+  "Return the hints in TEXT, the JSON `hint-collect-script' answers.
+
+An empty array (or an answer with an empty @code{\"hints\"} array) is a page
+with nothing to hint and is returned as @code{'()}.  Anything else -- a value
+that is not a JSON array or hint object, an entry that is not an object, a
+missing label or kind, a kind the core has no word for -- is refused by name,
+because a page cannot be trusted to answer the question that was asked and a
+half-read hint would draw a row that acts on nothing."
   (unless (string? text)
     (refuse 'parse-hints "a hint collection is a JSON string, not ~s" text))
-  (let ((datum (catch #t
-                      (lambda () (json->scm (open-input-string text)))
-                      (lambda arguments #f))))
-    (unless (vector? datum)
-      (refuse 'parse-hints
-              "the page's hint collection is not a JSON array: ~s"
-              text))
+  (let* ((datum (catch #t
+                       (lambda () (json->scm (open-input-string text)))
+                       (lambda arguments #f)))
+         (entries (hint-entries 'parse-hints text datum)))
     (map (lambda (entry)
            (unless (list? entry)
              (refuse 'parse-hints "a hint entry is a JSON object, not ~s" entry))
@@ -368,7 +500,40 @@ asked and a half-read hint would draw a row that acts on nothing."
                           (if (string? shown) shown ""))
                         #:url (let ((address (hint-field 'parse-hints label "url" url)))
                                 (if (string? address) address #f)))))
-         (vector->list datum))))
+         (vector->list entries))))
+
+(define (parse-hint-frames text)
+  "Return the cross-origin frame names in TEXT, the JSON `hint-collect-script' answers.
+
+Each name is the frame's @code{src}, its @code{name} or a numbered fallback,
+so the echo area can say which frame was skipped rather than leaving it out
+silently.  A bare JSON array -- a page with no frame report -- or an answer with
+no @code{\"frames\"} key is @code{'()}; a frames value that is not an array or a
+name that is not a non-empty string is refused by name."
+  (unless (string? text)
+    (refuse 'parse-hint-frames "a hint collection is a JSON string, not ~s" text))
+  (let ((datum (catch #t
+                      (lambda () (json->scm (open-input-string text)))
+                      (lambda arguments #f))))
+    (cond
+      [(vector? datum) '()]
+      [(list? datum)
+       (let ((frames (assoc-ref datum "frames")))
+         (cond
+           [(or (not frames) (eq? frames 'null)) '()]
+           [(vector? frames)
+            (map (lambda (name)
+                   (unless (and (string? name) (> (string-length name) 0))
+                     (refuse 'parse-hint-frames
+                             "a hint frame name is a non-empty string, not ~s" name))
+                   name)
+                 (vector->list frames))]
+           [else
+             (refuse 'parse-hint-frames
+                     "the page's hint frames are not a JSON array: ~s" text)]))]
+      [else
+        (refuse 'parse-hint-frames
+                "the page's hint collection is not a JSON object: ~s" text)])))
 
 ;; ====== Headings ======
 

@@ -1,3 +1,20 @@
+anansi (1.1.30-1) unstable; urgency=medium
+
+  * The website renders into website/dist and is published to GitHub Pages by
+    .github/workflows/site.yml; website/site.scm and website/prune.scm are
+    fixed so maak site completes cleanly.
+  * Element hints wear the hint-label face, render through face-css, work in
+    same-origin frames, refuse stale elements, and take per-mode #:hints
+    include/exclude selectors.
+  * maak debian-package and maak void-package build and check the distribution
+    recipes, release-check reads their versions, and the packaging CI job runs
+    them.
+  * maak build-chromium and the CEF tasks pass the NSS, NSPR, CUPS and udev
+    library directories from pkg-config through LIBRARY_PATH and
+    LD_LIBRARY_PATH; manifest.scm and the Nix dev shell carry those libraries.
+
+ -- Josep Bigorra <jjbigorra@gmail.com>  Tue, 29 Dec 2026 12:00:00 +0100
+
 anansi (1.1.29-1) unstable; urgency=medium
 
   * Documentation release, with no change to the browser.

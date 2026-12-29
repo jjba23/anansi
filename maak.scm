@@ -17,6 +17,8 @@
 ;;   maak unit      the gate's fifth step on its own
 ;;   maak guix-package  build guix.scm and smoke the installed launcher (M8-01)
 ;;   maak nix-package   build default.nix through the flake and smoke it (M8-01)
+;;   maak debian-package  build packaging/debian/anansi and smoke the .deb (M8-07)
+;;   maak void-package    build packaging/void/anansi through xbps-src and check it (M8-07)
 ;;   maak install       build a release and install it into a prefix, no Guix/Nix
 ;;   maak install-smoke install target/debug into a temporary prefix and smoke it
 ;;   maak demo      the pipeline, run once end to end with the scripted double
@@ -72,7 +74,7 @@
   #:declarative? #t
   #:export (api-docs bakeoff bench bench-memory bench-webkit bench-webkit-native browse budget budget-seed build
            build-all-engines build-chromium build-servo build-webkit cef
-           cef-fetch cef-stop ci conformance conformance-chromium conformance-webkit demo docs
+           cef-fetch cef-stop ci conformance conformance-chromium conformance-webkit debian-package demo docs
            docs-consistency emacs
            doc-gifs film fmt fmt-check gif guix-package install install-smoke lint
            nix-package packaged-conformance reshot
@@ -80,7 +82,8 @@
            release-dry-run release-publish servo servo-probe site site-serve
            soak tiers
            toolchain tor-exit siblings siblings-fetch siblings-test unit video
-           webkit webkit-probe window)
+           void-package webkit webkit-probe window)
+  #:use-module (ice-9 ftw)
   #:use-module (ice-9 popen)
   #:use-module (ice-9 rdelim)
   #:use-module (ice-9 textual-ports)
@@ -427,34 +430,53 @@ question about a directory the shell globs."
              (string-trim-both line))))
     (lambda arguments #f)))
 
-(define (guile-can-load-uuid? program)
-  "True when PROGRAM can load the @code{(uuid generate)} module."
+(define (guile-can-load-uuid? program . load-paths)
+  "True when PROGRAM can load @code{(uuid generate)} with LOAD-PATHS."
   (let ((null (open-file "/dev/null" "w")))
     (dynamic-wind
       (lambda () #t)
       (lambda ()
         (catch #t
                (lambda ()
-                 (let ((status (parameterize ((current-output-port null)
-                                              (current-error-port null))
-                                 (system* program "-c" "(use-modules (uuid generate))"))))
+                 (let* ((load-args
+                         (apply append
+                                (map (lambda (path) (list "-L" path))
+                                     load-paths)))
+                        (args (append load-args
+                                      (list "-c" "(use-modules (uuid generate))")))
+                        (status (parameterize ((current-output-port null)
+                                               (current-error-port null))
+                                  (apply system* program args))))
                    (and (status:exit-val status)
                         (zero? (status:exit-val status)))))
                (lambda arguments #f)))
       (lambda () (close-port null)))))
 
+(define (site-uuid-checkout)
+  "A guile-uuid checkout named by @env{ANANSI_GUILE_UUID}, or a sibling one."
+  (or (getenv "ANANSI_GUILE_UUID")
+      (let ((sibling "../guile-uuid"))
+        (and (file-exists? (string-append sibling "/uuid/generate.scm"))
+             sibling))))
+
 (define (guile-uuid-load-path program)
   "A `-L' path that makes @code{(uuid generate)} loadable, or #f.
 
 hygguile mints the ids its components carry with guile-uuid, which its own
-manifest and package provide and a bare interpreter does not.  A machine whose
-Guix store has built the framework already holds it, so rather than refusing a
-site build over a library the tree's own environment would have, the store's
-copy is added to the load path and named in the log."
+manifest and package provide and a bare interpreter does not.  A checkout named
+by @env{ANANSI_GUILE_UUID} (or a sibling `../guile-uuid') is asked first, so a
+non-Guix machine can supply the library; a machine whose Guix store has built
+the framework already holds it, so the store's copy is added to the load path as
+the last fallback and named in the log."
   (if (guile-can-load-uuid? program)
       #f
-      (shell-first-line
-       "ls -d /gnu/store/*guile-uuid-*/share/guile/site/3.0 2>/dev/null | head -n 1")))
+      (let ((checkout (site-uuid-checkout)))
+        (or (and checkout
+                 (file-exists? (string-append checkout "/uuid/generate.scm"))
+                 (guile-can-load-uuid? program checkout)
+                 checkout)
+            (shell-first-line
+             "ls -d /gnu/store/*guile-uuid-*/share/guile/site/3.0 2>/dev/null | head -n 1")))))
 
 (define (site)
   "Render the project's website into `website/dist'.
@@ -485,7 +507,7 @@ no hygguile or no olive-css checkout prints a named skip and succeeds."
       (else
        (let ((uuid (guile-uuid-load-path "guile")))
          (when uuid
-           (log-info "anansi site: guile-uuid from the store: ~a~%" uuid))
+           (log-info "anansi site: guile-uuid load path: ~a~%" uuid))
          (run (append (list "guile")
                       (if uuid (list "-L" uuid) '())
                       (list "-L" (string-append hygguile "/src")
@@ -623,6 +645,79 @@ tests are the Linux tier's and start Linux processes."
 ;; from crates.io (a large dependency graph, fetched on first build) and is
 ;; experimental and never a release gate (ADR-082).
 
+;; `libcef.so` names NSS, NSPR, CUPS and udev among its DT_NEEDED entries, and
+;; GNU ld has to resolve those symbols while linking the adapter.  A
+;; distribution keeps the libraries in the linker's default search path; a Guix
+;; or Nix shell keeps them under store prefixes, and nss puts its libraries in
+;; `lib/nss' rather than `lib'.  Ask pkg-config where those packages keep their
+;; libraries -- the same question a C library's build script would ask -- and
+;; hand the answer to GCC through LIBRARY_PATH and to the loader through
+;; LD_LIBRARY_PATH.  Without this, linking depends on the host's paths, which is
+;; what issue #52 reported.
+(define %cef-link-pc-modules
+  '("nspr" "nss" "cups" "libudev"))
+
+(define (cef-link-dirs)
+  "Return the library directories pkg-config names for CEF's runtime libraries.
+
+The list is empty when pkg-config is absent or cannot find the modules: a
+machine whose linker already searches its system library directories needs no
+extra `-L', and guessing a store path here would be a second pin to rot."
+  (catch #t
+    (lambda ()
+      (when (program-on-path? "pkg-config")
+        (let* ((command (string-append "pkg-config --libs-only-L "
+                                       (string-join %cef-link-pc-modules " ")
+                                       " 2>/dev/null"))
+               (port (open-input-pipe command))
+               (text (read-string port)))
+          (close-pipe port)
+          (delq #f (map (lambda (word)
+                          (and (string-prefix? "-L" word)
+                               (< 2 (string-length word))
+                               (substring word 2)))
+                        (string-tokenize text))))))
+    (lambda _ '())))
+
+(define (cef-library-path)
+  "Return LIBRARY_PATH with CEF's runtime directories in front, or #f."
+  (let ((dirs (cef-link-dirs)))
+    (and (pair? dirs)
+         (let ((inherited (getenv "LIBRARY_PATH")))
+           (string-join (append dirs
+                                (if (and inherited
+                                         (not (string-null? inherited)))
+                                    (string-split inherited #\:)
+                                    '()))
+                        ":")))))
+
+(define (cef-ld-library-path)
+  "Return LD_LIBRARY_PATH with `target/debug' and CEF's runtime directories.
+
+`target/debug' stays first because the CEF probe loads the adapter and libcef
+copied beside it; the runtime directories follow so a cached distribution with
+no RUNPATH of its own still finds NSS, NSPR, CUPS and udev."
+  (let* ((target (string-append (getcwd) "/target/debug"))
+         (inherited (getenv "LD_LIBRARY_PATH"))
+         (paths (append (list target)
+                        (cef-link-dirs)
+                        (if (and inherited
+                                 (not (string-null? inherited)))
+                            (string-split inherited #\:)
+                            '()))))
+    (string-join paths ":")))
+
+(define (cef-build-env root)
+  "Return the environment cargo needs to link the CEF adapter at ROOT.
+
+CEF_PATH points `cef-dll-sys' at the distribution; LIBRARY_PATH adds the
+runtime libraries' directories when pkg-config found them."
+  (let ((library-path (cef-library-path)))
+    (append (list (string-append "CEF_PATH=" root))
+            (if library-path
+                (list (string-append "LIBRARY_PATH=" library-path))
+                '()))))
+
 (define (build-chromium)
   "Build the workspace with only the Chromium (CEF) engine compiled in.
 
@@ -637,7 +732,7 @@ cargo starts: a missing distribution is a sentence, not a build log."
                   #:hint "Set ANANSI_CEF to the cache root the bindings find their pinned distribution in (ADR-041), or run `maak cef-fetch' to fill the standard cache."))
     (run (list "cargo" "build" "--locked" "--workspace"
                "--features" "anansi-host/chromium")
-         #:env (list (string-append "CEF_PATH=" root))
+         #:env (cef-build-env root)
          #:verbose? #t)))
 
 (define (build-webkit)
@@ -678,7 +773,7 @@ names the first two before cargo starts."
     (require-webkit! "maak build-all-engines")
     (run (list "cargo" "build" "--locked" "--workspace"
                "--features" "anansi-host/all-engines")
-         #:env (list (string-append "CEF_PATH=" root))
+         #:env (cef-build-env root)
          #:verbose? #t)))
 
 ;; ====== The Veritas bound (issue #33) ======
@@ -1128,10 +1223,10 @@ than a developer's cache (M8-06, ADR-088)."
                        (list "cargo" "test" "--locked" "--features" "cef-runtime"
                              "--test" "conformance" "-p" "anansi-engine-chromium-cef"
                              "--" "--nocapture"))
-               #:env (list (string-append "ANANSI_CEF=" root)
-                           (string-append "CEF_PATH=" root)
-                           (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
-                           (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/conformance"))
+               #:env (append (cef-build-env root)
+                             (list (string-append "ANANSI_CEF=" root)
+                                   (string-append "LD_LIBRARY_PATH=" (cef-ld-library-path))
+                                   (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/conformance")))
                #:verbose? #t)
           ;; The popup path is not a scenario in the engine suite: it needs the
           ;; host's event translation and the core's tab policy, so it is one
@@ -1142,17 +1237,17 @@ than a developer's cache (M8-06, ADR-088)."
           ;; the tree that no gate compiled with warnings denied.
           (run (list "cargo" "clippy" "--locked" "--features" "cef-runtime"
                      "--test" "cef-popup" "-p" "anansi-host" "--" "-D" "warnings")
-               #:env (list (string-append "CEF_PATH=" root)
-                           (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug"))
+               #:env (append (cef-build-env root)
+                             (list (string-append "LD_LIBRARY_PATH=" (cef-ld-library-path))))
                #:verbose? #t)
           (run (append (conformance-display)
                        (list "cargo" "test" "--locked" "--features" "cef-runtime"
                              "--test" "cef-popup" "-p" "anansi-host"))
-               #:env (list (string-append "ANANSI_CEF=" root)
-                           (string-append "CEF_PATH=" root)
-                           (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
-                           (string-append "ANANSI_GUILE=" (core-interpreter))
-                           (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/cef-popup/cache"))
+               #:env (append (cef-build-env root)
+                             (list (string-append "ANANSI_CEF=" root)
+                                   (string-append "LD_LIBRARY_PATH=" (cef-ld-library-path))
+                                   (string-append "ANANSI_GUILE=" (core-interpreter))
+                                   (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/cef-popup/cache")))
                #:verbose? #t)
           ;; M6-01c: the permission path through the whole process tree.  A page
           ;; asks for geolocation; Chromium's permission handler sends it to the
@@ -1160,17 +1255,17 @@ than a developer's cache (M8-06, ADR-088)."
           ;; prompt.
           (run (list "cargo" "clippy" "--locked" "--features" "cef-runtime"
                      "--test" "cef-permission" "-p" "anansi-host" "--" "-D" "warnings")
-               #:env (list (string-append "CEF_PATH=" root)
-                           (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug"))
+               #:env (append (cef-build-env root)
+                             (list (string-append "LD_LIBRARY_PATH=" (cef-ld-library-path))))
                #:verbose? #t)
           (run (append (conformance-display)
                        (list "cargo" "test" "--locked" "--features" "cef-runtime"
                              "--test" "cef-permission" "-p" "anansi-host"))
-               #:env (list (string-append "ANANSI_CEF=" root)
-                           (string-append "CEF_PATH=" root)
-                           (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
-                           (string-append "ANANSI_GUILE=" (core-interpreter))
-                           (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/cef-permission/cache"))
+               #:env (append (cef-build-env root)
+                             (list (string-append "ANANSI_CEF=" root)
+                                   (string-append "LD_LIBRARY_PATH=" (cef-ld-library-path))
+                                   (string-append "ANANSI_GUILE=" (core-interpreter))
+                                   (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/cef-permission/cache")))
                #:verbose? #t)
           ;; M6-01: proxy, block, storage, download, cancel, print and screenshot
           ;; checks in a real browser, with local listeners the test owns, so the
@@ -1179,10 +1274,10 @@ than a developer's cache (M8-06, ADR-088)."
                        (list "cargo" "test" "--locked" "--features" "cef-runtime"
                              "--test" "m6_01" "-p" "anansi-engine-chromium-cef"
                              "--" "--nocapture"))
-               #:env (list (string-append "ANANSI_CEF=" root)
-                           (string-append "CEF_PATH=" root)
-                           (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
-                           (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/m6_01"))
+               #:env (append (cef-build-env root)
+                             (list (string-append "ANANSI_CEF=" root)
+                                   (string-append "LD_LIBRARY_PATH=" (cef-ld-library-path))
+                                   (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/m6_01")))
                #:verbose? #t)
           ;; M7-03 (#10): the page's accessibility tree is Chromium's own, and
           ;; `Engine::accessibility_tree` answers with its heading, link and
@@ -1191,10 +1286,10 @@ than a developer's cache (M8-06, ADR-088)."
                        (list "cargo" "test" "--locked" "--features" "cef-runtime"
                              "--test" "m7_03" "-p" "anansi-engine-chromium-cef"
                              "--" "--nocapture"))
-               #:env (list (string-append "ANANSI_CEF=" root)
-                           (string-append "CEF_PATH=" root)
-                           (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
-                           (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/m7_03"))
+               #:env (append (cef-build-env root)
+                             (list (string-append "ANANSI_CEF=" root)
+                                   (string-append "LD_LIBRARY_PATH=" (cef-ld-library-path))
+                                   (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/m7_03")))
                #:verbose? #t)
           ;; The same two writers through the host: `view.command save-page` must
           ;; reach the adapter, not only the adapter's own test.
@@ -1202,24 +1297,24 @@ than a developer's cache (M8-06, ADR-088)."
                        (list "cargo" "test" "--locked" "--features" "cef-runtime"
                              "--test" "cef_capture" "-p" "anansi-host"
                              "--" "--nocapture"))
-               #:env (list (string-append "ANANSI_CEF=" root)
-                           (string-append "CEF_PATH=" root)
-                           (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
-                           (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/cef_capture"))
+               #:env (append (cef-build-env root)
+                             (list (string-append "ANANSI_CEF=" root)
+                                   (string-append "LD_LIBRARY_PATH=" (cef-ld-library-path))
+                                   (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/cef_capture")))
                #:verbose? #t)
           ;; The packaged `find.js' in a real page: the host's own script file,
           ;; evaluated by the browser the suite just drove.
           (run (append (conformance-display)
                        (list "cargo" "test" "--locked" "--features" "cef-runtime"
                              "--test" "cef_content" "-p" "anansi-host" "--" "--nocapture"))
-               #:env (list (string-append "ANANSI_CEF=" root)
-                           (string-append "CEF_PATH=" root)
-                           (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
-                           ;; The reader's rules come from the core, so this
-                           ;; check runs an interpreter; name the one that can
-                           ;; load `(json)', as the popup check already does.
-                           (string-append "ANANSI_GUILE=" (core-interpreter))
-                           (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/cef_content"))
+               #:env (append (cef-build-env root)
+                             (list (string-append "ANANSI_CEF=" root)
+                                   (string-append "LD_LIBRARY_PATH=" (cef-ld-library-path))
+                                   ;; The reader's rules come from the core, so this
+                                   ;; check runs an interpreter; name the one that can
+                                   ;; load `(json)', as the popup check already does.
+                                   (string-append "ANANSI_GUILE=" (core-interpreter))
+                                   (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/cef_content")))
                #:verbose? #t))))
 
 ;; M8-06 (#43, ADR-088): the pinned CEF runtime became a package -- `cef.scm' for
@@ -1686,7 +1781,7 @@ pipeline seen from outside it."
                        #:hint "Set ANANSI_CEF to the cache root the bindings find their pinned distribution in (ADR-041), or run `maak cef-fetch` to fill the standard cache."))
          (run (list "cargo" "build" "--locked" "--features" "anansi-host/cef-runtime"
                     "--bins" "-p" "anansi-host" "-p" "anansi-chrome")
-              #:env (list (string-append "CEF_PATH=" root))
+              #:env (cef-build-env root)
               #:verbose? #t)
          (log-info "visiting ~a in Chromium" url)
          (run (list "target/debug/anansi")
@@ -1695,7 +1790,7 @@ pipeline seen from outside it."
                           "ANANSI_ENGINE=chromium"
                           (string-append "ANANSI_OPEN_URL=" url)
                           (string-append "CEF_PATH=" root)
-                          (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
+                          (string-append "LD_LIBRARY_PATH=" (cef-ld-library-path))
                           (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/browse/cache")
                           (string-append "ANANSI_RUNTIME_DIR=" (browse-runtime-dir)))
               #:verbose? #t))]
@@ -1710,7 +1805,7 @@ pipeline seen from outside it."
                         (string-append "ANANSI_CORE_DIR=" (getcwd) "/core")
                         "ANANSI_ENGINE=webkit"
                         (string-append "ANANSI_OPEN_URL=" url)
-                        (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
+                        (string-append "LD_LIBRARY_PATH=" (cef-ld-library-path))
                         (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/browse/cache")
                         (string-append "ANANSI_RUNTIME_DIR=" (browse-runtime-dir)))
             #:verbose? #t)]
@@ -1774,7 +1869,7 @@ the host starts it as a sibling and refuses the session when it is missing."
                        #:hint "Set ANANSI_CEF to the cache root the bindings find their pinned distribution in (ADR-041), run `maak cef-fetch` to fill the standard cache, or run `ANANSI_WINDOW=1 maak demo' for the scripted double."))
          (run (list "cargo" "build" "--locked" "--features" "anansi-host/cef-runtime"
                     "--bins" "-p" "anansi-host" "-p" "anansi-chrome")
-              #:env (list (string-append "CEF_PATH=" root))
+              #:env (cef-build-env root)
               #:verbose? #t)
          (log-info "opening the window on ~a in Chromium" url)
          (run (list "target/debug/anansi")
@@ -1784,7 +1879,7 @@ the host starts it as a sibling and refuses the session when it is missing."
                           "ANANSI_WINDOW=1"
                           (string-append "ANANSI_OPEN_URL=" url)
                           (string-append "CEF_PATH=" root)
-                          (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
+                          (string-append "LD_LIBRARY_PATH=" (cef-ld-library-path))
                           (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/window/cache")
                           (string-append "ANANSI_RUNTIME_DIR=" (window-runtime-dir)))
               #:verbose? #t))]
@@ -1800,7 +1895,7 @@ the host starts it as a sibling and refuses the session when it is missing."
                         "ANANSI_ENGINE=webkit"
                         "ANANSI_WINDOW=1"
                         (string-append "ANANSI_OPEN_URL=" url)
-                        (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
+                        (string-append "LD_LIBRARY_PATH=" (cef-ld-library-path))
                         (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/window/cache")
                         (string-append "ANANSI_RUNTIME_DIR=" (window-runtime-dir)))
             #:verbose? #t)]
@@ -1818,7 +1913,7 @@ the host starts it as a sibling and refuses the session when it is missing."
                         "ANANSI_ENGINE=servo"
                         "ANANSI_WINDOW=1"
                         (string-append "ANANSI_OPEN_URL=" url)
-                        (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
+                        (string-append "LD_LIBRARY_PATH=" (cef-ld-library-path))
                         (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/window/cache")
                         (string-append "ANANSI_RUNTIME_DIR=" (window-runtime-dir)))
             #:verbose? #t)])))
@@ -2098,7 +2193,7 @@ and resume events, and the idle policy without one."
         (begin
           (run (list "cargo" "build" "--locked" "--features" "anansi-host/cef-runtime"
                      "--bins" "--examples" "-p" "anansi-host")
-               #:env (list (string-append "CEF_PATH=" root))
+               #:env (cef-build-env root)
                #:verbose? #t)
           (run (list "target/debug/examples/memory")
                #:env (cef-run-env root)
@@ -2107,7 +2202,7 @@ and resume events, and the idle policy without one."
 (define (build-cef-probe root)
   (run (list "cargo" "build" "--locked" "--features" "cef-runtime"
              "--bin" "cef-probe" "-p" "anansi-engine-chromium-cef")
-       #:env (list (string-append "CEF_PATH=" root))
+       #:env (cef-build-env root)
        #:verbose? #t))
 
 (define (soak)
@@ -2133,17 +2228,17 @@ report, and it needs a browser; the verdict's arithmetic is unit-tested in
         (begin
           (run (list "cargo" "build" "--locked" "--features" "anansi-host/cef-runtime"
                      "--bins" "--examples" "-p" "anansi-host")
-               #:env (list (string-append "CEF_PATH=" root))
+               #:env (cef-build-env root)
                #:verbose? #t)
           (run (list "target/debug/examples/soak")
                #:env (cef-run-env root)
                #:verbose? #t)))))
 
 (define (cef-run-env root)
-  (list (string-append "ANANSI_CEF=" root)
-        (string-append "CEF_PATH=" root)
-        (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
-        (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/cef")))
+  (append (cef-build-env root)
+          (list (string-append "ANANSI_CEF=" root)
+                (string-append "LD_LIBRARY_PATH=" (cef-ld-library-path))
+                (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/cef"))))
 
 (define (cef)
   "Run the real Chromium adapter against a real browser, through the engine contract.
@@ -2184,14 +2279,14 @@ with a named reason, because a browser that is not there is not a passing test."
           ;; line.  This is M0-06's *done when* minus video.
           (run (list "cargo" "build" "--locked" "--features" "cef-runtime"
                      "--bins" "-p" "anansi-host")
-               #:env (list (string-append "CEF_PATH=" root))
+               #:env (cef-build-env root)
                #:verbose? #t)
           (run (list "target/debug/anansi")
                #:env (list (string-append "ANANSI_GUILE=" (core-interpreter))
                            "ANANSI_CORE_DIR=core"
                            "ANANSI_ENGINE=chromium"
                            (string-append "CEF_PATH=" root)
-                           (string-append "LD_LIBRARY_PATH=" (getcwd) "/target/debug")
+                           (string-append "LD_LIBRARY_PATH=" (cef-ld-library-path))
                            (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/cef")
                            (string-append "ANANSI_RUNTIME_DIR=" (getcwd) "/reports/cef/runtime")
                            (string-append "ANANSI_OPEN_URL=" %cef-demo-url))
@@ -2280,7 +2375,7 @@ it again."
     (log-info "fetching the pinned CEF distribution into ~a" root)
     (run (list "cargo" "build" "--locked" "--features" "cef-runtime"
                "--lib" "-p" "anansi-engine-chromium-cef")
-         #:env (list (string-append "CEF_PATH=" root))
+         #:env (cef-build-env root)
          #:verbose? #t)
     (unless (cef-distribution? root)
       (task-error "the CEF build finished without leaving a distribution under the cache root"
@@ -2317,8 +2412,9 @@ unit tests."
 ;; a maintainer runs the step they mean and nothing pushes by accident.
 ;;
 ;;   maak release-check     the version copies agree (Cargo.toml, the core,
-;;                           guix.scm, default.nix, the notes) and a tag points
-;;                           where it should
+;;                           guix.scm, default.nix, the Debian changelog, the
+;;                           Void template, the notes) and a tag points where it
+;;                           should
 ;;   maak release-dry-run   write the artifacts twice and require identical bytes
 ;;   maak release           check, dry-run, and create the annotated tag and notes
 ;;   maak release-publish   push the trunk and the tag and create the GitHub release
@@ -2340,8 +2436,9 @@ unit tests."
 
 The copies are @code{Cargo.toml}'s @code{[workspace.package]} version, the core's
 @code{anansi-version}, @code{guix.scm}'s and @code{default.nix}'s package
-versions and the release-notes entry; a tag for the version, when it exists, must
-point at @code{HEAD}.  A mismatch names the file and both values."
+versions, the Debian changelog's upstream version, the Void template's
+@code{version=} line and the release-notes entry; a tag for the version, when it
+exists, must point at @code{HEAD}.  A mismatch names the file and both values."
   (release-step "check"))
 
 (define (release-dry-run)
@@ -2425,20 +2522,24 @@ this reads all of it, which is what a JSON report is."
     (close-pipe port)
     text))
 
-(define (chromium-available? engines-json)
-  "Return #t when an @code{anansi --engines} report says chromium is available.
+(define (engine-available? engines-json name)
+  "Return #t when an @code{anansi --engines} report says NAME is available.
 
 The report is a JSON list of one object per engine, each with @code{name},
-@code{available} and a @code{reason}; the question is whether the chromium entry
+@code{available} and a @code{reason}; the question is whether NAME's entry
 answers @code{true}.  It is read as text rather than as JSON because the answer
 this task wants is one field of one object, and a report that cannot be parsed
-is a report that does not say chromium is available."
-  (let ((marker (string-contains engines-json "\"name\": \"chromium\"")))
+is a report that does not say the engine is available."
+  (let ((marker (string-contains engines-json (format #f "\"name\": \"~a\"" name))))
     (and marker
          (let ((entry (substring engines-json marker
                                  (min (string-length engines-json)
                                       (+ marker 400)))))
            (and (string-contains entry "\"available\": true") #t)))))
+
+(define (chromium-available? engines-json)
+  "Return #t when an @code{anansi --engines} report says chromium is available."
+  (engine-available? engines-json "chromium"))
 
 (define (package-smoke package out)
   "Check that the installed PACKAGE at OUT answers as this tree declares.
@@ -2558,6 +2659,343 @@ A machine without @code{nix} gets a named skip."
           (log-info "nix package: ~a" out)
           (package-smoke "the Nix package" out)))))
 
+;; ====== Distribution packages (M8-07, #44) ======
+;;
+;; `packaging/debian/anansi/debian' and `packaging/void/anansi/template' are the
+;; distribution recipes.  Both build the WebKitGTK engine (a system library) and
+;; install the same layout through `scripts/install.scm --destdir', without the
+;; pinned CEF runtime the Guix and Nix recipes carry.  `maak debian-package'
+;; builds the .deb and smokes the tree extracted from it; `maak void-package'
+;; builds the template through an xbps-src checkout and checks the package's
+;; version.  Each prints a named skip when its tool is absent, so `maak ci' and
+;; the packaging CI job stay green on a machine that carries neither tool.
+
+;; The layout both distribution recipes install through scripts/install.scm.
+;; The paths are relative to the package prefix (`/usr' in both recipes) and a
+;; missing one is a package that would fail on a clean machine.
+(define %distribution-layout
+  '("bin/anansi" "bin/anansi.real" "bin/anansi-host" "bin/anansi-host.real"
+    "bin/anansi-window" "bin/anansi-window.real"
+    "share/guile/site/3.0/anansi/api.scm"
+    "share/guile/site/3.0/config/key-specs.scm"
+    "share/guile/site/3.0/config/budgets.scm"
+    "share/guile/site/3.0/siblings/pins.scm"
+    "lib/guile/3.0/site-ccache/anansi/api.go"
+    "share/applications/anansi.desktop"
+    "share/icons/hicolor/256x256/apps/anansi.png"
+    "share/metainfo/anansi.metainfo.xml"
+    "share/doc/anansi/README.md"
+    "share/doc/anansi/LICENSE"
+    "share/doc/anansi/manual.md"))
+
+;; Where the chosen interpreter finds guile-json: (LOAD COMPILED), either empty.
+;; The wrapper `scripts/install.scm' writes asks the interpreter the same
+;; question, so a package extraction smoked outside its wrapper gets the same
+;; two paths the installed launcher would export.
+(define (guile-json-sites guile)
+  (let* ((expression
+          (string-append
+           "(use-modules (ice-9 format) (srfi srfi-1))"
+           " (let ((find-it (lambda (paths name)"
+           " (find (lambda (dir) (file-exists? (string-append dir \"/\" name))) paths))))"
+           " (format #t \"~a|~a\""
+           " (or (find-it %load-path \"json.scm\") \"\")"
+           " (or (find-it %load-compiled-path \"json.go\") \"\")))"))
+         (parts (string-split (captured-output guile "-c" expression) #\|)))
+    (list (if (pair? parts) (car parts) "")
+          (if (pair? (cdr parts)) (cadr parts) ""))))
+
+;; The environment variables that let a package's real launcher run from an
+;; extracted tree at ROOT whose logical prefix is PREFIX.  The installed wrapper
+;; hard-codes that prefix, so the smoke sets the four variables the wrapper would
+;; export and names the host beside the real launcher (its wrapper hard-codes the
+;; prefix too).
+(define (distribution-env root prefix guile)
+  (let* ((json (guile-json-sites guile))
+         (site (string-append root prefix "/share/guile/site/3.0"))
+         (ccache (string-append root prefix "/lib/guile/3.0/site-ccache"))
+         (load (string-join
+                (filter (lambda (path) (not (string-null? path)))
+                        (list site (car json)))
+                ":"))
+         (compiled (string-join
+                    (filter (lambda (path) (not (string-null? path)))
+                            (list ccache (cadr json)))
+                    ":")))
+    (list (string-append "ANANSI_GUILE=" guile)
+          (string-append "ANANSI_CORE_DIR=" site "/anansi")
+          (string-append "ANANSI_HOST=" root prefix "/bin/anansi-host.real")
+          (string-append "GUILE_LOAD_PATH=" load)
+          (string-append "GUILE_LOAD_COMPILED_PATH=" compiled))))
+
+;; Run PROGRAM with ARGUMENTS under ENV (a list of VAR=value strings) and
+;; return its whole output and exit code, as two values.
+(define (run-with-env env program . arguments)
+  (let* ((port (apply open-pipe* OPEN_READ "env"
+                      (append env (cons program arguments))))
+         (text (get-string-all port))
+         (status (close-pipe port)))
+    (values text (status:exit-val status))))
+
+;; The first line of TEXT, trimmed; empty when TEXT has no line.
+(define (first-line text)
+  (let ((lines (string-split text #\newline)))
+    (if (pair? lines) (string-trim-both (car lines)) "")))
+
+;; Fail unless the package extracted at ROOT carries the distribution layout.
+(define (check-distribution-layout package root prefix)
+  (for-each
+   (lambda (relative)
+     (unless (file-exists? (string-append root prefix "/" relative))
+       (task-error (string-append package ": the package is missing " prefix "/" relative)
+                   #:hint "Both distribution recipes install the layout scripts/install.scm stages; a missing entry is a recipe that drifted from the shared layout.")))
+   %distribution-layout))
+
+;; Smoke the package extracted at ROOT under PREFIX in the event ENGINE
+;; ("webkit" for both distribution recipes) and the declared version.
+(define (distribution-tree-smoke package root prefix guile engine)
+  (let* ((expected (declared-version))
+         (env (distribution-env root prefix guile))
+         (anansi (string-append root prefix "/bin/anansi.real"))
+         (host (string-append root prefix "/bin/anansi-host.real")))
+    (unless expected
+      (task-error "Cargo.toml names no version in [workspace.package]"
+                  #:hint "The distribution smoke compares the package's version with it."))
+    (check-distribution-layout package root prefix)
+    (call-with-values
+     (lambda () (run-with-env env anansi "--version"))
+     (lambda (text status)
+       (let ((line (first-line text)))
+         (unless (and (zero? status) (string-contains line expected))
+           (task-error (format #f "~a: `anansi --version` said ~s and this tree is ~a"
+                               package line expected)
+                       #:hint "The extracted launcher could not load the core the package installed; the smoke's ANANSI_CORE_DIR, GUILE_LOAD_PATH or compiled cache is wrong.")))))
+    (call-with-values
+     (lambda () (run-with-env env host "--version"))
+     (lambda (text status)
+       (let ((line (first-line text)))
+         (unless (and (zero? status) (string-contains line expected))
+           (task-error (format #f "~a: `anansi-host --version` said ~s and this tree is ~a"
+                               package line expected)
+                       #:hint "anansi-host.real is installed beside the launcher from the same build; check the package's bin directory.")))))
+    (call-with-values
+     (lambda () (run-with-env env anansi "--doctor"))
+     (lambda (output status)
+       (unless (zero? status)
+         (task-error (string-append package ": the extracted `anansi --doctor` refused")
+                     #:hint (string-append "The doctor report was:\n" output)))))
+    (call-with-values
+     (lambda () (run-with-env env anansi "--engines"))
+     (lambda (output status)
+       (unless (and (zero? status) (engine-available? output engine))
+         (task-error (format #f "~a: `anansi --engines` does not report ~a available"
+                             package engine)
+                     #:hint (string-append "Both distribution recipes compile the WebKitGTK engine in and depend on its runtime; the report was:\n" output)))))
+    (log-info "~a: ~a --version, anansi-host --version, --doctor and --engines (~a available) answered from ~a~%"
+              package anansi engine root)))
+
+;; The upstream part of a Debian version: `1.1.29-1' is `1.1.29'.
+(define (debian-upstream-version version)
+  (let ((parts (string-split (string-trim-both version) #\-)))
+    (if (> (length parts) 1)
+      (let loop ((rest parts) (acc '()))
+        (if (null? (cdr rest))
+          (string-join (reverse acc) "-")
+          (loop (cdr rest) (cons (car rest) acc))))
+      (string-trim-both version))))
+
+(define (debian-package)
+  "Build the Debian package in packaging/debian/anansi and smoke the .deb.
+
+The recipe is `packaging/debian/anansi/debian': debhelper 13 with `rules'
+building the WebKitGTK engine, `scripts/install.scm --destdir' staging the shared
+layout, and an autopkgtest `smoke'.  The task copies the working tree into
+`reports/packaging/debian/source' (without .git, target and reports), places
+the recipe's `debian/' beside it, and runs `dpkg-buildpackage -us -uc -b' there;
+the build log is `reports/packaging/debian/build.log'.
+
+The built `.deb' is then checked: its Package is @code{anansi}, its upstream
+version is the tree's declared version, the tree extracted from it carries the
+shared layout, and the extracted `anansi.real' answers `--version', the host
+`--version', `--doctor' and `--engines' reporting WebKitGTK available.  A
+machine without @code{dpkg-buildpackage}, debhelper's @code{dh} or
+@code{dpkg-deb} gets a named skip, so `maak ci' stays green without them."
+  (let ((missing (filter (lambda (program) (not (program-on-path? program)))
+                         '("dpkg-buildpackage" "dh" "dpkg-deb"))))
+    (if (pair? missing)
+      (log-info "skipped: debian-package needs dpkg-buildpackage, debhelper's dh and dpkg-deb on PATH; ~a missing, so no Debian package was built (the recipe is packaging/debian/anansi/debian)~%"
+                (string-join missing ", "))
+      (let* ((root "reports/packaging/debian")
+             (source (string-append root "/source"))
+             (build-log (string-append root "/build.log"))
+             (guile (core-interpreter)))
+        (when (file-exists? root) (run (list "rm" "-rf" root) #:verbose? #t))
+        (run (list "mkdir" "-p" source) #:verbose? #t)
+        (run (list "sh" "-c"
+                   "tar -C . --exclude=./.git --exclude=./target --exclude=./reports --exclude=./website/dist -cf - . | tar -C \"$1\" -xf - && mkdir -p \"$1/debian\" && cp -a packaging/debian/anansi/debian/. \"$1/debian/\""
+                   "sh" source)
+             #:verbose? #t)
+        (let* ((port (open-output-file build-log))
+               (status (parameterize ((current-output-port port)
+                                      (current-error-port port))
+                         (system* "sh" "-c"
+                                  "cd \"$1\" && exec dpkg-buildpackage -us -uc -b"
+                                  "sh" source))))
+          (close-output-port port)
+          (unless (zero? status)
+            (task-error "the Debian package did not build"
+                        #:hint (string-append "The whole build log is " build-log
+                                              "; the last lines it wrote are above."))))
+        (let ((debs (filter (lambda (name)
+                              (and (string-suffix? ".deb" name)
+                                   (not (member name '("." "..")))))
+                            (or (scandir root (lambda (name)
+                                                (and (not (member name '("." "..")))
+                                                     (string-suffix? ".deb" name))))
+                                '()))))
+          (when (null? debs)
+            (task-error "dpkg-buildpackage finished but wrote no .deb package"
+                        #:hint (string-append "The build log is " build-log
+                                              "; dpkg-buildpackage writes its output in the parent of the source directory it built in.")))
+          (let* ((deb (string-append root "/" (car debs)))
+                 (package-name (string-trim-both (captured-line "dpkg-deb" "-f" deb "Package")))
+                 (package-version (string-trim-both (captured-line "dpkg-deb" "-f" deb "Version")))
+                 (expected (declared-version))
+                 (upstream (debian-upstream-version package-version)))
+            (unless (equal? package-name "anansi")
+              (task-error (format #f "the Debian package is named ~s, not anansi" package-name)
+                          #:hint "packaging/debian/anansi/debian/control names the source and binary package anansi."))
+            (unless (and expected (equal? upstream expected))
+              (task-error (format #f "the Debian package is version ~a (upstream ~a) and Cargo.toml names ~a"
+                                  package-version upstream (or expected "no version"))
+                          #:hint "Bump packaging/debian/anansi/debian/changelog with the rest of the release copies; maak release-check reads it."))
+            (run (list "mkdir" "-p" (string-append root "/root")) #:verbose? #t)
+            (run (list "dpkg-deb" "-x" deb (string-append root "/root")) #:verbose? #t)
+            (distribution-tree-smoke "the Debian package" (string-append root "/root")
+                                     "/usr" guile "webkit")
+            (log-info "debian package: ~a~%" deb)))))))
+
+;; The void-packages checkout to build through: ANANSI_XBPS_SRC, else the
+;; directory of the xbps-src on PATH, else /void-packages or ~/void-packages.
+;; A directory that does not hold xbps-src and srcpkgs is not a checkout.
+(define (existing-directory? path)
+  (and path (file-exists? path)
+       (eq? 'directory (stat:type (stat path)))))
+
+(define (void-checkout? path)
+  (and (existing-directory? path)
+       (file-exists? (string-append path "/xbps-src"))
+       (file-exists? (string-append path "/srcpkgs"))))
+
+(define (xbps-src-tree)
+  (let ((named (named-env "ANANSI_XBPS_SRC")))
+    (if named
+        (and (void-checkout? named) named)
+        (let* ((where (string-trim-both
+                       (captured-output
+                        "sh" "-c"
+                        "command -v xbps-src >/dev/null 2>&1 && dirname \"$(readlink -f \"$(command -v xbps-src)\")\" || true")))
+               (home (getenv "HOME"))
+               (candidates (filter (lambda (path) (and path (not (string-null? path))))
+                                   (list where "/void-packages"
+                                         (and home (string-append home "/void-packages"))))))
+          (let loop ((rest candidates))
+            (cond
+              [(null? rest) #f]
+              [(void-checkout? (car rest)) (car rest)]
+              [else (loop (cdr rest))]))))))
+
+(define (void-template-version)
+  (let* ((text (call-with-input-file "packaging/void/anansi/template" get-string-all))
+         (line (let loop ((lines (string-split text #\newline)))
+                 (cond
+                   [(null? lines) #f]
+                   [(string-prefix? "version=" (car lines))
+                    (string-trim-both (substring (car lines) (string-length "version=")))]
+                   [else (loop (cdr lines))]))))
+    line))
+
+(define (void-package)
+  "Build packaging/void/anansi through xbps-src and check the package it wrote.
+
+The recipe is `packaging/void/anansi/template': `build_style=cargo' with the
+WebKitGTK engine and `do_install' calling `scripts/install.scm --destdir'.
+The task installs the tree's template into the void-packages checkout's
+`srcpkgs/anansi/template' (restoring any previous one afterwards) and runs
+`xbps-src pkg anansi' there, with the log in `reports/packaging/void/build.log'.
+`ANANSI_XBPS_SRC' names the checkout, even when the `xbps-src' is not on PATH;
+when it is unset the task uses the directory of the `xbps-src' on PATH, then
+`/void-packages' or `~/void-packages'.  An `ANANSI_XBPS_SRC' that does not
+name a checkout is refused naming it.  The package's filename must name the
+version Cargo.toml declares.
+
+A machine with no checkout (no @env{ANANSI_XBPS_SRC}, no @code{xbps-src} on
+PATH and no default checkout) gets a named skip, so `maak ci' stays green
+without it."
+  (let* ((named (named-env "ANANSI_XBPS_SRC"))
+         (tree (xbps-src-tree)))
+    (when (and named (not tree))
+      (task-error (format #f "ANANSI_XBPS_SRC=~a is not a void-packages checkout" named)
+                  #:hint "ANANSI_XBPS_SRC must name the directory that holds xbps-src and srcpkgs; leave it unset to use the xbps-src on PATH, /void-packages or ~/void-packages."))
+    (if (not tree)
+        (log-info "skipped: no void-packages checkout was found (ANANSI_XBPS_SRC is unset, xbps-src is not on PATH, and /void-packages and ~~/void-packages are not checkouts), so the Void package cannot be built here (the recipe is packaging/void/anansi/template)~%")
+        (let* ((expected (declared-version))
+               (template-version (void-template-version)))
+          (unless expected
+            (task-error "Cargo.toml names no version in [workspace.package]"
+                        #:hint "The Void package smoke compares the template's version with it."))
+          (unless (equal? template-version expected)
+            (task-error (format #f "packaging/void/anansi/template names version ~a and Cargo.toml names ~a"
+                                (or template-version "no version") expected)
+                        #:hint "Bump the Void template with the rest of the release copies; maak release-check reads it."))
+          (let* ((root "reports/packaging/void")
+               (template "packaging/void/anansi/template")
+               (dest (string-append tree "/srcpkgs/anansi/template"))
+               (backup (string-append root "/previous-template"))
+               (build-log (string-append root "/build.log")))
+          (when (file-exists? root) (run (list "rm" "-rf" root) #:verbose? #t))
+          (run (list "mkdir" "-p" root) #:verbose? #t)
+          (let* ((script
+                  (string-append
+                   "set -e\n"
+                   "dest=\"$1\"; backup=\"$2\"; template=\"$3\"; tree=\"$4\"; xbps=\"$5\"\n"
+                   "mkdir -p \"$(dirname \"$dest\")\"\n"
+                   "had=0\n"
+                   "if [ -e \"$dest\" ] || [ -L \"$dest\" ]; then cp -a \"$dest\" \"$backup\"; had=1; fi\n"
+                   "restore() { rm -rf \"$dest\"; if [ \"$had\" = 1 ]; then cp -a \"$backup\" \"$dest\"; rm -f \"$backup\"; else rmdir \"$(dirname \"$dest\")\" 2>/dev/null || true; fi; }\n"
+                   "trap restore EXIT\n"
+                   "rm -f \"$dest\"\n"
+                   "cp \"$template\" \"$dest\"\n"
+                   "cd \"$tree\"\n"
+                   "set +e\n"
+                   "\"$xbps\" pkg anansi\n"
+                   "code=$?\n"
+                   "set -e\n"
+                   "restore\n"
+                   "trap - EXIT\n"
+                   "exit $code\n"))
+                 (port (open-output-file build-log))
+                 (status (parameterize ((current-output-port port)
+                                        (current-error-port port))
+                           (system* "sh" "-c" script "sh" dest backup template tree
+                                    (string-append tree "/xbps-src")))))
+            (close-output-port port)
+            (unless (zero? status)
+              (task-error "the Void package did not build"
+                          #:hint (string-append "The whole build log is " build-log
+                                                "; xbps-src builds the WebKitGTK engine and fetches the release archive the template's distfiles names.")))
+            (let* ((pattern (string-append "anansi-" expected "_*.xbps"))
+                   (found (string-trim-both
+                           (captured-output
+                            "sh" "-c"
+                            "find \"$1\" -maxdepth 4 -type f -name \"$2\" -print -quit 2>/dev/null"
+                            "sh" (string-append tree "/hostdir/binpkgs") pattern))))
+              (when (string-null? found)
+                (task-error (format #f "xbps-src finished but wrote no anansi-~a_*.xbps package" expected)
+                            #:hint (string-append "The build log is " build-log
+                                                  "; the package lands under the checkout's hostdir/binpkgs.")))
+              (log-info "void package: ~a (version ~a matches Cargo.toml)~%" found expected))))))))
+
 ;; ====== Installing from a checkout (M8-01, ADR-097) ======
 ;;
 ;; `scripts/install.scm' writes the recipes' layout into any prefix, for a
@@ -2612,7 +3050,7 @@ entry, the icon, the AppStream metadata, the docs and the CEF resource links
                  (if (null? features)
                    '()
                    (list "--features" (string-join features ","))))
-         #:env (if cef? (list (string-append "CEF_PATH=" root)) '())
+         #:env (if cef? (cef-build-env root) '())
          #:verbose? #t)
     (run (append (list guile %install-script
                        "--prefix" prefix

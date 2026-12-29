@@ -124,7 +124,10 @@ packaging/                  the distribution packages: debian/anansi/debian/ (th
                             debhelper source, installed through scripts/install.scm
                             with --destdir) and void/anansi/template (the xbps-src
                             recipe); both build the WebKitGTK engine and stage
-                            the same layout the store recipes install
+                            the same layout the store recipes install, and
+                            `maak debian-package`/`maak void-package` build and
+                            check them where their tools are available (ADR-102).
+                            No RPM spec, Arch PKGBUILD or Flatpak manifest exists
 guix.scm default.nix        the package, one recipe for each of the two package
                             managers (M8-01): the same tree under $out, the
                             launcher wrapped, a smoke test each
@@ -137,7 +140,7 @@ maak.scm                    one task file for the whole gate
 manifest.scm channels.scm   the Guix environment the tasks run in, and the channel pin
 website/                    the project's website (maak site, ADR-101): the same
                             Markdown the tree is documented in, rendered to
-                            website/dist/ -- which is git-ignored, like reports/
+                            website/dist/ -- which is git-ignored, like the reports directory
   site.scm                  the render: every page into website/dist/
   prune.scm                 writes dist/olive.min.css, pruned to the classes the pages use
   site/
@@ -180,22 +183,36 @@ any shell with the same tools.  The tasks, one line each:
   (warnings are errors) and runs its ERT suite against an in-Emacs protocol
   double, so the client needs no core.
 - `maak release` runs the ritual (M8-05): `release-check` compares the version
-  copies (Cargo.toml, the core, guix.scm, the notes, the tag), `release-dry-run`
-  writes the tarball, the CycloneDX SBOM, the notes and their manifest twice and
-  requires identical bytes, `release` creates the tag and the notes, and
-  `release-publish` pushes and creates the GitHub release.
+  copies (Cargo.toml, the core, guix.scm, default.nix, the Debian changelog,
+  the Void template, the notes, the tag), `release-dry-run` writes the tarball,
+  the CycloneDX SBOM, the notes and their manifest twice and requires identical
+  bytes, `release` creates the tag and the notes, and `release-publish` pushes
+  and creates the GitHub release.
 - `maak install` builds a release with the engines this machine can build and
   installs the recipes' layout into a prefix (`ANANSI_PREFIX`, default
   `$HOME/.local`) through `scripts/install.scm`.  `maak install-smoke` installs
   `target/debug` into `reports/packaging/install-smoke` and asks the installed
   launcher its version, host version and `--doctor` on every `maak ci`
   (ADR-097).
+- `maak debian-package` builds `packaging/debian/anansi/debian` with
+  `dpkg-buildpackage` and smokes the tree extracted from the `.deb` (version,
+  layout, `--version`, `--doctor`, `--engines` with WebKitGTK); `maak
+  void-package` builds `packaging/void/anansi/template` through the xbps-src
+  checkout `ANANSI_XBPS_SRC` names (or the `xbps-src` on PATH, else the
+  default checkout) and checks the package's version.  Each prints a named skip
+  when its tool or checkout is absent; the Debian and Void recipes are the
+  supported distribution formats (M8-07, ADR-102).
 - `maak api-docs` regenerates `docs/api.md` from the live module.
 - `maak site` renders the website into `website/dist/`: the front page,
   README.md, every chapter under `docs/` and every ADR record, with
   `dist/olive.min.css` pruned to the classes those pages use.  `maak site-serve`
   serves it on `localhost:8099`.  Neither is a step of the gate, and neither is
   needed to build or run the browser (ADR-101).
+- `.github/workflows/site.yml` renders the site on every push to `trunk`, every
+  pull request and `workflow_dispatch`, with checkouts of `hygguile` and
+  `olive-css` and the pinned `guile-uuid` commit, and deploys `website/dist` to
+  GitHub Pages on `trunk` at <https://jjba23.github.io/anansi/> (ADR-101's
+  amendment).
 - `maak docs-consistency` reads the documents against the tree they describe
   (links and images, ADR numbers, paths, tasks, variables, CLI flags, lost
   layout entries, the manual's tables, the engine capability matrix and the ADR

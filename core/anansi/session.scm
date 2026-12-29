@@ -2311,13 +2311,88 @@ are refused by name.
            (lambda (key subroutine message arguments data)
              (apply refuse-command subroutine message arguments)))))
 
+;; The CSS class a hint label wears: the class of the session's `hint-label'
+;; face, or the default class when a face redefinition has no class.
+(define (session-hint-class session)
+  (let* ((registry (%session-faces session))
+         (face (face-registry-ref registry 'hint-label))
+         (class (and face (face-class face))))
+    (or class "anansi-hint-label")))
+
+;; The CSS a hint label wears: the `hint-label' face rendered for the session's
+;; theme, with the other theme behind `prefers-color-scheme' when the theme is
+;; `system'.  A mode that redefines the face restyles the next hint collection.
+(define (session-hint-css session)
+  (let* ((registry (%session-faces session))
+         (light (face-css registry 'hint-label 'light))
+         (dark (face-css registry 'hint-label 'dark)))
+    (case (%session-theme session)
+      [(light) (or light "")]
+      [(dark) (or dark "")]
+      [else
+        (string-append
+         (or light "")
+         (if dark
+           (string-append "\n@media (prefers-color-scheme: dark) { " dark " }")
+           ""))])))
+
+;; The include and exclude selectors the focused buffer's enabled modes add to
+;; the hintable set, as two sorted lists without repeats.  Each mode's rules
+;; are resolved once, so a producer procedure cannot disagree with itself
+;; between the include and exclude questions.
+(define (session-hint-selectors session)
+  (let* ((buffer (session-buffer session))
+         (rules (append-map
+                 (lambda (mode) (mode-hint-rules mode session buffer))
+                 (session-enabled-modes session)))
+         (selectors
+          (lambda (action)
+            (sort (delete-duplicates
+                   (filter-map
+                    (lambda (rule)
+                      (and (equal? (assoc-ref rule "action") action)
+                        (assoc-ref rule "selector")))
+                    rules))
+                  string<?))))
+    (values (selectors "include") (selectors "exclude"))))
+
+;; The collect script `hint' evaluates: the face's stylesheet and class, the
+;; focused buffer's modes' hint policy and the base hinting selector
+;; `(anansi hint)' writes.
+(define (session-hint-collect-script session)
+  (call-with-values
+    (lambda () (session-hint-selectors session))
+    (lambda (include exclude)
+      (hint-collect-script #:css (session-hint-css session)
+                           #:class (session-hint-class session)
+                           #:include include
+                           #:exclude exclude))))
+
+;; One hint collection: the hints the page in VIEW is showing, in document
+;; order, and the names of any cross-origin frames the script could not read.
+(define (session-hint-collection session procedure view)
+  (let ((text (session-evaluate! session procedure view
+                                 (session-hint-collect-script session)
+                                 #:purpose "hint")))
+    (catch 'hint-error
+           (lambda () (values (parse-hints text) (parse-hint-frames text)))
+           (lambda (key subroutine message arguments data)
+             (apply refuse-command subroutine message arguments)))))
+
 ;; The hints the page in the focused view is showing, in document order.
 (define (session-hints session procedure)
-  (session-page-json session procedure
-                     (session-page-view session procedure)
-                     (hint-collect-script)
-                     parse-hints
-                     "hint"))
+  (call-with-values
+    (lambda ()
+      (session-hint-collection session procedure
+                               (session-page-view session procedure)))
+    (lambda (hints frames) hints)))
+
+;; The sentence the echo area says when a hint collection skipped a cross-origin
+;; frame (ADR-094's update): the frame is named rather than left out silently.
+(define (session-hint-frames-note frames)
+  (format #f "hint skipped cross-origin ~a: ~a"
+          (if (= (length frames) 1) "frame" "frames")
+          (string-join frames ", ")))
 
 ;; The headings the page in the focused view shows, in document order.
 (define (session-headings session procedure)
@@ -2400,34 +2475,51 @@ kind and the site, and the preview is the address a link would open.  Typing the
 label narrows the prompt to that row, so the whole gesture is pressing the key,
 reading the label off the page, typing it and pressing Return.  The chosen row
 clicks the element through one more script -- a link follows, a button presses, a
-field takes the caret -- and says which hint it followed.  A page that changed
-since the labels were painted is refused by name as stale rather than acted on.
-The labels are removed when the prompt closes, whichever way it closes: Return,
-@code{ESC}, or another prompt replacing it.  A page with nothing to hint says so
-and opens no prompt, and a host that cannot evaluate a script refuses by name.
+field takes the caret -- and says which hint it followed.  The page's visible
+same-origin frames are read with it, and a cross-origin frame is named in the
+echo area rather than left out silently.  The labels wear the @code{hint-label}
+face of the session's theme, and the focused buffer's modes may include or
+exclude selectors from the hintable set.  A page that changed since the labels
+were painted is refused by name as stale rather than acted on.  The labels are
+removed when the prompt closes, whichever way it closes: Return, @code{ESC}, or
+another prompt replacing it.  A page with nothing to hint says so and opens no
+prompt, and a host that cannot evaluate a script refuses by name.
 
 @example
 (hint session)
 @end example"
-  (let* ((view (session-page-view session 'hint))
-         (hints (session-hints session 'hint)))
-    (if (null? hints)
-      (begin
-        (session-say! session
-                      "the page has nothing to hint: no link, button or field is showing")
-        '())
-      (let ((prompt (make-prompt #:title "Hints" #:limit 10)))
-        (prompt-add-source! prompt 'hint
-                            (lambda (query deliver)
-                              (hint-choice-rows session 'hint view hints)))
-        (prompt-refresh! prompt)
-        ;; The prompt is shown first and recorded second: showing it closes the
-        ;; prompt it replaces, and a hint prompt being replaced has to still be
-        ;; the recorded one when that close runs, or its labels would stay in the
-        ;; page.
-        (session-show-prompt! session prompt)
-        (%set-session-hint-prompt! session prompt)
-        prompt))))
+  (let ((view (session-page-view session 'hint)))
+    ;; A previous hint prompt's close clears its labels; close it before the new
+    ;; collection paints, or the close would erase the fresh labels it drew.
+    (when (%session-hint-prompt session)
+      (session-close-prompt! session))
+    (call-with-values
+      (lambda () (session-hint-collection session 'hint view))
+      (lambda (hints frames)
+        (if (null? hints)
+          (begin
+            (session-say! session
+                          (if (null? frames)
+                            "the page has nothing to hint: no link, button or field is showing"
+                            (string-append
+                             "the page has nothing to hint: no link, button "
+                             "or field is showing; "
+                             (session-hint-frames-note frames))))
+            '())
+          (let ((prompt (make-prompt #:title "Hints" #:limit 10)))
+            (prompt-add-source! prompt 'hint
+                                (lambda (query deliver)
+                                  (hint-choice-rows session 'hint view hints)))
+            (prompt-refresh! prompt)
+            ;; The prompt is shown first and recorded second: showing it closes the
+            ;; prompt it replaces, and a hint prompt being replaced has to still be
+            ;; the recorded one when that close runs, or its labels would stay in the
+            ;; page.
+            (session-show-prompt! session prompt)
+            (%set-session-hint-prompt! session prompt)
+            (unless (null? frames)
+              (session-say! session (session-hint-frames-note frames)))
+            prompt))))))
 
 (define (hint-new-tab session)
   "Label the focused page's links and open the one you pick in a new tab.
@@ -2438,35 +2530,49 @@ a tab -- and the chosen row opens its address through @code{tab-new}, so the new
 tab is a child of this one by the session's @code{open-new-tab-policy}.  The
 labels are removed before the tab opens, because the page they were painted on is
 no longer the one the person is looking at.  A page with no links says so and
-opens no prompt."
-  (let* ((links (filter hint-link? (session-hints session 'hint-new-tab))))
-    (if (null? links)
-      (begin
-        (session-say! session "the page has no link to open in a new tab")
-        '())
-      (let ((prompt (make-prompt #:title "Hints (new tab)" #:limit 10)))
-        (prompt-add-source!
-         prompt 'hint
-         (lambda (query deliver)
-           (map (lambda (follow)
-                  (let ((label (hint-label-of follow))
-                        (text (hint-text follow))
-                        (url (hint-url follow)))
-                    (make-prompt-row
-                     #:id (format #f "hint-~a" label)
-                     #:title label
-                     #:detail (if (string-null? text) url text)
-                     #:annotation (marginalia-join
-                                   (list "link" (marginalia-domain url)))
-                     #:preview url
-                     #:action (lambda (row)
-                                (session-clear-hints! session)
-                                (tab-new session url)))))
-                links)))
-        (prompt-refresh! prompt)
-        (session-show-prompt! session prompt)
-        (%set-session-hint-prompt! session prompt)
-        prompt))))
+opens no prompt; a cross-origin frame the script could not read is named in the
+echo area."
+  (let ((view (session-page-view session 'hint-new-tab)))
+    (when (%session-hint-prompt session)
+      (session-close-prompt! session))
+    (call-with-values
+      (lambda () (session-hint-collection session 'hint-new-tab view))
+      (lambda (hints frames)
+        (let ((links (filter hint-link? hints)))
+          (if (null? links)
+            (begin
+              (session-say! session
+                            (if (null? frames)
+                              "the page has no link to open in a new tab"
+                              (string-append
+                               "the page has no link to open in a new tab; "
+                               (session-hint-frames-note frames))))
+              '())
+            (let ((prompt (make-prompt #:title "Hints (new tab)" #:limit 10)))
+              (prompt-add-source!
+               prompt 'hint
+               (lambda (query deliver)
+                 (map (lambda (follow)
+                        (let ((label (hint-label-of follow))
+                              (text (hint-text follow))
+                              (url (hint-url follow)))
+                          (make-prompt-row
+                           #:id (format #f "hint-~a" label)
+                           #:title label
+                           #:detail (if (string-null? text) url text)
+                           #:annotation (marginalia-join
+                                         (list "link" (marginalia-domain url)))
+                           #:preview url
+                           #:action (lambda (row)
+                                      (session-clear-hints! session)
+                                      (tab-new session url)))))
+                      links)))
+              (prompt-refresh! prompt)
+              (session-show-prompt! session prompt)
+              (%set-session-hint-prompt! session prompt)
+              (unless (null? frames)
+                (session-say! session (session-hint-frames-note frames)))
+              prompt)))))))
 
 ;; One heading of the page as a prompt row.  The title is the heading's words, the
 ;; detail says which level it is, and choosing it scrolls it to the top of the

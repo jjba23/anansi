@@ -81,7 +81,41 @@
         (assert-true (and (string-contains script "getBoundingClientRect") #t)
           #:name "an element has to have a box to be hinted")
         (assert-true (and (string-contains script "pointer-events:none") #t)
-          #:name "the labels are never a pointer target")))
+          #:name "the labels are never a pointer target")
+        (assert-true (and (string-contains script "anansi-hint-label") #t)
+          #:name "the boxes carry the hint-label face's class")
+        (assert-true (and (string-contains script "data-anansi-hint-style") #t)
+          #:name "and the sheet the face renders travels in a marked style element")
+        (assert-true (and (string-contains script "};clear();const roots=documents();") #t)
+          #:name "the collect script clears the previous boxes before painting new ones")
+        (assert-true (and (string-contains script "contentDocument") #t)
+          #:name "the script walks the page's visible same-origin frames")
+        (assert-true (and (string-contains script "iframe") #t)
+          #:name "and names the cross-origin frames it could not read"))
+      (let ((custom (hint-collect-script
+                     #:css ".anansi-hint-label { background-color: #000000; }"
+                     #:include '("[data-hint]")
+                     #:exclude '(".login input"))))
+        (assert-true (and (string-contains custom
+                                           ".anansi-hint-label { background-color: #000000; }")
+                       #t)
+          #:name "the face's stylesheet is embedded as the page's label sheet")
+        (assert-true (and (string-contains custom "[data-hint]") #t)
+          #:name "a mode's include selector joins the hintable set")
+        (assert-true (and (string-contains custom "\".login input\"") #t)
+          #:name "a mode's exclude selector reaches the script's exclude list"))
+      (let ((named (hint-collect-script #:class "hint-box")))
+        (assert-true (and (string-contains named "const CLASS=\"hint-box\";") #t)
+          #:name "a face's class is the class the boxes wear"))
+      (assert-matches #:pattern (make-regexp "stylesheet is a string")
+        #:got (refusal-message (lambda () (hint-collect-script #:css 42)))
+        #:name "a stylesheet that is not a string is refused")
+      (assert-matches #:pattern (make-regexp "list of non-empty CSS selectors")
+        #:got (refusal-message (lambda () (hint-collect-script #:exclude '(""))))
+        #:name "an empty exclude selector is refused by name")
+      (assert-matches #:pattern (make-regexp "label class is a non-empty string")
+        #:got (refusal-message (lambda () (hint-collect-script #:class "  ")))
+        #:name "a blank label class is refused by name"))
 
     (test "the follow and clear scripts name one label and answer a word"
       (let ((follow (hint-follow-script "ab")))
@@ -94,8 +128,11 @@
         (assert-matches #:pattern (make-regexp "non-empty string")
           #:got (refusal-message (lambda () (hint-follow-script "")))
           #:name "an empty label is refused")
-        (assert-true (and (string-contains (hint-clear-script) "'cleared'") #t)
-          #:name "the clear script answers cleared")))
+        (let ((clear (hint-clear-script)))
+          (assert-true (and (string-contains clear "'cleared'") #t)
+            #:name "the clear script answers cleared")
+          (assert-true (and (string-contains clear "contentDocument") #t)
+            #:name "and clears labels out of the same-origin frames too"))))
 
     (test "the JSON a page answers becomes hint records"
       (assert-equal #:expect '()
@@ -140,7 +177,34 @@
         #:got (refusal-message
                (lambda ()
                  (parse-hints "[{\"kind\":\"link\",\"text\":\"x\",\"url\":null}]")))
-        #:name "an entry with no label is refused"))
+        #:name "an entry with no label is refused")
+      (assert-equal #:expect 1
+        #:got (length (parse-hints
+                       (string-append
+                        "{\"hints\":[{\"label\":\"a\",\"kind\":\"link\","
+                        "\"text\":\"GNU Guile\",\"url\":\"https://gnu.org/\"}],"
+                        "\"frames\":[\"https://ads.example/\"]}")))
+        #:name "an object answer carries the same hints as the bare array"))
+
+    (test "the frames a hint collection could not read are parsed and named"
+      (assert-equal #:expect '()
+        #:got (parse-hint-frames "[]")
+        #:name "a page with no frame report has no skipped frame")
+      (assert-equal #:expect '("https://ads.example/" "paywall")
+        #:got (parse-hint-frames
+               "{\"hints\":[],\"frames\":[\"https://ads.example/\",\"paywall\"]}")
+        #:name "the frames array comes back as the names the page gave")
+      (assert-equal #:expect '()
+        #:got (parse-hint-frames "{\"hints\":[],\"frames\":null}")
+        #:name "a null frames field is no skipped frame")
+      (assert-matches #:pattern (make-regexp "frames are not a JSON array")
+        #:got (refusal-message
+               (lambda () (parse-hint-frames "{\"hints\":[],\"frames\":\"x\"}")))
+        #:name "a frames field that is not an array is refused")
+      (assert-matches #:pattern (make-regexp "frame name is a non-empty string")
+        #:got (refusal-message
+               (lambda () (parse-hint-frames "{\"hints\":[],\"frames\":[\"\"]}")))
+        #:name "an empty frame name is refused"))
 
     (test "the heading scripts collect, scroll and parse the page's outline"
       (let ((collect (heading-collect-script)))

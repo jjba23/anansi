@@ -8194,7 +8194,8 @@
     (and (pair? matches) (last matches))))
 
 (define* (hint-session #:key (hints %hint-json) (headings %heading-json)
-                       (follow "followed") (scroll "scrolled"))
+                       (follow "followed") (scroll "scrolled")
+                       (theme 'system))
   (let ((recorded (make-requests))
         (views 0))
     (cons
@@ -8221,6 +8222,7 @@
                                      [(string-contains script "'cleared'") "cleared"]
                                      [else "unknown"]))))]
                     [else '()]))
+      #:theme theme
       #:close (lambda () #t)
       #:send (lambda (message) #t))
      recorded)))
@@ -8322,6 +8324,26 @@
             #:got (buffer-url (session-buffer session))
             #:name "and the new tab is on the link's address"))))
 
+    (test "asking for hints again replaces the labels without clearing the new ones"
+      (let* ((pair (hint-session))
+             (session (car pair))
+             (recorded (cdr pair)))
+        (session-dispatch session 'open-url (list %url))
+        (let ((first (call-interactively session 'hint)))
+          (forget-requests! recorded)
+          (let ((second (call-interactively session 'hint)))
+            (assert-true (and second (not (eq? first second)) (prompt-open? second) #t)
+              #:name "the second hint opens a fresh prompt")
+            (assert-equal #:expect second
+              #:got (session-prompt-buffer session)
+              #:name "and that prompt is the session's prompt")
+            (let ((newest (assoc-ref (last-command-arguments recorded) "script")))
+              (assert-true (and newest (string-contains newest "JSON.stringify") #t)
+                #:name "the newest page request is the fresh collection, not a clear"))
+            (assert-equal #:expect 2
+              #:got (length (prompt-rows second))
+              #:name "the fresh prompt keeps its rows")))))
+
     (test "a page with nothing to hint says so and opens no prompt"
       (let* ((pair (hint-session #:hints "[]"))
              (session (car pair)))
@@ -8335,6 +8357,77 @@
         (assert-matches #:pattern (make-regexp "nothing to hint")
           #:got (car (session-echo session))
           #:name "the echo says why")))
+
+    (test "a mode's hint policy and the hint-label face reach the collect script"
+      (let* ((pair (hint-session #:theme 'dark))
+             (session (car pair))
+             (recorded (cdr pair)))
+        (define-mode (session-modes session) 'annotator
+          "Hint annotated elements and skip login fields."
+          #:hints (list (list (cons "action" "include")
+                              (cons "selector" "[data-hint]"))
+                        (list (cons "action" "exclude")
+                              (cons "selector" ".login input"))))
+        (session-dispatch session 'open-url (list %url))
+        (enable-mode session 'annotator #:grant #t)
+        (call-interactively session 'hint)
+        (let ((script (last-evaluated-script recorded "JSON.stringify")))
+          (assert-true (and script (string-contains script "[data-hint]") #t)
+            #:name "the mode's include selector joins the hintable set")
+          (assert-true (and script (string-contains script "\".login input\"") #t)
+            #:name "the mode's exclude selector reaches the exclude list")
+          (assert-true (and script (string-contains script ".anansi-hint-label") #t)
+            #:name "the sheet the hint-label face renders is embedded in the script")
+          (assert-true (and script (string-contains script "background-color: #ffd479;") #t)
+            #:name "and the dark theme's face is the one the session chose"))))
+
+    (test "a redefined hint-label face supplies the label class and its sheet"
+      (let* ((pair (hint-session #:theme 'light))
+             (session (car pair))
+             (recorded (cdr pair)))
+        (session-dispatch session 'open-url (list %url))
+        (defface (session-faces session) 'hint-label
+          "A restyled hint label."
+          #:class "my-hint"
+          #:light '((:background . "#000000"))
+          #:dark '((:background . "#ffffff")))
+        (call-interactively session 'hint)
+        (let ((script (last-evaluated-script recorded "JSON.stringify")))
+          (assert-true (and script (string-contains script "const CLASS=\"my-hint\";") #t)
+            #:name "the boxes wear the class the redefined face names")
+          (assert-true (and script
+                         (string-contains script ".my-hint { background-color: #000000; }")
+                         #t)
+            #:name "and the injected sheet targets that same class"))))
+
+    (test "a cross-origin frame the hint script could not read is named in the echo"
+      (let* ((pair (hint-session
+                    #:hints (string-append
+                             "{\"hints\":[{\"label\":\"a\",\"kind\":\"link\","
+                             "\"text\":\"GNU Guile\",\"url\":\"https://gnu.org/\"}],"
+                             "\"frames\":[\"https://ads.example/\"]}")))
+             (session (car pair)))
+        (session-dispatch session 'open-url (list %url))
+        (call-interactively session 'hint)
+        (assert-true (and (find (lambda (line)
+                                  (and (string-contains line "cross-origin frame")
+                                    (string-contains line "https://ads.example/")))
+                                (session-echo session))
+                       #t)
+          #:name "the skipped frame is named in the echo area"))
+      (let* ((pair (hint-session
+                    #:hints "{\"hints\":[],\"frames\":[\"https://ads.example/\"]}"))
+             (session (car pair)))
+        (session-dispatch session 'open-url (list %url))
+        (assert-equal #:expect '()
+          #:got (call-interactively session 'hint)
+          #:name "a page whose only content is in a skipped frame opens no prompt")
+        (assert-true (and (find (lambda (line)
+                                  (and (string-contains line "nothing to hint")
+                                    (string-contains line "cross-origin frame")))
+                                (session-echo session))
+                       #t)
+          #:name "and the echo says both why and which frame was skipped")))
 
     (test "jump-heading lists the headings and scrolls to the chosen one"
       (let* ((pair (hint-session))

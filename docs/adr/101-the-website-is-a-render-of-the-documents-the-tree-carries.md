@@ -61,8 +61,8 @@ it is content of its own except the front page.
   order, the records in number order, and the index over them.  A document's
   title is its own first heading, its blurb is its first paragraph read back out
   of the rendered body, and every relative link is rewritten to where the target
-  lands on the site — `hacking.md` to `hacking.html`, `../README.md` to
-  `../readme.html` — or, when the target is in the tree but is not a page (a
+  lands on the site — `hacking.md` to `hacking.html`, the readme one directory
+  up to `readme.html` — or, when the target is in the tree but is not a page (a
   directory, the licence, an image), left as the document wrote it, or pointed
   at GitHub when it is neither.
 
@@ -138,3 +138,23 @@ site's output.
 - Re-recording the film (`maak reshot`) changes the images the site links, not
   the site: the pages are rendered from the documents, and the images are copied
   from `resources/` as they are.
+
+## Amendment: the site is published by a workflow (2026-12-29)
+
+The site is now built and published by `.github/workflows/site.yml`.  The
+workflow runs on pushes to `trunk`, pull requests and `workflow_dispatch` on an
+`ubuntu-24.04` runner: it checks out anansi, `hygguile` and `olive-css`, fetches
+the pinned `guile-uuid` commit from Codeberg into the workspace, installs
+`guile-3.0` and `guile-gcrypt`, runs `website/site.scm` and
+`website/prune.scm`, and uploads `website/dist` as the GitHub Pages artifact.
+The `deploy` job runs only on `trunk` and needs `pages: write` and
+`id-token: write`; Pages is configured with `build_type: workflow`, and the
+published site is <https://jjba23.github.io/anansi/>.
+
+This does not reverse option 4: `maak site` is still not a step of `maak ci` and
+a checkout without the sisters still prints a named skip and builds the browser.
+The workflow is the CI check that the site renders and the publisher for the
+site's output.  `website/site.scm` now removes the previous output with a
+recursive `delete-tree`, and `website/prune.scm` scans the used classes in one
+pass instead of rescanning the framework's sheet for every token, which brings
+the local render down to about 47 seconds.

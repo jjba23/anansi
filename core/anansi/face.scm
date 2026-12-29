@@ -73,6 +73,7 @@
             define-default-faces!
             apply-appearance!
             faces-css
+            face-css
             describe-face-text
             list-faces-text))
 
@@ -88,7 +89,7 @@
 ;; mode redefining a face restyles the hover state with the face and the window
 ;; keeps no interaction sheet of its own.
 (define %attribute-names
-  '(:foreground :background :weight :slant :underline :padding :box
+  '(:foreground :background :weight :slant :underline :font :padding :box
                 :border-radius :opacity :shadow :backdrop-blur :hover))
 
 ;; The two words `:weight' accepts, and the two `:slant' does.
@@ -287,8 +288,9 @@ vocabulary `defface' knows, each value of the right shape, and no name twice."
 CSS class a renderer draws the face with, or @code{#f} for a face that is only a
 value.  @var{light} and @var{dark} are attribute alists, each entry one of
 @code{:foreground}, @code{:background}, @code{:weight}, @code{:slant},
-@code{:underline}, @code{:padding}, @code{:box} and @code{:border-radius}.
-@code{:hover} is the one entry whose value is another alist of those attributes:
+@code{:underline}, @code{:font}, @code{:padding}, @code{:box} and
+@code{:border-radius}.  @code{:hover} is the one entry whose value is another
+alist of those attributes:
 what the element does while the pointer is over it, rendered as
 @code{.class:hover} right after the face's own rule (ADR-095).
 
@@ -348,6 +350,7 @@ face is a colour nobody sees and a sentence nobody reads."
        [(:weight) (format #f "font-weight: ~a;" (cdr pair))]
        [(:slant) (format #f "font-style: ~a;" (cdr pair))]
        [(:underline) (and (cdr pair) "text-decoration-line: underline;")]
+       [(:font) (format #f "font: ~a;" (cdr pair))]
        [(:padding) (format #f "padding: ~a;" (cdr pair))]
        [(:box) (format #f "border: ~a;" (cdr pair))]
        [(:border-radius) (format #f "border-radius: ~a;" (cdr pair))]
@@ -398,6 +401,28 @@ dead CSS."
           '())))
     (face-registry-faces registry))
    "\n"))
+
+(define (face-css registry name theme)
+  "Return the resting CSS rule for the face @var{name} in @var{theme}, or @code{#f}.
+
+It is the rule `faces-css' puts in the chrome stylesheet for that face, as a
+value on its own: the page's hint labels are drawn by a page script rather
+than the chrome, and they read their look from here so a mode's `defface'
+restyles them exactly as it restyles a tab (ADR-094).  A face's `:hover' rule
+stays in the chrome stylesheet: page labels are not pointer targets, so they
+have no hover state to render.  A face the registry does not hold, or one with
+no CSS class, answers @code{#f}; a theme that is not @code{light} or @code{dark}
+is refused by name."
+  (check-registry 'face-css registry)
+  (unless (symbol? name)
+    (refuse 'face-css "a face is named by a symbol, not ~s" name))
+  (unless (memq theme face-themes)
+    (refuse 'face-css "a stylesheet is for light or dark, not ~s" theme))
+  (let* ((face (face-registry-ref registry name))
+         (class (and face (face-class face))))
+    (and class
+      (css-rule (string-append "." class)
+                (face-attributes face theme)))))
 
 ;; ====== Reading one back ======
 
@@ -686,6 +711,17 @@ red in both themes."
            "A link or a name that opens something."
            #:light '((:foreground . "#0b57d0") (:underline . #t))
            #:dark '((:foreground . "#8ab4f8") (:underline . #t)))
+  (defface registry 'hint-label
+           "The label boxes hint paints over a page's links, buttons and fields."
+           #:class "anansi-hint-label"
+           #:light '((:foreground . "#1a1a1a") (:background . "#ffd54f")
+                     (:weight . bold) (:font . "bold 12px/1.2 monospace")
+                     (:padding . "2px 4px") (:border-radius . "3px")
+                     (:shadow . "0 1px 3px rgba(0,0,0,.4)"))
+           #:dark '((:foreground . "#101820") (:background . "#ffd479")
+                    (:weight . bold) (:font . "bold 12px/1.2 monospace")
+                    (:padding . "2px 4px") (:border-radius . "3px")
+                    (:shadow . "0 1px 3px rgba(0,0,0,.4)")))
   (defface registry 'region
            "The selected region."
            #:light '((:background . "#cfe3ff"))

@@ -618,11 +618,15 @@
                ;; M3-08: what a mode compiles for the host.  `intercept' and
                ;; `content' are the rules themselves (or the producer that answers
                ;; them, which is how a mode reads its configuration); the two
-               ;; `-rules' readers are what the bundle and a test call.
+               ;; `-rules' readers are what the bundle and a test call.  `hints'
+               ;; is the element-hint policy `hint' compiles into its page script
+               ;; (ADR-094's update), with its own `-rules' reader.
                mode-intercept
                mode-content
+               mode-hints
                mode-intercept-rules
                mode-content-rules
+               mode-hint-rules
                make-mode-registry
                mode-registry?
                define-mode
@@ -701,6 +705,7 @@
                define-default-faces!
                apply-appearance!
                faces-css
+               face-css
                describe-face-text
                list-faces-text
                ;; M3-08 (ADR-100): the compiled policy bundle as the core's value
@@ -773,7 +778,7 @@
 ;;          the command and nothing else.
 
 (define %version
-  "1.1.29")
+  "1.1.30")
 
 (define (anansi-version)
   "Return the version of this checkout as a string.

@@ -41,6 +41,12 @@
 ;;                 `content' section (M3-08): user CSS, the dark sheet, or a
 ;;                 script.  They are data for the same reason: a page's content
 ;;                 path is never Scheme;
+;;   hints         the element-hint rules the core compiles into the script
+;;                 `hint' evaluates (ADR-094's update): an `include' selector to
+;;                 hint more than the base set, or an `exclude' selector to hint
+;;                 less.  They are alists like intercept and content rules, so a
+;;                 mode adds or removes hintable elements the same way it adds a
+;;                 content rule;
 ;;   enable        an optional procedure run when the mode is enabled on a
 ;;                 buffer, called as `(enable session buffer mode)';
 ;;   disable       an optional procedure run when it is disabled, same arguments.
@@ -101,8 +107,10 @@
             mode-capability-vocabulary
             mode-intercept
             mode-content
+            mode-hints
             mode-intercept-rules
             mode-content-rules
+            mode-hint-rules
             mode-enable
             mode-disable
             make-mode-registry
@@ -220,6 +228,9 @@ it by name, and the grant a person gives is asked for by one of these words.
 
 ;; The content kinds a mode may compile.
 (define %content-kinds '("css" "script"))
+
+;; The element-hint actions a mode may compile (ADR-094's update).
+(define %hint-actions '("include" "exclude"))
 
 ;; When a content script runs, if it says.  A sheet is injected wherever it
 ;; applies, so a kind of `css' ignores this key; a script may ask for the
@@ -363,6 +374,28 @@ it by name, and the grant a person gives is asked for by one of these words.
               when-value))
     rule))
 
+;; One element-hint rule: an `include' or `exclude' selector.  The collect
+;; script `(anansi hint)' builds adds an include selector to the hintable set and
+;; skips any element an exclude selector matches or contains, so a mode can say
+;; "also hint [data-hint]" or "never hint a field inside .login" with the same
+;; alist shape as the other rule sections.
+(define (check-hint-rule procedure rule)
+  (rule-keys procedure
+             "hints"
+             '("action" "selector")
+             '("action" "selector")
+             rule)
+  (let ((action (assoc-ref rule "action"))
+        (selector (assoc-ref rule "selector")))
+    (unless (member action %hint-actions)
+      (refuse procedure
+              "a mode's hint action is one of ~s, not ~s"
+              %hint-actions
+              action))
+    (when (string-null? (string-trim-both selector))
+      (refuse procedure "a mode's hint rule has an empty selector"))
+    rule))
+
 ;; The rules a mode declares for one slot: either a list of rules, validated
 ;; here, or a procedure that answers one.  A procedure is what a mode whose rules
 ;; depend on the configuration uses (M3-08's blocklist reads its patterns from
@@ -412,7 +445,7 @@ it by name, and the grant a person gives is asked for by one of these words.
 ;; session's back.
 (define-record-type <mode>
   (%make-mode name documentation keymap priority events capabilities intercept
-              content enable disable)
+              content hints enable disable)
   %mode?
   (name %mode-name)
   (documentation %mode-documentation)
@@ -422,6 +455,7 @@ it by name, and the grant a person gives is asked for by one of these words.
   (capabilities %mode-capabilities)
   (intercept %mode-intercept)
   (content %mode-content)
+  (hints %mode-hints)
   (enable %mode-enable)
   (disable %mode-disable))
 
@@ -434,6 +468,7 @@ it by name, and the grant a person gives is asked for by one of these words.
                     (capabilities '())
                     (intercept '())
                     (content '())
+                    (hints '())
                     (enable #f)
                     (disable #f))
   "Return a new mode called @var{name}.
@@ -465,6 +500,13 @@ also be a procedure called as @code{(RULES session buffer mode)} when the bundle
 is compiled, which is how a mode whose rules come from the configuration (the
 blocklist's patterns, the user CSS file) declares them.  The host executes the
 rules; no request and no page text crosses into Lisp.
+
+@var{hints} is the mode's element-hint policy (ADR-094's update): an alist rule
+per entry with an @code{action} of @code{include} or @code{exclude} and a CSS
+@code{selector}.  An include selector joins the elements `hint' labels; an
+element an exclude selector matches (or contains) is skipped.  Like the other
+rule sections it may be a procedure called as @code{(RULES session buffer mode)}
+when `hint' builds its page script.
 
 @var{enable} and @var{disable} are optional callbacks, called as
 @code{(@var{enable} session buffer mode)} when the mode is turned on for a buffer
@@ -517,6 +559,7 @@ that rewrites headers spells it as one entry more:
               (check-capability-list 'make-mode capabilities)
               (check-rule-source 'make-mode "intercept" check-intercept-rule intercept)
               (check-rule-source 'make-mode "content" check-content-rule content)
+              (check-rule-source 'make-mode "hints" check-hint-rule hints)
               (check-callback 'make-mode "enable" enable)
               (check-callback 'make-mode "disable" disable)))
 
@@ -604,6 +647,16 @@ into the page (M3-08): a @code{kind} of @code{css} or @code{script} and its
 procedure instead; `mode-content-rules' is the reader that resolves both."
   (%mode-content mode))
 
+(define (mode-hints mode)
+  "Return the element-hint rules @var{mode} compiles, or the procedure that answers them.
+
+The rules are the mode's hint policy (ADR-094's update): an @code{action} of
+@code{include} or @code{exclude} and the CSS @code{selector} it applies to.
+`hint' and `hint-new-tab' compile the enabled modes' rules into the collect
+script they evaluate, so a mode whose rules come from the configuration declares
+a procedure instead; `mode-hint-rules' is the reader that resolves both."
+  (%mode-hints mode))
+
 (define (mode-intercept-rules mode session buffer)
   "Return @var{mode}'s intercept rules for @var{session} and @var{buffer}, resolved.
 
@@ -633,6 +686,22 @@ The result is a fresh list, empty when the mode injects nothing."
             "content"
             (%mode-content mode)
             check-content-rule
+            session
+            buffer
+            mode))
+
+(define (mode-hint-rules mode session buffer)
+  "Return @var{mode}'s element-hint rules for @var{session} and @var{buffer}, resolved.
+
+A declared list comes back as itself, a producer is called once and its answer
+is checked.  The result is a fresh list, empty when the mode leaves hinting as
+the base selector defines it."
+  (unless (mode? mode)
+    (refuse 'mode-hint-rules "the rules of ~s are asked, and it is not a mode" mode))
+  (rules-of 'mode-hint-rules
+            "hints"
+            (%mode-hints mode)
+            check-hint-rule
             session
             buffer
             mode))
@@ -700,6 +769,7 @@ to \"who put it there?\"."
                       (capabilities '())
                       (intercept '())
                       (content '())
+                      (hints '())
                       (enable #f)
                       (disable #f))
   "Define a mode in @var{registry} and return it.
@@ -733,6 +803,7 @@ reload will replace the registry rather than edit it."
                          #:capabilities capabilities
                          #:intercept intercept
                          #:content content
+                         #:hints hints
                          #:enable enable
                          #:disable disable)))
     (%set-mode-registry-entries! registry
@@ -1065,6 +1136,7 @@ or print it."
    (or (granted-line mode grants) "")
    (rule-source-line "Intercept rules" (mode-intercept mode))
    (rule-source-line "Content rules" (mode-content mode))
+   (rule-source-line "Hint rules" (mode-hints mode))
    (mode-keys-line mode)
    "\n"))
 

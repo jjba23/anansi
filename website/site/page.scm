@@ -91,7 +91,8 @@ left alone, so the same procedure serves the bar, the footer and the cards."
                              gap-2))))
       (img (@ (src ,(root "resources/anansi-squircle-small.png"))
               (alt "")
-              (class ,(mk-class '(h-8 w-8 rounded-lg shadow-md)))))
+              (class ,(mk-class '(h-8 w-8 rounded-lg shadow-md))))
+           "")
       (span (@ (class ,(mk-class '(hg-gradient-text
                                    text-xl
                                    font-bold
@@ -142,29 +143,37 @@ reads, the framework's own meta and resources, and the stylesheet."
     ,(hygguile-recommended-meta)
     ,@(if description
         `((meta (@ (name "description")
-                   (content ,description))))
+                   (content ,description))
+                ""))
         '())
     (meta (@ (property "og:title")
-             (content ,title)))
+             (content ,title))
+          "")
     (meta (@ (property "og:site_name")
-             (content "anansi")))
+             (content "anansi"))
+          "")
     (meta (@ (property "og:type")
-             (content "website")))
+             (content "website"))
+          "")
     ,@(if description
         `((meta (@ (property "og:description")
-                   (content ,description))))
+                   (content ,description))
+                ""))
         '())
     ,@(if image
         `((meta (@ (property "og:image")
-                   (content ,image)))
+                   (content ,image))
+                "")
           (meta (@ (name "twitter:card")
-                   (content "summary_large_image"))))
+                   (content "summary_large_image"))
+                ""))
         '())
     ,(hygguile-recommended-resources)
     ;; Olive is the one stylesheet the site ships as a file of its own: it is
     ;; large enough to cache and the framework inlines everything else.
     (link (@ (rel "stylesheet")
-             (href ,(root "olive.min.css"))))))
+             (href ,(root "olive.min.css")))
+          "")))
 
 ;; ====== The shell ======
 

@@ -687,8 +687,9 @@ Define `name` in `registry` and return the face.
 CSS class a renderer draws the face with, or `#f` for a face that is only a
 value.  `light` and `dark` are attribute alists, each entry one of
 `:foreground`, `:background`, `:weight`, `:slant`,
-`:underline`, `:padding`, `:box` and `:border-radius`.
-`:hover` is the one entry whose value is another alist of those attributes:
+`:underline`, `:font`, `:padding`, `:box` and
+`:border-radius`.  `:hover` is the one entry whose value is another
+alist of those attributes:
 what the element does while the pointer is over it, rendered as
 `.class:hover` right after the face's own rule (ADR-095).
 
@@ -1117,6 +1118,19 @@ name that connects a face to one of them.  A face with no class is a value a
 mode can name and `describe-face' can explain; nothing draws it until a renderer
 asks for it.
 
+## `face-css`
+
+Return the resting CSS rule for the face `name` in `theme`, or `#f`.
+
+It is the rule `faces-css' puts in the chrome stylesheet for that face, as a
+value on its own: the page's hint labels are drawn by a page script rather
+than the chrome, and they read their look from here so a mode's `defface'
+restyles them exactly as it restyles a tab (ADR-094).  A face's `:hover' rule
+stays in the chrome stylesheet: page labels are not pointer targets, so they
+have no hover state to render.  A face the registry does not hold, or one with
+no CSS class, answers `#f`; a theme that is not `light` or `dark`
+is refused by name.
+
 ## `face-dark`
 
 Return `face`'s attributes for the dark theme, as an alist.
@@ -1452,11 +1466,15 @@ kind and the site, and the preview is the address a link would open.  Typing the
 label narrows the prompt to that row, so the whole gesture is pressing the key,
 reading the label off the page, typing it and pressing Return.  The chosen row
 clicks the element through one more script -- a link follows, a button presses, a
-field takes the caret -- and says which hint it followed.  A page that changed
-since the labels were painted is refused by name as stale rather than acted on.
-The labels are removed when the prompt closes, whichever way it closes: Return,
-`ESC`, or another prompt replacing it.  A page with nothing to hint says so
-and opens no prompt, and a host that cannot evaluate a script refuses by name.
+field takes the caret -- and says which hint it followed.  The page's visible
+same-origin frames are read with it, and a cross-origin frame is named in the
+echo area rather than left out silently.  The labels wear the `hint-label`
+face of the session's theme, and the focused buffer's modes may include or
+exclude selectors from the hintable set.  A page that changed since the labels
+were painted is refused by name as stale rather than acted on.  The labels are
+removed when the prompt closes, whichever way it closes: Return, `ESC`, or
+another prompt replacing it.  A page with nothing to hint says so and opens no
+prompt, and a host that cannot evaluate a script refuses by name.
 
 ```
 (hint session)
@@ -1472,7 +1490,8 @@ a tab -- and the chosen row opens its address through `tab-new`, so the new
 tab is a child of this one by the session's `open-new-tab-policy`.  The
 labels are removed before the tab opens, because the page they were painted on is
 no longer the one the person is looking at.  A page with no links says so and
-opens no prompt.
+opens no prompt; a cross-origin frame the script could not read is named in the
+echo area.
 
 ## `history-node`
 
@@ -1898,6 +1917,13 @@ is compiled, which is how a mode whose rules come from the configuration (the
 blocklist's patterns, the user CSS file) declares them.  The host executes the
 rules; no request and no page text crosses into Lisp.
 
+`hints` is the mode's element-hint policy (ADR-094's update): an alist rule
+per entry with an `action` of `include` or `exclude` and a CSS
+`selector`.  An include selector joins the elements `hint' labels; an
+element an exclude selector matches (or contains) is skipped.  Like the other
+rule sections it may be a procedure called as `(RULES session buffer mode)`
+when `hint' builds its page script.
+
 `enable` and `disable` are optional callbacks, called as
 `(@var{enable` session buffer mode)} when the mode is turned on for a buffer
 and with the same three arguments when it is turned off.  They are where a mode
@@ -2248,6 +2274,24 @@ run per buffer and do not touch the session's hook registry (M3-02).  M3-06's
 policy bundle checks the declaration against the events the host forwards, but it
 does not narrow forwarding yet.  `describe-mode' prints it so a user can see what
 a mode touches.
+
+## `mode-hint-rules`
+
+Return `mode`'s element-hint rules for `session` and `buffer`, resolved.
+
+A declared list comes back as itself, a producer is called once and its answer
+is checked.  The result is a fresh list, empty when the mode leaves hinting as
+the base selector defines it.
+
+## `mode-hints`
+
+Return the element-hint rules `mode` compiles, or the procedure that answers them.
+
+The rules are the mode's hint policy (ADR-094's update): an `action` of
+`include` or `exclude` and the CSS `selector` it applies to.
+`hint' and `hint-new-tab' compile the enabled modes' rules into the collect
+script they evaluate, so a mode whose rules come from the configuration declares
+a procedure instead; `mode-hint-rules' is the reader that resolves both.
 
 ## `mode-intercept`
 

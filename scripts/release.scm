@@ -163,6 +163,42 @@ forgot this copy is a Nix package that refuses its own program."
          (match (and text (regexp-exec %nix-version text))))
     (and match (match:substring match 1))))
 
+(define (debian-version)
+  "Return the upstream version the Debian changelog names, or #f.
+
+The changelog's first line is `anansi (1.2.3-1) unstable; urgency=medium': the
+upstream version is what comes before the Debian revision, because the package
+version as Debian spells it carries a `-revision' the core's `anansi-version'
+does not.  A bump that forgot this copy is a Debian package whose version
+disagrees with the launcher `maak debian-package' smokes."
+  (let* ((text (read-text (repo-path "packaging/debian/anansi/debian/changelog")))
+         (line (and text
+                 (find (lambda (line) (string-prefix? "anansi (" line))
+                       (string-split text #\newline)))))
+    (and line
+      (let* ((open (string-contains line "("))
+             (close (string-contains line ")"))
+             (full (and open close (> close open)
+                     (substring line (+ open 1) close)))
+             (parts (and full (string-split full #\-))))
+        (and parts
+          (let loop ((rest parts) (acc '()))
+            (if (null? (cdr rest))
+              (string-join (reverse acc) "-")
+              (loop (cdr rest) (cons (car rest) acc)))))))))
+
+(define (void-version)
+  "Return the version the Void template names, or #f.
+
+The template's `version=' line is what `maak void-package' looks for in the
+.xbps package it builds, so a bump that forgot this copy is a Void package
+whose filename names another version than the launcher inside it."
+  (let* ((text (read-text (repo-path "packaging/void/anansi/template")))
+         (line (and text
+                 (find (lambda (line) (string-prefix? "version=" line))
+                       (string-split text #\newline)))))
+    (and line (string-trim-both (substring line (string-length "version="))))))
+
 (define (git-head)
   "Return the full object name of HEAD, or #f when this is not a git checkout."
   (let-values (((status text) (capture "git" "-C" %repo "rev-parse" "HEAD")))
@@ -212,7 +248,9 @@ the tag exists, and a release task should not print an error it expects."
   (let ((cargo (cargo-version))
         (core (core-version))
         (guix (guix-version))
-        (nix (nix-version)))
+        (nix (nix-version))
+        (debian (debian-version))
+        (void (void-version)))
     (cond
       [(not cargo)
        (list "Cargo.toml names no version in [workspace.package]")]
@@ -230,6 +268,18 @@ the tag exists, and a release task should not print an error it expects."
            '()
            (list (format #f "default.nix names ~a and Cargo.toml names ~a"
                          (or nix "no version") cargo)))
+         (if (equal? debian cargo)
+           '()
+           (list (format #f (string-append
+                             "packaging/debian/anansi/debian/changelog "
+                             "names ~a and Cargo.toml names ~a")
+                         (or debian "no version") cargo)))
+         (if (equal? void cargo)
+           '()
+           (list (format #f (string-append
+                             "packaging/void/anansi/template "
+                             "names ~a and Cargo.toml names ~a")
+                         (or void "no version") cargo)))
          (if (release-notes-heading cargo)
            '()
            (list (format #f "docs/release-notes.md has no entry for v~a" cargo)))
@@ -255,7 +305,9 @@ the tag exists, and a release task should not print an error it expects."
       (refuse "the version copies disagree (~a finding~a)"
               (length findings) (if (= 1 (length findings)) "" "s")))
     (format #t (string-append "release: version ~a agrees in Cargo.toml, "
-                              "core/anansi/api.scm, guix.scm, default.nix and "
+                              "core/anansi/api.scm, guix.scm, default.nix, "
+                              "packaging/debian/anansi/debian/changelog, "
+                              "packaging/void/anansi/template and "
                               "docs/release-notes.md~%")
             version)
     version))

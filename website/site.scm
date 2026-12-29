@@ -67,12 +67,26 @@
                target))))
        (scandir from (lambda (name) (not (member name '("." "..")))))))
 
+;; A tree removed with its files and directories: the site is rebuilt from
+;; nothing every run, so a page a change deleted cannot stay behind.
+(define (delete-tree path)
+  "Remove PATH, a file or a directory and everything under it."
+  (if (eq? 'directory (stat:type (stat path)))
+    (begin
+      (for-each (lambda (name)
+                  (delete-tree (string-append path "/" name)))
+                (scandir path
+                         (lambda (name)
+                           (not (member name '("." ".."))))))
+      (rmdir path))
+    (delete-file path)))
+
 ;; ====== The render ======
 
 ;; A clean tree every time: a page that a change deleted would otherwise stay
 ;; behind and be served by the next `python3 -m http.server' or `darkhttpd'.
 (when (file-exists? dist)
-  (delete-file-recursively dist))
+  (delete-tree dist))
 
 (mkdir-p dist)
 

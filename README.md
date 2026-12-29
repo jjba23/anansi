@@ -27,7 +27,8 @@
 [the long film (MP4, 77 s, 1280x1080)](resources/anansi-demo.mp4) ·
 [the short film (GIF, 36 s)](resources/anansi-demo.gif) ·
 [a clip per feature (GIF)](resources/docs/buffers.gif) ·
-[the manual, with clips](docs/manual.md)
+[the manual, with clips](docs/manual.md) ·
+[the website](https://jjba23.github.io/anansi/)
 
 > Every command is reachable from `M-x`, every command has a docstring, and a maskable key map with a which-key panel sits under it all.
 
@@ -38,7 +39,7 @@
 core that owns the browser state and reloads from source while the window stays
 up, and a Rust host that owns the platform.
 
-The last tag is `v1.1.29`; the [release notes](docs/release-notes.md) say what
+The last tag is `v1.1.30`; the [release notes](docs/release-notes.md) say what
 each tag added and the [roadmap](docs/roadmap.md) says what is next.
 
 ### What works today
@@ -180,7 +181,7 @@ real-browser checks for deny, grant and a stored decision; its page
 accessibility tree is CEF's own windowless AX tree since `v1.1.8` (ADR-081),
 read over the AT-SPI bus by a screen-reader smoke test.
 
-macOS and Windows are planned ports (ADR-096), the Emacs client baby steps is workingis, and Servo stays experimental for now.
+macOS and Windows are planned ports (ADR-096), the Emacs client has its first slice, and Servo stays experimental for now.
 
 ## Documentation
 
@@ -193,6 +194,7 @@ macOS and Windows are planned ports (ADR-096), the Emacs client baby steps is wo
 |[the host](docs/host.md)                   |the Rust host, IPC, key routing and the engine layer                    |
 |[the port contract](docs/port-contract.md) |the window state line, the page surface and the policy bundle, for ports|
 |[the API reference](docs/api.md)           |the public Scheme surface and its docstrings, generated (M8-04)         |
+|[the migration notes](docs/migration.md)   |what a v0.4 (navigisto) config, script or habit has to change           |
 |[quality](docs/quality.md)                 |budgets, security and privacy, testing and CI                           |
 |[the repository layout](docs/repository.md)|repository layout and the task runner                                   |
 |[the roadmap](docs/roadmap.md)             |the release line and links to the GitHub milestones                     |
@@ -281,8 +283,11 @@ one word:
 `chromium`, `webkit` and `servo` are aliases of `cef-runtime`, `webkit-runtime`
 and `servo-runtime`.
 
-`maak build-chromium` needs the pinned CEF distribution (below),
-`maak build-webkit` needs `webkitgtk-6.0.pc` on pkg-config's path,
+`maak build-chromium` needs the pinned CEF distribution (below) and the runtime
+libraries `libcef.so` links -- NSS, NSPR, CUPS and udev -- visible to
+`pkg-config`; the pinned Guix manifest and the Nix development shell carry
+them, and the task adds their library directories to the linker and loader
+paths.  `maak build-webkit` needs `webkitgtk-6.0.pc` on pkg-config's path,
 `maak build-servo` compiles `libservo` 0.9 from the pinned crates, and each task
 names its missing prerequisite before cargo starts.
 

@@ -375,7 +375,8 @@ the paragraph, so the match has to say where it starts."
              (class ,(mk-class '(inline-block
                                  align-middle
                                  h-6
-                                 w-auto)))))
+                                 w-auto))))
+          "")
     (img #:src url
          #:alt alt
          #:img-classes '(max-w-full h-auto))))

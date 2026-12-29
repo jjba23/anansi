@@ -140,6 +140,15 @@
               cairo
               graphene
               harfbuzz
+              # `libcef.so` names NSS, NSPR, CUPS and udev among its DT_NEEDED
+              # entries, and GNU ld resolves those symbols while linking the
+              # Chromium adapter.  `maak build-chromium` asks pkg-config for
+              # their library directories and hands them to GCC through
+              # LIBRARY_PATH, so the development shell carries them (#52).
+              nspr
+              nss
+              cups
+              eudev
               # glib's `glib-2.0.pc' lists `sysprof-capture-4' and `gio-2.0.pc'
               # lists `libselinux' as requirements, and nixpkgs builds glib with
               # both features without propagating their development files into a
