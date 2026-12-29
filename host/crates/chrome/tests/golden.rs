@@ -226,9 +226,9 @@ const CASES: &[Case] = &[
         regions: &[Region {
             name: "prompt",
             x: 0,
-            y: 560,
+            y: 520,
             width: 1280,
-            height: 240,
+            height: 280,
         }],
         build: palette,
     },

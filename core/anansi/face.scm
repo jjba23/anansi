@@ -33,9 +33,11 @@
 ;; is something GTK's CSS can say: `:foreground', `:background', `:weight'
 ;; (`normal' or `bold'), `:slant' (`normal' or `italic'), `:underline' (a
 ;; boolean), `:padding', `:box' (a CSS border), `:border-radius', `:opacity' (a
-;; number from 0 through 1), `:shadow' (a CSS `box-shadow') and
-;; `:backdrop-blur' (a CSS blur length, or a number of pixels, for the frosted
-;; glass a compositor draws behind a translucent surface).  A face is not a
+;; number from 0 through 1), `:shadow' (a CSS `box-shadow'), `:backdrop-blur'
+;; (a CSS blur length, or a number of pixels, for the frosted glass a compositor
+;; draws behind a translucent surface, saturated so the glass keeps its colour)
+;; and `:transition' (a CSS `transition' shorthand, for motion between the
+;; states a face renders).  A face is not a
 ;; stylesheet: a mode that needs a rule this vocabulary cannot say is a mode
 ;; that needs a new attribute, added here once.
 ;;
@@ -90,7 +92,8 @@
 ;; keeps no interaction sheet of its own.
 (define %attribute-names
   '(:foreground :background :weight :slant :underline :font :padding :box
-                :border-radius :opacity :shadow :backdrop-blur :hover))
+                :border-radius :opacity :shadow :backdrop-blur :transition
+                :hover))
 
 ;; The two words `:weight' accepts, and the two `:slant' does.
 (define %weights '(normal bold))
@@ -288,8 +291,9 @@ vocabulary `defface' knows, each value of the right shape, and no name twice."
 CSS class a renderer draws the face with, or @code{#f} for a face that is only a
 value.  @var{light} and @var{dark} are attribute alists, each entry one of
 @code{:foreground}, @code{:background}, @code{:weight}, @code{:slant},
-@code{:underline}, @code{:font}, @code{:padding}, @code{:box} and
-@code{:border-radius}.  @code{:hover} is the one entry whose value is another
+@code{:underline}, @code{:font}, @code{:padding}, @code{:box},
+@code{:border-radius}, @code{:opacity}, @code{:shadow}, @code{:backdrop-blur}
+and @code{:transition}.  @code{:hover} is the one entry whose value is another
 alist of those attributes:
 what the element does while the pointer is over it, rendered as
 @code{.class:hover} right after the face's own rule (ADR-095).
@@ -341,6 +345,12 @@ face is a colour nobody sees and a sentence nobody reads."
     (string-append (css-number value) "px")
     value))
 
+;; The saturation a frosted surface gets back.  A backdrop blur alone averages
+;; the colours behind the glass and greys them out; the slightly raised
+;; saturation is what makes a translucent panel read as frosted glass rather
+;; than as a washed-out sheet (GTK 4.22 accepts `saturate(n)' in a filter list).
+(define %frost-saturation 1.4)
+
 (define (css-declarations attributes)
   (filter-map
    (lambda (pair)
@@ -356,8 +366,10 @@ face is a colour nobody sees and a sentence nobody reads."
        [(:border-radius) (format #f "border-radius: ~a;" (cdr pair))]
        [(:opacity) (format #f "opacity: ~a;" (css-number (cdr pair)))]
        [(:shadow) (format #f "box-shadow: ~a;" (cdr pair))]
-       [(:backdrop-blur) (format #f "backdrop-filter: blur(~a);"
-                                 (blur-length (cdr pair)))]
+       [(:backdrop-blur) (format #f "backdrop-filter: blur(~a) saturate(~a);"
+                                 (blur-length (cdr pair))
+                                 %frost-saturation)]
+       [(:transition) (format #f "transition: ~a;" (cdr pair))]
        [else #f]))
    attributes))
 
@@ -715,11 +727,11 @@ red in both themes."
            "The label boxes hint paints over a page's links, buttons and fields."
            #:class "anansi-hint-label"
            #:light '((:foreground . "#1a1a1a") (:background . "#ffd54f")
-                     (:weight . bold) (:font . "bold 12px/1.2 monospace")
+                     (:weight . bold) (:font . "bold 12px monospace")
                      (:padding . "2px 4px") (:border-radius . "3px")
                      (:shadow . "0 1px 3px rgba(0,0,0,.4)"))
            #:dark '((:foreground . "#101820") (:background . "#ffd479")
-                    (:weight . bold) (:font . "bold 12px/1.2 monospace")
+                    (:weight . bold) (:font . "bold 12px monospace")
                     (:padding . "2px 4px") (:border-radius . "3px")
                     (:shadow . "0 1px 3px rgba(0,0,0,.4)")))
   (defface registry 'region
@@ -739,18 +751,22 @@ red in both themes."
            "A tab that is not the current one."
            #:class "anansi-tab"
            #:light '((:foreground . "#444444") (:padding . "2px 8px")
-                     (:border-radius . "4px")
+                     (:border-radius . "6px")
+                     (:transition . "background-color 140ms ease, color 140ms ease")
                      (:hover (:background . "rgba(128, 128, 128, 0.18)")))
            #:dark '((:foreground . "#bbbbbb") (:padding . "2px 8px")
-                    (:border-radius . "4px")
+                    (:border-radius . "6px")
+                    (:transition . "background-color 140ms ease, color 140ms ease")
                     (:hover (:background . "rgba(128, 128, 128, 0.18)"))))
   (defface registry 'tab-active
            "The tab the core made current."
            #:class "anansi-tab-active"
            #:light '((:foreground . "#000000") (:background . "#ffffff")
-                     (:weight . bold) (:box . "1px solid #c9d6e8"))
+                     (:weight . bold) (:box . "1px solid #c9d6e8")
+                     (:shadow . "0 1px 3px rgba(0, 0, 0, 0.16)"))
            #:dark '((:foreground . "#ffffff") (:background . "#2d3f55")
-                    (:weight . bold) (:box . "1px solid #3a5f8a")))
+                    (:weight . bold) (:box . "1px solid #3a5f8a")
+                    (:shadow . "0 1px 3px rgba(0, 0, 0, 0.35)")))
   (defface registry 'tab-pinned
            "A tab the user pinned."
            #:class "anansi-tab-pinned"
@@ -770,33 +786,43 @@ red in both themes."
            "The keys a half-typed prefix can continue with."
            #:class "anansi-which-key"
            #:light '((:foreground . "#333333") (:background . "#f7f9fc")
-                     (:padding . "4px 8px") (:box . "1px solid #c9d6e8"))
+                     (:padding . "4px 8px") (:box . "1px solid #c9d6e8")
+                     (:border-radius . "8px")
+                     (:shadow . "0 6px 20px rgba(0, 0, 0, 0.16)"))
            #:dark '((:foreground . "#cccccc") (:background . "#20262e")
-                    (:padding . "4px 8px") (:box . "1px solid #3a5f8a")))
+                    (:padding . "4px 8px") (:box . "1px solid #3a5f8a")
+                    (:border-radius . "8px")
+                    (:shadow . "0 6px 20px rgba(0, 0, 0, 0.45)")))
   (defface registry 'prompt
            "The prompt panel that floats over the page with its title, input and rows."
            #:class "anansi-prompt"
            #:light '((:foreground . "#333333") (:background . "#ffffff")
-                     (:padding . "4px 0") (:box . "1px solid #c9d6e8")
-                     (:border-radius . "6px"))
+                     (:padding . "6px 0") (:box . "1px solid #c9d6e8")
+                     (:border-radius . "10px")
+                     (:shadow . "0 12px 32px rgba(0, 0, 0, 0.18)"))
            #:dark '((:foreground . "#e6e6e6") (:background . "#232830")
-                    (:padding . "4px 0") (:box . "1px solid #3a5f8a")
-                    (:border-radius . "6px")))
+                    (:padding . "6px 0") (:box . "1px solid #3a5f8a")
+                    (:border-radius . "10px")
+                    (:shadow . "0 12px 32px rgba(0, 0, 0, 0.45)")))
   (defface registry 'context-menu
            "The traditional context menu that opens at the pointer over the page."
            #:class "anansi-context-menu"
            #:light '((:background . "#ffffff") (:foreground . "#333333")
-                     (:padding . "4px 0") (:box . "1px solid #c9d6e8")
-                     (:border-radius . "6px"))
+                     (:padding . "6px 0") (:box . "1px solid #c9d6e8")
+                     (:border-radius . "10px")
+                     (:shadow . "0 12px 32px rgba(0, 0, 0, 0.20)"))
            #:dark '((:background . "#232830") (:foreground . "#e6e6e6")
-                    (:padding . "4px 0") (:box . "1px solid #3a5f8a")
-                    (:border-radius . "6px")))
+                    (:padding . "6px 0") (:box . "1px solid #3a5f8a")
+                    (:border-radius . "10px")
+                    (:shadow . "0 12px 32px rgba(0, 0, 0, 0.45)")))
   (defface registry 'prompt-row
            "One row of the prompt's list."
            #:class "anansi-prompt-row"
-           #:light '((:foreground . "#333333") (:padding . "1px 8px")
+           #:light '((:foreground . "#333333") (:padding . "1px 10px")
+                     (:transition . "background-color 120ms ease, color 120ms ease")
                      (:hover (:background . "rgba(128, 128, 128, 0.14)")))
-           #:dark '((:foreground . "#cccccc") (:padding . "1px 8px")
+           #:dark '((:foreground . "#cccccc") (:padding . "1px 10px")
+                    (:transition . "background-color 120ms ease, color 120ms ease")
                     (:hover (:background . "rgba(128, 128, 128, 0.14)"))))
   (defface registry 'prompt-title
            "The prompt's question."
@@ -827,7 +853,9 @@ red in both themes."
            "The close mark on a tab."
            #:class "anansi-tab-close"
            #:light '((:foreground . "#777777") (:padding . "0 4px")
+                     (:transition . "color 120ms ease")
                      (:hover (:foreground . "#b00020")))
            #:dark '((:foreground . "#999999") (:padding . "0 4px")
+                    (:transition . "color 120ms ease")
                     (:hover (:foreground . "#b00020"))))
   registry)

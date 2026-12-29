@@ -21,7 +21,7 @@ The [milestone list](https://github.com/jjba23/anansi/milestones) is the
 progress view.  A tracking issue opens with the goal, the task checklist and
 the exit criteria; each task issue holds its scope and its "done when".
 
-# The active plan (2026-12-29, v1.1.31)
+# The active plan (2026-12-29, v1.1.32)
 
 M9 is closed; the Linux 1.0 blockers in M6/M7/M8 are what stands between this
 tree and 1.0.0.
@@ -141,6 +141,34 @@ the frosted-glass surfaces; `protocol/fixtures/keys-emacs.json` and
 
 `maak reshot` re-recorded the demo film and doc clips with the solid prompt
 panel.
+
+## Settled in v1.1.32: the chrome moves, carries depth, and the glass keeps its colour
+
+The face vocabulary gains `:transition`, a CSS `transition` shorthand rendered
+as `transition: ...;` in a face's own rule; the default `tab`, `tab-close` and
+`prompt-row` faces use it so a hover, the prompt's selection and the active tab
+ease between states (ADR-071's update).  `:backdrop-blur` renders
+`backdrop-filter: blur(<length>) saturate(1.4)`, so the frosted glass keeps the
+colour of what is behind it instead of greying out, while the `blur`,
+`chrome-opacity`, `frosted-glass` and preset rows are unchanged.
+
+The floating surfaces carry depth in the defaults: `prompt` and `context-menu`
+a 10px radius and a shadow, `which-key` an 8px radius and a shadow, and
+`tab-active` a small shadow.  The window insets the ordinary bottom prompt 12
+points from the page area's edges (`PROMPT_INSET`), so it floats as a card with
+its radius and shadow showing, while a context menu keeps its pointer-anchored
+margins and clamping.  A horizontal tab strip's tabs keep their natural width
+beside their close marks (the strip itself still spans the window) where a
+vertical strip's rows still fill their column -- `tab_rows_fill` is the one
+predicate -- and clickable tabs, close marks and prompt rows show a pointer
+cursor.
+
+The `hint-label` face's `:font` becomes the shorthand GTK 4.22 parses (`bold
+12px monospace`): the `size/line-height` form printed `Expected a string` on
+every window and dropped the whole rule (ADR-094's update).
+`protocol/fixtures/policy.json` and the chrome golden images
+(`host/crates/chrome/tests/golden/`, with the palette crop widened to y 520 and
+280 high to cover the card) are regenerated, and `docs/api.md` is refreshed.
 
 ## Settled in v1.1.31: a responsive website and two shell fixes
 
@@ -569,6 +597,7 @@ control rather than a renderer; its first slice is `v1.1.9`'s).
 
 | Tag | What it is | Installable |
 | --- | --- | --- |
+| `1.1.32` | the chrome moves and carries depth: the face vocabulary gains `:transition` and the default tab, close mark and prompt row ease (ADR-071's update), `:backdrop-blur` renders `blur(...) saturate(1.4)`, the floating surfaces carry radii and shadows, the bottom prompt floats as an inset card, a horizontal strip's tabs keep their natural width beside their close marks with a pointer cursor, and the `hint-label` font is the shorthand GTK parses (ADR-094's update); `protocol/fixtures/policy.json`, the chrome goldens and `docs/api.md` are regenerated | yes |
 | `1.1.31` | a responsive website and two shell fixes: the site's header, documentation sidebar/menu and table of contents adapt to phones and wide screens, `site.css` joins the pruned stylesheet, the landing page reads the workspace version, README and the repository homepage link to <https://jointhefreeworld.org/anansi/>, and `.github/workflows/site.yml` deploys through Byggsteg while GitHub Pages stays disabled; WebKit tasks canonicalize `GUIX_LOCPATH`, `LOCPATH` and `LIBVA_DRIVERS_PATH` so bubblewrap does not mount onto a symlink destination in a Guix shell (#53); CEF builds pass `-Wl,-rpath-link` through `RUSTFLAGS` for every library libcef.so names and add `at-spi2-core`, `dbus` and `alsa-lib` to the Guix manifest and Nix dev shell (#52) | yes |
 | `1.1.30` | the website ships: `website/site.scm` and `website/prune.scm` render `website/dist` cleanly, `.github/workflows/site.yml` builds and deploys it to GitHub Pages with pinned `guile-uuid` and sister checkouts, and ADR-101 records the publishing decision; element hints (#50) wear the `hint-label` face, work in same-origin frames, refuse stale elements and take per-mode `#:hints` selectors; `maak debian-package`/`maak void-package` and the packaging CI job cover the Debian and Void recipes (#44, ADR-102); `maak build-chromium` and the CEF tasks add NSS/NSPR/CUPS/udev library directories from `pkg-config` to `LIBRARY_PATH`/`LD_LIBRARY_PATH`, and `manifest.scm`/the Nix dev shell carry those libraries (#52) | yes |
 | `1.1.29` | the docs read easier: `resources/anansi-squircle-small.png` (256x256, 39,545 bytes) is the logo the README shows, at 128 points; the README states what anansi is in one sentence and links the projects and standards it names, with the ADR row pointing at `docs/adr/README.md`; 77 Markdown files are re-wrapped so no paragraph runs past four lines or three sentences (2,924 to 5,251 paragraphs, the longest 40 lines to 13) and seven flattened `- item` runs are bullet lists again; text-preserving, with no change to the browser | yes |

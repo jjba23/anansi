@@ -233,3 +233,13 @@ refusals rather than leaving them vague.
   needs a private `Xvfb` and a real engine that the machine cutting this update
   did not have.  The clips are not re-recorded or embedded here; this is the
   remaining film gap in #50, named rather than claimed.
+
+## Update (v1.1.32): the label font is the shorthand GTK parses
+
+The default `hint-label` face's `:font` is `"bold 12px monospace"` rather than
+`"bold 12px/1.2 monospace"`: GTK 4.22's CSS parser rejects the `size/line-height`
+form of the `font` shorthand with `Expected a string` and drops the whole rule,
+so the chrome's stylesheet carried the hint-label colours, padding, radius and
+shadow in a rule no window drew (the golden test printed the parser error on
+every window).  A page's own CSS still accepts the line-height form, so the
+fallback chip `(anansi hint)` paints before a face arrives keeps it.

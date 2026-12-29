@@ -224,14 +224,14 @@
           (string-append
            ".anansi-glass { opacity: 0.5; "
            "box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35); "
-           "backdrop-filter: blur(12px); }")
+           "backdrop-filter: blur(12px) saturate(1.4); }")
           #:got (faces-css registry 'light)
           #:name "a rational opacity is written as the decimal CSS reads")
         (assert-equal
           #:expect
-          ".anansi-glass { opacity: 0.8; backdrop-filter: blur(16px); }"
+          ".anansi-glass { opacity: 0.8; backdrop-filter: blur(16px) saturate(1.4); }"
           #:got (faces-css registry 'dark)
-          #:name "a blur given as pixels is written with px")
+          #:name "a blur given as pixels is written with px, and the frost keeps its colour")
         (assert-matches #:pattern (make-regexp "not this vocabulary")
           #:got (refusal-message
                  (lambda () (defface registry 'bad "Bad opacity."
@@ -242,6 +242,33 @@
                  (lambda () (defface registry 'bad "Bad blur."
                                      #:light '((:backdrop-blur . 0)) #:dark '())))
           #:name "a zero blur is refused rather than drawn as a no-op rule")))
+
+    (test "a transition eases the states a face renders"
+      (let ((registry (make-face-registry)))
+        (defface registry 'row "A prompt row that eases its highlight."
+                 #:class "anansi-transition-row"
+                 #:light '((:foreground . "#111111")
+                           (:transition . "background-color 120ms ease, color 120ms ease")
+                           (:hover (:background . "#eeeeee")))
+                 #:dark '((:transition . "background-color 120ms ease")))
+        (assert-equal
+          #:expect
+          (string-append
+           ".anansi-transition-row { color: #111111; "
+           "transition: background-color 120ms ease, color 120ms ease; }\n"
+           ".anansi-transition-row:hover { background-color: #eeeeee; }")
+          #:got (faces-css registry 'light)
+          #:name "the transition is a declaration of the resting rule, hover after it")
+        (assert-equal
+          #:expect
+          ".anansi-transition-row { transition: background-color 120ms ease; }"
+          #:got (faces-css registry 'dark)
+          #:name "and each theme states its own timing")
+        (assert-matches #:pattern (make-regexp "not this vocabulary")
+          #:got (refusal-message
+                 (lambda () (defface registry 'bad "An empty transition."
+                                     #:light '((:transition . "")) #:dark '())))
+          #:name "an empty transition is refused rather than drawn as an empty declaration")))
 
     (test "apply-appearance rewrites surfaces, blur and the accent"
       (let* ((registry (define-default-faces! (make-face-registry)))
@@ -336,8 +363,8 @@
                                                        " background-color: #ffd54f;"))
                        #t)
           #:name "the hint-label face renders the class the page boxes carry")
-        (assert-true (and (string-contains light "font: bold 12px/1.2 monospace;") #t)
-          #:name "the label keeps its compact monospace font")
+        (assert-true (and (string-contains light "font: bold 12px monospace;") #t)
+          #:name "the label keeps its compact monospace font, in the shorthand GTK parses")
         (assert-true (and dark (not (string=? light dark)) #t)
           #:name "the dark theme renders its own rule")
         (defface registry 'hint-label

@@ -1,3 +1,76 @@
+# v1.1.32 -- a chrome that moves, carries depth, and freezes the glass in colour
+
+This is `v1.1.32`, a polish release for the window's chrome.  Hover, selection
+and the active tab ease instead of snapping, the frosted glass keeps its colour
+and the floating surfaces carry a radius and a shadow, the prompt floats as an
+inset card, the horizontal tab strip stops stretching every tab to an equal
+share of the window, and the hint-label face emits a font shorthand GTK
+actually parses.
+
+## Motion: a face can now say its own transition
+
+- The face vocabulary gains `:transition`, a CSS `transition` shorthand
+  rendered as `transition: ...;` in the face's own rule, for example
+  `(defface registry 'row "..." #:class "row" #:light '((:transition .
+  "background-color 120ms ease")) #:dark '())`.
+- The default `tab`, `tab-close` and `prompt-row` faces use it, so a hover, the
+  prompt's selected row and the active tab ease between their states; a mode
+  restates the timing with `defface` like any other attribute.
+
+## Frosted glass: colour, depth and a floating prompt
+
+- `:backdrop-blur` renders `backdrop-filter: blur(<length>) saturate(1.4)`, so
+  the glass keeps the colour of what is behind it instead of greying out; the
+  `blur` and `chrome-opacity` rows and the presets are unchanged.
+- `prompt` and `context-menu` carry a 10px radius and a shadow, `which-key` an
+  8px radius and a shadow, and `tab-active` a small shadow; all are face
+  attributes, so a mode can restyle them and the glass transformation leaves
+  them in place.
+- The ordinary bottom prompt is inset 12 points from the page area's edges
+  (`PROMPT_INSET` in `host/crates/chrome/src/native.rs`), so it floats as a card
+  with the face's radius and shadow showing; a context menu keeps its
+  pointer-anchored margins and clamping.
+
+## Layout and pointers
+
+- A horizontal tab strip's tabs keep their natural width beside their close
+  marks while the strip itself still spans the window; a vertical strip's rows
+  still fill their column.  `tab_rows_fill` is the one predicate that decides
+  it.
+- Clickable chrome rows -- tabs, their close marks and prompt rows -- show a
+  pointer cursor.
+
+## The hint-label face parses again
+
+- The default `hint-label` face's `:font` is `"bold 12px monospace"`.  GTK
+  4.22's CSS parser rejects `bold 12px/1.2 monospace` with `Expected a string`
+  and drops the whole `.anansi-hint-label` rule, which printed a parser warning
+  on every window the golden test opened; the labels' colours, padding, radius
+  and shadow now actually reach the chrome stylesheet.  A page's own CSS still
+  accepts the line-height form, so `(anansi hint)`'s fallback chip is unchanged.
+
+## Regenerated fixtures and goldens
+
+- `protocol/fixtures/policy.json` is regenerated from the default session
+  (`scripts/policy-bundle.scm`), and the chrome golden images under
+  `host/crates/chrome/tests/golden/` are re-recorded for the inset prompt, the
+  natural-width tabs, the rounded which-key panel and the active tab's shadow.
+  The palette crop now covers the whole prompt card (y 520, 280 high) and
+  `docs/api.md` is regenerated.
+
+## What is still not here
+
+The demo film has not been re-recorded.  `maak reshot` was attempted on the
+machine that cut this release and stops at the SRFI tab: after `reader-toggle`,
+typing `tab-new https://srfi.schemers.org/` leaves the palette at zero rows for
+the rest of the line; the same run fails at the same scene on the untouched
+v1.1.31 tree, so it is the film's typist on this machine and not the chrome
+(the film's own comment already describes a key the display dropped).  The
+film also still has no scene for hints, the heading outline or `tab-reopen`.
+The `.deb` and `.xbps` builds remain machine-dependent,
+the Chromium conformance job still waits on its runner image (#28, #2), and the
+macOS and Windows ports remain open (M10, M11).
+
 # v1.1.31 -- a responsive website, the WebKit sandbox fixed, and Chromium links every library
 
 This is `v1.1.31`.  The website is responsive on phones and wide screens and is

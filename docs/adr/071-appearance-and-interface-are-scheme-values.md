@@ -124,3 +124,32 @@ Per-surface corner radii, a native macOS/Windows appearance backend, or a
 compositor-side blur protocol.  The CSS the faces emit is the same on every
 port; drawing the blur behind a translucent window remains the platform's
 business.
+
+## Update (v1.1.32): motion, depth and a saturated frost
+
+- **The face vocabulary gains `:transition`** — a CSS `transition` shorthand
+  rendered as `transition: ...;` in the face's own rule.
+
+  The default `tab`, `tab-close` and `prompt-row` faces use it, so hover, the
+  prompt's selection and the active tab ease between their states instead of
+  snapping; a mode can state its own timing with `defface`.  It is the same
+  shape as `:hover`: a declaration a face renders, not a rule the window keeps
+  (ADR-095).
+- **`:backdrop-blur` renders `backdrop-filter: blur(<length>) saturate(1.4)`.**
+  A blur alone averages the colours behind the glass and greys them out; the
+  saturation is what makes the translucent surface read as frosted glass.  It
+  is still one attribute, so the appearance rows do not change.
+- **The floating surfaces carry depth in the defaults**: `prompt` and
+  `context-menu` a 10px radius and a shadow, `which-key` an 8px radius and a
+  shadow, and the active tab a small shadow.  This is what the per-surface
+  corner radii this record left open look like as values; a mode restyles any
+  of them with `defface` and `apply-appearance!` leaves them alone.
+- **The ordinary prompt floats as a card.**  The window insets the bottom
+  prompt 12 points from the page area's edges so the face's radius and shadow
+  show, while a context menu keeps its pointer-anchored margins.  A horizontal
+  tab strip's tabs keep their natural width beside their close marks (the
+  strip itself still spans the window) and the clickable rows show a pointer
+  cursor.
+- **The `hint-label` font became the shorthand GTK parses** (`bold 12px
+  monospace`), because GTK rejects the `size/line-height` form with a parser
+  error that dropped the whole rule (ADR-094's update).

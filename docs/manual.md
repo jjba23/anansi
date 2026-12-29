@@ -1083,7 +1083,7 @@ picks their colours and a mode's `defface` restyles them.  The session renders
 the face's resting rule and class for the current theme into the page
 (`face-css` is the public reader) and re-renders them on the next collection
 after a mode changes the face.  The default face keeps the compact
-`bold 12px/1.2 monospace` font the labels always had.  Each collection removes
+`bold 12px monospace` font the labels always had.  Each collection removes
 the previous labels and sheet before painting, so a second `hint` cannot stack
 labels.
 
@@ -2346,15 +2346,19 @@ stylesheet:
 
 The attribute names are `:foreground`, `:background`, `:weight`, `:slant`,
 `:underline`, `:font`, `:padding`, `:box`, `:border-radius`, `:opacity`,
-`:shadow`, `:backdrop-blur` and `:hover` -- the last whose value is another
-attribute list in the same vocabulary, stating what the element does while the
-pointer is over it.  `:font` is a CSS `font` shorthand, such as
-`"bold 12px/1.2 monospace"` on the default `hint-label` face.
+`:shadow`, `:backdrop-blur`, `:transition` and `:hover` -- the last whose value
+is another attribute list in the same vocabulary, stating what the element does
+while the pointer is over it.  `:font` is a CSS `font` shorthand, such as
+`"bold 12px monospace"` on the default `hint-label` face; `:transition` is a
+CSS `transition` shorthand and is what eases a hover, a selection or an active
+tab between its states.
 
 A colour is any CSS colour; `:weight` is `normal` or `bold`; `:slant` is
 `normal` or `italic`; `:underline` is `#t` or `#f`; `:opacity` is a number from
 0 through 1; `:backdrop-blur` is a CSS length such as `"12px"` or a number of
-pixels; the other attributes take CSS text.
+pixels, rendered as `backdrop-filter: blur(...) saturate(1.4)` so the frosted
+glass keeps its colour instead of greying out; `:transition` is CSS text; the
+other attributes take CSS text.
 
 The class is the hook: a face whose class the window already draws restyles that
 element, and a class it does not know yet is a value a mode's own stylesheet can
@@ -2375,7 +2379,7 @@ existed, so a core that cannot publish them changes nothing.
 Four more rows describe the appearance and are applied as one transformation of
 this same registry (`apply-appearance!`): `frosted-glass` turns every surface
 face's hex background into an `rgba(...)` colour with the alpha `chrome-opacity`
-selects and adds the `backdrop-filter: blur(...)` that `blur` names;
+selects and adds the `backdrop-filter: blur(...) saturate(1.4)` that `blur` names;
 `accent-color` replaces the accent faces' foreground; and `interface` restyles
 the mode line for the Emacs arrangement.
 

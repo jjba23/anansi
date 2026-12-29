@@ -687,8 +687,9 @@ Define `name` in `registry` and return the face.
 CSS class a renderer draws the face with, or `#f` for a face that is only a
 value.  `light` and `dark` are attribute alists, each entry one of
 `:foreground`, `:background`, `:weight`, `:slant`,
-`:underline`, `:font`, `:padding`, `:box` and
-`:border-radius`.  `:hover` is the one entry whose value is another
+`:underline`, `:font`, `:padding`, `:box`,
+`:border-radius`, `:opacity`, `:shadow`, `:backdrop-blur`
+and `:transition`.  `:hover` is the one entry whose value is another
 alist of those attributes:
 what the element does while the pointer is over it, rendered as
 `.class:hover` right after the face's own rule (ADR-095).

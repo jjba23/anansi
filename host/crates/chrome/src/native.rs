@@ -171,6 +171,16 @@ const CONTEXT_MENU: &str = "anansi-context-menu";
 /// The space between a context menu and the page area's edges, in points.
 const CONTEXT_MENU_INSET: i32 = 8;
 
+/// The space between the ordinary prompt and the page area's edges, in points.
+///
+/// The prompt floats over the page (v1.1.25), and a card inset from the edges
+/// is what the theme's `border-radius` and `box-shadow` describe: a full-bleed
+/// strip would be glued to the window and show only its square corners.  The
+/// inset is the host's layout, like the menu's anchor margins and the
+/// which-key panel's [`WHICH_KEY_INSET`]; the look of the card stays the
+/// `prompt` face's (ADR-095).
+const PROMPT_INSET: i32 = 12;
+
 /// Clear the placement margins of the prompt box.
 ///
 /// A menu is positioned with margins, and a prompt returned to the bottom bar
@@ -181,6 +191,26 @@ fn reset_prompt_margins(prompt: &gtk::Box) {
     prompt.set_margin_top(0);
     prompt.set_margin_end(0);
     prompt.set_margin_bottom(0);
+}
+
+/// The inset the ordinary prompt keeps from the page area's edges, or zero.
+///
+/// Only a prompt drawn over the page is a card: a prompt in a standalone bar
+/// (`tests/native.rs` builds one) keeps its margins clear.
+fn prompt_inset(over_the_page: bool) -> i32 {
+    if over_the_page { PROMPT_INSET } else { 0 }
+}
+
+/// Give the ordinary prompt its inset margins over the page, or clear them.
+///
+/// A menu placed at a pointer keeps its own anchor margins
+/// ([`context_menu_margins`]), so this is only for the bottom prompt.
+fn inset_prompt_margins(prompt: &gtk::Box, over_the_page: bool) {
+    let inset = prompt_inset(over_the_page);
+    prompt.set_margin_start(inset);
+    prompt.set_margin_top(0);
+    prompt.set_margin_end(inset);
+    prompt.set_margin_bottom(inset);
 }
 
 /// The CSS class a prompt row's annotation carries.  The annotation is its own
@@ -279,6 +309,17 @@ fn which_key_text(which: &WhichKey) -> String {
         text.push_str(&format!("\n  … {hidden} more"));
     }
     text
+}
+
+/// Whether tab rows stretch to fill the strip's width.
+///
+/// A vertical strip's rows fill its column so every close mark lines up at the
+/// right edge; a horizontal strip's tabs keep their natural width, so a title
+/// sits beside its own close mark instead of every tab taking an equal share
+/// of the window.  The strip itself still fills the window's width in a
+/// horizontal layout (`apply_layout`), so its background covers the row.
+fn tab_rows_fill(position: StripPosition) -> bool {
+    matches!(position, StripPosition::Left | StripPosition::Right)
 }
 
 /// The text a tab row draws: indentation, pin, active marker, then the title.
@@ -664,6 +705,9 @@ impl NativeChrome {
 
         let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let tabs = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        // The strip spans its window even when its tabs keep their natural
+        // width, so the strip's background covers the whole row.
+        tabs.set_hexpand(true);
         let prompt = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let which_key = gtk::Label::new(None);
         which_key.set_xalign(0.0);
@@ -914,7 +958,9 @@ impl NativeChrome {
         } else {
             self.tabs.set_size_request(-1, -1);
             self.tabs.set_valign(gtk::Align::Fill);
-            self.tabs.set_hexpand(false);
+            // A horizontal strip spans the window; its tabs do not stretch
+            // (`show_tabs` keeps them at their natural width).
+            self.tabs.set_hexpand(true);
         }
         if let (Some(root), Some(main), Some(page_layer)) =
             (&self.window_root, &self.main_column, &self.page_layer)
@@ -989,6 +1035,7 @@ impl NativeChrome {
     fn show_tabs(&mut self, strip: &TabStrip) {
         let drawn = self.layout.strip_position() != StripPosition::Off;
         self.tabs.set_visible(!strip.is_empty() && drawn);
+        let fill = tab_rows_fill(self.layout.strip_position());
         let title_max_chars = i32::try_from(self.layout.strip_title_max_chars())
             .unwrap_or(DEFAULT_TAB_TITLE_MAX_CHARS)
             .clamp(8, 200);
@@ -1006,9 +1053,11 @@ impl NativeChrome {
                     let label = gtk::Label::new(None);
                     label.set_xalign(0.0);
                     // A vertical strip's rows fill its width; a horizontal
-                    // strip's label keeps its natural width.
-                    label.set_hexpand(true);
+                    // strip's label keeps its natural width (tab_rows_fill).
+                    label.set_hexpand(fill);
                     label.add_css_class(TAB);
+                    // A tab is a target: the pointer says so.
+                    label.set_cursor_from_name(Some("pointer"));
                     // A long page title is cut with an ellipsis rather than
                     // widening the strip (and with it the window): the tab's
                     // full title is still its accessible name.  The cap comes
@@ -1052,6 +1101,7 @@ impl NativeChrome {
                     let close = gtk::Label::new(None);
                     close.set_xalign(1.0);
                     close.add_css_class(TAB_CLOSE);
+                    close.set_cursor_from_name(Some("pointer"));
                     close.set_accessible_role(gtk::AccessibleRole::Button);
                     let close_id = Rc::clone(&id);
                     let close_click = Rc::clone(&self.tab_click);
@@ -1069,8 +1119,8 @@ impl NativeChrome {
                     close.add_controller(close_gesture);
                     let row_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
                     // A vertical strip's rows fill its width; a horizontal strip's
-                    // row keeps its natural width.
-                    row_box.set_hexpand(true);
+                    // row keeps its natural width (tab_rows_fill).
+                    row_box.set_hexpand(fill);
                     row_box.append(&label);
                     row_box.append(&close);
                     self.tabs.append(&row_box);
@@ -1087,6 +1137,10 @@ impl NativeChrome {
             widget.id.set(row.id());
             widget.row.set_visible(true);
             widget.close.set_visible(true);
+            // A layout change reparents the same rows; the strip's direction
+            // decides whether they stretch across it or sit at their width.
+            widget.label.set_hexpand(fill);
+            widget.row.set_hexpand(fill);
             widget.label.set_max_width_chars(title_max_chars);
             widget.close.set_text(&close_glyph);
             // The mark is decoration; a reader hears which tab it closes.
@@ -1190,6 +1244,8 @@ impl NativeChrome {
                     // Marginalia's margin: the title takes the space and the
                     // annotation keeps its own label at the row's end.
                     let container = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+                    // A row is a target: the pointer says so.
+                    container.set_cursor_from_name(Some("pointer"));
                     let text = gtk::Label::new(None);
                     text.set_xalign(0.0);
                     text.set_hexpand(true);
@@ -1281,7 +1337,9 @@ impl NativeChrome {
             self.prompt_preview.set_visible(false);
             self.place_context_menu(prompt);
         } else {
-            reset_prompt_margins(&self.prompt);
+            // Over the page the prompt is a card inset from the edges; a prompt
+            // in a standalone bar keeps its margins clear.
+            inset_prompt_margins(&self.prompt, self.page_layer.is_some());
             match prompt.preview() {
                 Some(preview) if !preview.is_empty() => {
                     self.prompt_preview.set_text(preview);
@@ -1312,7 +1370,7 @@ impl NativeChrome {
                 self.prompt.set_valign(gtk::Align::End);
                 self.prompt.set_hexpand(true);
                 self.prompt.set_vexpand(false);
-                reset_prompt_margins(&self.prompt);
+                inset_prompt_margins(&self.prompt, true);
             }
         } else {
             self.prompt.remove_css_class(CONTEXT_MENU);
@@ -1650,12 +1708,42 @@ mod tests {
     //! and a display exist (`tests/native.rs`).
 
     use super::{
-        context_menu_margins, context_menu_row_text, prompt_row_text, prompt_title_text,
-        tab_row_text, which_key_text,
+        context_menu_margins, context_menu_row_text, prompt_inset, prompt_row_text,
+        prompt_title_text, tab_row_text, tab_rows_fill, which_key_text,
     };
     use crate::state::{
-        Prompt, PromptAnchor, PromptRow, TabLifecycle, TabRow, WhichKey, WhichKeyRow,
+        Prompt, PromptAnchor, PromptRow, StripPosition, TabLifecycle, TabRow, WhichKey, WhichKeyRow,
     };
+
+    #[test]
+    fn only_a_vertical_strip_stretches_its_rows() {
+        assert!(
+            tab_rows_fill(StripPosition::Left),
+            "a left strip's rows fill its column"
+        );
+        assert!(
+            tab_rows_fill(StripPosition::Right),
+            "and a right strip's do too"
+        );
+        assert!(
+            !tab_rows_fill(StripPosition::Horizontal),
+            "a horizontal strip's tabs keep their natural width"
+        );
+        assert!(
+            !tab_rows_fill(StripPosition::Off),
+            "no strip draws no stretched rows"
+        );
+    }
+
+    #[test]
+    fn the_prompt_inset_is_only_for_the_prompt_over_the_page() {
+        assert_eq!(prompt_inset(true), 12, "a bottom prompt floats as a card");
+        assert_eq!(
+            prompt_inset(false),
+            0,
+            "a prompt in a standalone bar keeps its margins clear"
+        );
+    }
 
     #[test]
     fn a_menu_opens_at_its_anchor_and_clamps_inside_the_page_area() {

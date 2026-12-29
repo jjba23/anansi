@@ -1,3 +1,13 @@
+anansi (1.1.32-1) unstable; urgency=medium
+
+  * The face vocabulary gains the transition attribute, the backdrop blur
+    saturates the frosted glass, the floating surfaces carry a radius and a
+    shadow, the prompt floats as an inset card, a horizontal tab strip's tabs
+    keep their natural width, and the hint-label font is the shorthand GTK
+    parses (ADR-071's update).
+
+ -- Josep Bigorra <jjbigorra@gmail.com>  Tue, 29 Dec 2026 18:30:00 +0100
+
 anansi (1.1.31-1) unstable; urgency=medium
 
   * The website is responsive on phones and wide screens, the README and the
