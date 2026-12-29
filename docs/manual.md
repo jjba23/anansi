@@ -987,10 +987,10 @@ same keymap: type the sequence in the notation the tables use (for example
 `C-x C-f`) and the prompt previews whether it is a command, a prefix, a
 passthrough or unbound.
 
-Return opens a result prompt with the command and its documentation, which stays
-until Return or `ESC`; the same description is left in the echo area.  It reads
-the sequence as text rather than capturing the next key event.  The command is
-`M-x describe-key`, so the same question can be asked by name.
+Return opens the description in the `*Key*` buffer (`anansi:key`), command and
+documentation together, so it stays on screen without a second prompt to dismiss.
+It reads the sequence as text rather than capturing the next key event.  The
+command is `M-x describe-key`, so the same question can be asked by name.
 
 The passthrough chord (`C-z` in the emacs and cua schemes) is the one chord a
 page keeps whatever the grammar says.
@@ -1145,7 +1145,8 @@ is in, one line per key sequence and the command it runs.
 The first line names the scheme and the mode and counts the bindings.  `C-h k`
 answers for one sequence and `describe-bindings` answers for all of them; both
 read the keymap the host routes with, so neither can promise a key that does
-nothing.
+nothing.  The cheat sheet opens in the `*Bindings*` buffer (`anansi:bindings`),
+not in the echo area, so the whole grammar is there to scroll and keep.
 
 # UI presets
 
@@ -1385,7 +1386,8 @@ differs, and nothing when it does not.
 `M-x describe-mode` (or calling it from the REPL) lists the enabled modes with
 their documentation, declared events and capabilities, the capabilities the
 session has granted each one, the keys each claims and the conflicts composition
-resolved; the same rows are left in the echo area.  **The modes that ship.**
+resolved; the report opens in the `*Mode*` buffer (`anansi:mode`).  **The modes
+that ship.**
 
 `blocklist` compiles one `block` rule per pattern in the `blocklist` row (a list
 of host patterns) and opens its own prompt with those patterns.  `dark` injects
@@ -1612,6 +1614,7 @@ the window or moving the panes behind it.
 | `switch-buffer` | every buffer any tab shows, once each, with its engine and mode count |
 | `switch-buffer-here` | the same buffers, but choosing one points the focused pane at it instead of moving to another pane |
 | `history-search` | every visit in the visit tree, with its site and visit count |
+| `history-list` | every visit in the visit tree, newest first, in the *History* buffer |
 | `bookmark-jump` | every bookmark link, with the folder in the detail and the site in the annotation |
 | `consult` | buffers, bookmarks, history, commands and finished downloads in one list, each row's annotation naming its source |
 | `consult-open` (`M-s l`) | buffers, bookmarks, history and finished downloads -- the places a person opens |
@@ -2196,6 +2199,7 @@ never hang on a config.  docs/security.md records what the sandbox still is not
 | `blur` | integer 0-64 | `12` | the backdrop blur radius in pixels |
 | `chrome-opacity` | integer 20-100 | `85` | the translucent surfaces' opacity percentage |
 | `accent-color` | a CSS colour string | `""` | the accent colour; empty keeps the built-in accent |
+| `ui-scale` | integer 50-300 | `100` | the chrome's UI scale as a percentage: text, spacing, borders, radii and shadows scale together |
 | `modes` | a list of names | `()` | modes to enable at start-up |
 | `blocklist` | a list of host patterns | `()` | what the blocklist mode refuses |
 | `user-css` | a string (a file path) | `""` | the sheet the user CSS mode injects |
@@ -2317,16 +2321,21 @@ Two commands describe them:
 
 | Command | What it does |
 | --- | --- |
-| `M-x describe-face` | prints one face's documentation and both attribute lists |
-| `M-x list-faces` | prints every face, one per line |
+| `M-x describe-face` | shows one face's documentation and both attribute lists in the `*Face*` buffer |
+| `M-x list-faces` | shows every face, one per line, in the `*Faces*` buffer |
 
 In a window, `describe-face`'s prompt preview shows the description as it is
-typed.  Both commands leave their rows in the echo area, and the window draws
-them below the page from the core's `chrome.rows` event (M3-06).
+typed, and Return opens it in the `*Face*` buffer (`anansi:face`) rather than the
+echo area; `list-faces` opens the `*Faces*` buffer (`anansi:faces`).  The other
+reports are buffers of their own too: `describe-bindings` opens `*Bindings*`
+(`anansi:bindings`), `describe-key` `*Key*` (`anansi:key`), `describe-mode`
+`*Mode*` (`anansi:mode`) and `describe-policy` `*Policy*` (`anansi:policy`), so
+a report is scrollable, selectable and stays beside the page it was asked over.
 
-The window draws the first 20 rows of a report; a longer report ends with a
-sentence that says how many rows it did not send, and a windowless run prints
-them all.
+The echo area still carries the one-line messages commands leave through
+`chrome.rows` (M3-06): the window draws the first 20 rows of one, a longer one
+ends with a sentence that says how many rows it did not send, and a windowless
+run prints them all.
 
 A mode can add a face of its own from its enable callback, which receives the
 session.  It writes into the session's registry and publishes the new
@@ -2376,12 +2385,16 @@ because only it can see the desktop's preference.
 Until the window receives the sheets it draws exactly as it did before faces
 existed, so a core that cannot publish them changes nothing.
 
-Four more rows describe the appearance and are applied as one transformation of
+Five more rows describe the appearance and are applied as one transformation of
 this same registry (`apply-appearance!`): `frosted-glass` turns every surface
 face's hex background into an `rgba(...)` colour with the alpha `chrome-opacity`
 selects and adds the `backdrop-filter: blur(...) saturate(1.4)` that `blur` names;
-`accent-color` replaces the accent faces' foreground; and `interface` restyles
-the mode line for the Emacs arrangement.
+`accent-color` replaces the accent faces' foreground; `interface` restyles the
+mode line for the Emacs arrangement; and `ui-scale` multiplies every `px` length
+the faces name -- fonts, padding, borders, radii and shadows -- so the chrome's
+text and spacing scale together, while the blur stays `blur`'s and a transition's
+timings stay times.  A page keeps its own size: `zoom` is the page's, `ui-scale`
+is the chrome's.
 
 A mode that redefines a face still wins, and a reload that changes the
 appearance rebuilds the sheet from the default faces with the mode's own faces
@@ -2396,6 +2409,7 @@ The same rows can be changed without editing a file or restarting the browser:
 | `M-x toggle-frosted-glass` | flip the switch either way |
 | `M-x set-blur` | set the blur radius in pixels (`M-x set-blur 20`) |
 | `M-x set-chrome-opacity` | set the translucency percentage (`M-x set-chrome-opacity 70`) |
+| `M-x set-ui-scale` | set the chrome's UI scale as a percentage (`M-x set-ui-scale 125`) |
 | `M-x set-accent-color` | read a CSS colour in the prompt; an empty line restores the built-in accent |
 | `M-x toggle-which-key` | show the which-key panel, or hide it if it is showing |
 | `M-x set-theme` | choose `light`, `dark` or `system` from a prompt |
@@ -2543,10 +2557,9 @@ no copy of its own; ADR-095).
 A version number travels with the sections -- version 2 today -- so a core and a
 host can name a disagreement.
 
-`M-x describe-policy` shows the bundle as one line per section in the echo
-area, and the window draws the same rows below the page.  A reader who wants
-the whole bundle as JSON can print it, compiled with a settings file when one is
-named:
+`M-x describe-policy` shows the bundle as one line per section in the `*Policy*`
+buffer (`anansi:policy`).  A reader who wants the whole bundle as JSON can print
+it, compiled with a settings file when one is named:
 
 ```shell
 guile scripts/policy-bundle.scm                 # the table's defaults

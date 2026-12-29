@@ -32,6 +32,13 @@ members = ["host/crates/*"]
 # as an inset card, a horizontal strip's tabs keep their natural width and the
 # hint-label font is the shorthand GTK parses (ADR-071's update).
 #
+# 1.1.33 adds a chrome UI scale (the ui-scale row and M-x set-ui-scale scale
+# every px length in the faces; ADR-071's update), moves the describe-*/
+# list-faces reports out of the echo area into buffers of their own (ADR-051's
+# update), adds the *History* buffer (history-list), and re-records the film
+# with the chrome a quarter larger (the film's typist now waits for Alt+x's
+# release before typing).
+#
 # 1.1.30 ships the website (rendered and published by
 # .github/workflows/site.yml), face-styled element hints with #:hints selectors
 # (ADR-094's update), named Debian and Void packaging tasks (ADR-102), and
@@ -433,7 +440,7 @@ members = ["host/crates/*"]
 # view has its own request context and proxy, and block, upgrade and redirect
 # rules are applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-version = "1.1.32"
+version = "1.1.33"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

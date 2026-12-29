@@ -121,7 +121,8 @@ the set, not the walk."
     session-workspace session-open-new-tab-policy session-split-buffer
     session-command session-dispatch call-interactively open-url open-url-new-buffer
     open-location switch-buffer switch-buffer-here
-    history-search bookmark-jump execute-extended-command consult consult-open
+    history-search history-list history-list-rows
+    bookmark-jump execute-extended-command consult consult-open
     consult-search insert-char insert-emoji context-menu
     hint hint-new-tab jump-heading describe-bindings
     reload stop restart back
@@ -204,7 +205,7 @@ the set, not the walk."
     ;; with.
     session-ui-presets ui-preset ui-preset-apply!
     enable-frosted-glass disable-frosted-glass toggle-frosted-glass
-    set-blur set-chrome-opacity set-accent-color toggle-which-key set-theme
+    set-blur set-chrome-opacity set-ui-scale set-accent-color toggle-which-key set-theme
     make-ui-preset ui-preset? ui-preset-name ui-preset-documentation ui-preset-rows
     define-ui-preset ui-preset-ref ui-preset-list ui-preset-names
     ;; M3-08: the buffer's one-variable writer and reader, where a mode keeps its

@@ -55,13 +55,17 @@ surface faces gain `:backdrop-blur` with `blur` pixels unless they
 already name one.  `accent` is a CSS colour that replaces the accent
 faces' foreground, or `#f` (or the empty string) to keep the defaults.  `interface` is
 `browser` or `emacs`; the Emacs interface draws its mode line inverse
-so the status row reads the way an Emacs user expects.
+so the status row reads the way an Emacs user expects.  `scale` is the UI
+scale as a whole percentage from 50 through 300: every `px` length the
+faces name -- font sizes, padding, borders, radii and shadows -- is multiplied
+by it, so the chrome's text and spacing grow or shrink together; the blur
+radius stays `blur`'s and a transition's timings stay times.
 
 This is a transformation of the faces the registry already holds, not a second
 palette: `defface` stays the only place a face is defined, and a mode that
 redefines a face after this runs still wins.  Every argument is checked by name,
-so a bad blur radius or opacity is a sentence rather than a stylesheet GTK drops
-half of.
+so a bad blur radius, opacity or scale is a sentence rather than a stylesheet
+GTK drops half of.
 
 ## `argument-kind-prompt`
 
@@ -848,7 +852,7 @@ preset.  This is what a mode file calls to offer a preset of its own, and what
 
 ## `describe-bindings`
 
-List every binding of the focused buffer's grammar in the echo area.
+List every binding of the focused buffer's grammar in the *Bindings* buffer.
 
 This is the `describe-bindings` command: the cheat sheet for the grammar
 that is actually in force -- the session's key scheme with the focused buffer's
@@ -857,7 +861,8 @@ per key sequence, in the keymap's own order, with the command each one runs.  Th
 first line names the scheme and the mode and counts the bindings.  It reads the
 same composed keymap `C-h k' reads and the host routes with, so what it prints is
 what a key does; `C-h k` answers for one sequence and this answers for all of
-them.  The rows are left in the echo area and returned.
+them.  The report opens in a buffer of its own (`anansi:bindings'); the rows are
+returned.
 
 ## `describe-command`
 
@@ -917,14 +922,12 @@ answer is one of four things, and all four name the keymap so that a reader know
 
 ## `describe-mode`
 
-Describe the modes enabled in the focused buffer, as the text it printed.
+Describe the modes enabled in the focused buffer, in the *Mode* buffer.
 
 This is the `describe-mode` command, and it is where a mode's documentation,
 its declared events and capabilities, the keys it claims and the conflicts
-composition resolved become something a person reads.  The text is left in the
-session's echo area -- one row per line -- and returned, so a caller can read what
-it said; the program prints and clears the echo after the command, as it does for
-`visit-tree'.
+composition resolved become something a person reads.  The report opens in a
+buffer of its own (`anansi:mode'); the text is returned.
 
 ## `describe-modes`
 
@@ -1493,6 +1496,25 @@ labels are removed before the tab opens, because the page they were painted on i
 no longer the one the person is looking at.  A page with no links says so and
 opens no prompt; a cross-origin frame the script could not read is named in the
 echo area.
+
+## `history-list`
+
+Show the *History* buffer: every visit this session remembers, newest first.
+
+This is the `history-list` command.  The report is a buffer of its own
+(`anansi:history') built from the same tree `history-search' offers: one row per
+visit with its title and address, newest first, so a person can read where they
+have been and keep it beside the page they are on.  Answers the buffer.
+
+## `history-list-rows`
+
+Return the *History* buffer's rows for HISTORY, newest visit first.
+
+A row names the title the engine reported when it had one (the address alone when
+the title is the address), then the visit count when the visit was made more than
+once.  The rows are the visits `history-search' offers, ordered by the time the
+visit was made rather than by the tree's depth-first order, because a history
+page is read newest first.
 
 ## `history-node`
 
@@ -3799,6 +3821,16 @@ Choose the chrome's theme from light, dark and system.
 This is the `set-theme` command.  It opens a prompt listing the three theme
 rows with the one in force marked `current`; choosing one applies its
 stylesheet at once, and `system` leaves the choice to the window.
+
+## `set-ui-scale`
+
+Set the chrome's UI scale as a percentage, from 50 through 300.
+
+This is the `set-ui-scale` command.  It takes a whole number in the range
+the `ui-scale` row accepts and refuses anything else by name with the row's
+bounds.  The faces are republished at once, so the tab strip, the mode line, the
+prompt and every chrome face grow or shrink without a reload; the page's own
+size is the separate `zoom` command.
 
 ## `set-window-view!`
 

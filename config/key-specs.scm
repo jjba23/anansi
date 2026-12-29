@@ -233,11 +233,11 @@ config module is what interprets these values; a row only states them."
     "The chrome theme: light, dark or system.")
    ;; The interface and appearance rows.  `interface` picks the chrome's shape
    ;; (browser tabs above the page, or an Emacs-like minibuffer and inverse mode
-   ;; line), and the four appearance rows rewrite the faces' stylesheet: the
-   ;; frosted glass switch, its blur radius, the translucent surfaces' opacity
-   ;; and the accent colour.  Nothing here is a second palette: `(anansi face)'
-   ;; owns the faces and `apply-appearance!' is the one transformation the core
-   ;; applies to the registry before publishing it.
+   ;; line), and the appearance rows rewrite the faces' stylesheet: the frosted
+   ;; glass switch, its blur radius, the translucent surfaces' opacity, the
+   ;; accent colour and the UI scale.  Nothing here is a second palette:
+   ;; `(anansi face)' owns the faces and `apply-appearance!' is the one
+   ;; transformation the core applies to the registry before publishing it.
    (make-key-spec
     #:name 'interface
     #:type 'closed-set
@@ -300,6 +300,21 @@ config module is what interprets these values; a row only states them."
     #:default ""
     #:documentation
     "The accent colour the faces use as CSS text; empty keeps the built-in accent.")
+   ;; The chrome's UI scale.  Every length in the default faces -- font sizes,
+   ;; padding, borders, radii and shadows -- is multiplied by this percentage, so
+   ;; the tab strip, the mode line, the prompt and the which-key panel grow or
+   ;; shrink together.  The page keeps its own `zoom' command; the blur stays the
+   ;; `blur' row's.
+   (make-key-spec
+    #:name 'ui-scale
+    #:type 'integer
+    #:default 100
+    #:minimum 50
+    #:maximum 300
+    #:documentation
+    (string-append
+     "The chrome's UI scale as a percentage, from 50 through 300, scaling text, "
+     "spacing, borders, radii and shadows."))
    ;; M3-08's rows.  They are settings a mode reads, not settings the core acts on
    ;; by itself: the blocklist mode compiles `blocklist' into the policy bundle's
    ;; intercept rules, the user CSS mode compiles `user-css' into its content

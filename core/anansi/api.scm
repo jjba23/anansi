@@ -452,6 +452,8 @@
                switch-buffer
                switch-buffer-here
                history-search
+               history-list
+               history-list-rows
                bookmark-jump
                consult
                consult-open
@@ -669,6 +671,7 @@
                toggle-frosted-glass
                set-blur
                set-chrome-opacity
+               set-ui-scale
                set-accent-color
                toggle-which-key
                set-theme
@@ -778,7 +781,7 @@
 ;;          the command and nothing else.
 
 (define %version
-  "1.1.32")
+  "1.1.33")
 
 (define (anansi-version)
   "Return the version of this checkout as a string.

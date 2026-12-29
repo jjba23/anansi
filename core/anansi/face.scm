@@ -351,6 +351,88 @@ face is a colour nobody sees and a sentence nobody reads."
 ;; than as a washed-out sheet (GTK 4.22 accepts `saturate(n)' in a filter list).
 (define %frost-saturation 1.4)
 
+;; ====== The UI scale ======
+
+;; The `ui-scale' percentage is the factor every CSS length in a face is
+;; multiplied by, so the chrome's text, spacing, borders, radii and shadows
+;; scale together: the tab strip, the mode line, the prompt and the which-key
+;; panel grow or shrink as one.  The blur radius stays the `blur' row's and a
+;; `:transition' stays a time, so neither is a length this scales.
+
+(define (css-digit? character)
+  (let ((code (char->integer character)))
+    (and (>= code 48) (<= code 57))))
+
+;; The index just past the decimal number that starts at START in TEXT, or #f
+;; when there is none.
+(define (css-number-end text start)
+  (let ((length (string-length text)))
+    (let loop ((index start) (digits 0) (dot? #f))
+      (cond
+        [(>= index length) (and (> digits 0) index)]
+        [(css-digit? (string-ref text index))
+         (loop (+ index 1) (+ digits 1) dot?)]
+        [(and (char=? (string-ref text index) #\.) (not dot?))
+         (loop (+ index 1) digits #t)]
+        [(> digits 0) index]
+        [else #f]))))
+
+;; NUMBER as a CSS length would spell it: whole numbers bare, other values with
+;; at most two decimals and no trailing zeros (`2.5`, `1.25`, `7.5`).
+(define (css-scale-number value)
+  (let* ((hundredths (inexact->exact (round (* value 100))))
+         (whole (quotient hundredths 100))
+         (fraction (abs (remainder hundredths 100))))
+    (if (zero? fraction)
+      (number->string whole)
+      (let* ((text (number->string fraction))
+             (padded (string-append (make-string (- 2 (string-length text)) #\0)
+                                    text)))
+        (string-append (number->string whole) "."
+                       (string-trim-right padded #\0))))))
+
+(define (scale-css-lengths text factor)
+  "Return TEXT with every @code{<number>px} length multiplied by FACTOR.
+
+A token that is a number is only scaled when @code{px} follows it, so a colour's
+channels, an opacity and an alpha are untouched.  The answer is text a person
+can diff: whole pixels have no decimal and a fraction is written with at most
+two places."
+  (let ((length (string-length text)))
+    (let loop ((index 0) (out '()))
+      (if (>= index length)
+        (apply string-append (reverse out))
+        (let ((end (css-number-end text index)))
+          (if (and end
+                (<= (+ end 2) length)
+                (string=? (substring text end (+ end 2)) "px"))
+            (let* ((number (string->number (substring text index end)))
+                   (scaled (string-append (css-scale-number (* number factor)) "px")))
+              (loop (+ end 2) (cons scaled out)))
+            (loop (+ index 1) (cons (string (string-ref text index)) out))))))))
+
+;; One attribute VALUE under FACTOR.  A string is passed through
+;; `scale-css-lengths' (a colour has no `px' token to scale), the blur and the
+;; transition are left alone, and `:hover' is another attribute list.
+(define (scale-attribute-value name value factor)
+  (cond
+    [(memq name '(:backdrop-blur :transition)) value]
+    [(and (eq? name ':hover) (list? value))
+     (map (lambda (pair)
+            (cons (car pair)
+                  (scale-attribute-value (car pair) (cdr pair) factor)))
+          value)]
+    [(string? value) (scale-css-lengths value factor)]
+    [else value]))
+
+(define (scale-attributes attributes factor)
+  (if (= factor 1)
+    attributes
+    (map (lambda (pair)
+           (cons (car pair)
+                 (scale-attribute-value (car pair) (cdr pair) factor)))
+         attributes)))
+
 (define (css-declarations attributes)
   (filter-map
    (lambda (pair)
@@ -583,7 +665,7 @@ sentence."
     attributes))
 
 (define* (apply-appearance! registry #:key (glass? #f) (blur 12) (opacity 85)
-                            (accent #f) (interface 'browser))
+                            (accent #f) (interface 'browser) (scale 100))
   "Rewrite @var{registry}'s faces for the configured appearance and return it.
 
 @var{glass?} turns on the frosted glass: every surface face's hex background
@@ -592,13 +674,17 @@ surface faces gain @code{:backdrop-blur} with @var{blur} pixels unless they
 already name one.  @var{accent} is a CSS colour that replaces the accent
 faces' foreground, or @code{#f} (or the empty string) to keep the defaults.  @var{interface} is
 @code{browser} or @code{emacs}; the Emacs interface draws its mode line inverse
-so the status row reads the way an Emacs user expects.
+so the status row reads the way an Emacs user expects.  @var{scale} is the UI
+scale as a whole percentage from 50 through 300: every @code{px} length the
+faces name -- font sizes, padding, borders, radii and shadows -- is multiplied
+by it, so the chrome's text and spacing grow or shrink together; the blur
+radius stays @var{blur}'s and a transition's timings stay times.
 
 This is a transformation of the faces the registry already holds, not a second
 palette: @code{defface} stays the only place a face is defined, and a mode that
 redefines a face after this runs still wins.  Every argument is checked by name,
-so a bad blur radius or opacity is a sentence rather than a stylesheet GTK drops
-half of."
+so a bad blur radius, opacity or scale is a sentence rather than a stylesheet
+GTK drops half of."
   (check-registry 'apply-appearance! registry)
   (unless (and (real? blur) (>= blur 0))
     (refuse 'apply-appearance!
@@ -609,10 +695,14 @@ half of."
             opacity))
   (unless (memq interface '(browser emacs))
     (refuse 'apply-appearance! "an interface is browser or emacs, not ~s" interface))
+  (unless (and (integer? scale) (<= 50 scale 300))
+    (refuse 'apply-appearance!
+            "a UI scale is a whole percentage from 50 through 300, not ~s" scale))
   (when (and accent (not (string? accent)))
     (refuse 'apply-appearance!
             "an accent colour is a CSS colour string or #f, not ~s" accent))
-  (let* ((accent (and (text? accent) accent)))
+  (let* ((accent (and (text? accent) accent))
+         (factor (/ scale 100)))
     (for-each
      (lambda (face)
        (let* ((name (face-name face))
@@ -623,8 +713,9 @@ half of."
                   (accent-attributes
                    name
                    (if glass?
-                     (glass-attributes name attributes blur opacity)
-                     attributes)
+                     (glass-attributes name (scale-attributes attributes factor)
+                                       blur opacity)
+                     (scale-attributes attributes factor))
                    accent)
                   interface
                   theme))))

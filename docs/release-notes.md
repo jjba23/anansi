@@ -1,3 +1,64 @@
+# v1.1.33 -- a UI scale, reports in their own buffers, and a film at 125%
+
+This is `v1.1.33`.  The chrome can now be scaled with one setting (`ui-scale`,
+50 through 300 percent, and `M-x set-ui-scale`); the core's reports --
+`describe-face`, `list-faces`, `describe-bindings`, `describe-key`,
+`describe-mode` and `describe-policy` -- open in buffers of their own instead of
+leaving rows in the echo area; a `*History*` buffer joins them; and the demo
+film is re-recorded with the chrome at 125% after the film's typist was fixed.
+
+## The chrome's UI scale
+
+- `ui-scale` is a new config row: a whole percentage from 50 through 300,
+  default 100.  `M-x set-ui-scale 125` sets it and republishes the faces at
+  once (ADR-071's update).
+- `apply-appearance!` takes `#:scale`: it multiplies every `<number>px` length a
+  face names -- font sizes, padding, borders, radii and shadows -- so the tab
+  strip, the mode line, the prompt and the which-key panel grow or shrink
+  together.  The blur stays the `blur` row's radius, a transition's timings
+  stay times, and a scale of 100 leaves the sheet byte for byte what it was.
+- The page keeps its own size: `zoom` is the page's, `ui-scale` is the chrome's.
+
+## Reports are buffers, not echo rows
+
+- `describe-face` opens `*Face*` (`anansi:face`), `list-faces` `*Faces*`
+  (`anansi:faces`), `describe-bindings` `*Bindings*` (`anansi:bindings`),
+  `describe-key` `*Key*` (`anansi:key`), `describe-mode` `*Mode*`
+  (`anansi:mode`) and `describe-policy` `*Policy*` (`anansi:policy`), each a
+  rows page in a buffer of its own through `show-internal-page` (ADR-051's
+  update).
+- `describe-key` no longer opens a second result prompt: Return opens `*Key*`
+  and the prompt closes.  The text-producing functions (`describe-face-text`,
+  `list-faces-text`, `session-bindings-text`, `describe-modes`, `policy-report`)
+  are unchanged, and the commands still return the rows or text a windowless
+  caller read before; the window shows the buffer.
+
+## The *History* buffer
+
+- `history-list` opens `*History*` (`anansi:history`): one row per visit, newest
+  first, with the title the engine reported (or the address), the address and
+  the visit count when it is more than one.  `history-list-rows` is the public
+  reader the page is built from.
+
+## The film, re-recorded at 125% and a typist fix
+
+- `scripts/demo-gif.scm`'s `type-text` now waits 100 ms before typing, so the
+  first characters of a line are not delivered while the chord that opened the
+  prompt (Alt+x) is still releasing; before this, `tab-new https://...` arrived
+  as `b-new https://...` after `reader-toggle` and the palette settled at zero
+  rows.
+- `resources/demo/config.scm` sets `ui-scale 125`, and `maak reshot`
+  re-recorded `resources/anansi-demo.gif`, `resources/anansi-demo.mp4` and the
+  fifteen clips under `resources/docs/` with the larger chrome; each manifest
+  and SHA-256 is refreshed.
+
+## What is still not here
+
+The `.deb` and `.xbps` builds remain machine-dependent and print their named
+skips when their tools are absent.  The Chromium conformance job still waits on
+its runner image (#28, #2), and the macOS and Windows ports remain open (M10,
+M11).
+
 # v1.1.32 -- a chrome that moves, carries depth, and freezes the glass in colour
 
 This is `v1.1.32`, a polish release for the window's chrome.  Hover, selection

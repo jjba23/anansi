@@ -18,6 +18,7 @@
 (define-module (veritas unit policy)
   #:use-module (veritas veritas)
   #:use-module (anansi policy)
+  #:use-module (anansi buffer)
   #:use-module (anansi download)
   #:use-module (anansi session)
   #:use-module (anansi mode)
@@ -74,6 +75,17 @@
   (make-session #:request (lambda (method parameters)
                             (error "the quiet session was asked to talk: ~a" method))
                 #:close (lambda () #t)))
+
+;; A session whose host can place a view and receive events: the reports that
+;; open a buffer of their own need a host to tell, and this is the smallest one
+;; that answers `view.create' with a view handle.
+(define (page-session)
+  (make-session #:request (lambda (method parameters)
+                            (if (equal? "view.create" method)
+                              (list (cons "view" "v1"))
+                              '()))
+                #:close (lambda () #t)
+                #:send (lambda (message) #t)))
 
 ;; The directory the script fixture writes in: the environment's temporary
 ;; directory when it names one, and `/tmp' otherwise.
@@ -275,8 +287,8 @@
           #:got (assoc-ref descriptor "selected")
           #:name "and its selected row is the index the prompt holds")))
 
-    (test "describe-policy leaves one row per section in the echo area"
-      (let* ((session (quiet-session))
+    (test "describe-policy shows one row per section in the *Policy* buffer"
+      (let* ((session (page-session))
              (rows (session-dispatch session 'describe-policy '())))
         (assert-length #:expect 9
           #:got rows
@@ -305,9 +317,21 @@
         (assert-equal #:expect "downloads: 16 extensions never opened"
           #:got (list-ref rows 8)
           #:name "and the download rule is the core's list, counted")
-        (assert-equal #:expect rows
-          #:got (take-right (session-echo session) 9)
-          #:name "the rows are left where a windowless session prints them")))
+        (let ((buffer (find (lambda (candidate)
+                              (equal? (buffer-url candidate) "anansi:policy"))
+                            (session-buffers session))))
+          (assert-true (and buffer #t)
+            #:name "the report opens in a buffer of its own, not the echo area")
+          (when buffer
+            (assert-equal #:expect "*Policy*"
+              #:got (buffer-title buffer)
+              #:name "named *Policy* on the mode line")
+            (assert-equal #:expect 'transcript
+              #:got (buffer-page buffer)
+              #:name "with the core's rows page as its document")))
+        (assert-equal #:expect '()
+          #:got (session-echo session)
+          #:name "and the echo area stays clear for messages")))
 
     (test "the default session's bundle is the golden fixture, byte for byte"
       (let ((session (make-session #:request (lambda (method parameters) '())

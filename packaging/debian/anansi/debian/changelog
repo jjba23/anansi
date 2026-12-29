@@ -1,3 +1,18 @@
+anansi (1.1.33-1) unstable; urgency=medium
+
+  * The chrome gains a UI scale: the ui-scale row (50-300%, default 100) and
+    M-x set-ui-scale multiply every px length in the faces, so the tab strip,
+    the mode line, the prompt and the which-key panel grow or shrink together
+    (ADR-071's update).
+  * describe-face, list-faces, describe-bindings, describe-key, describe-mode
+    and describe-policy open reports in buffers of their own (*Face*, *Faces*,
+    *Bindings*, *Key*, *Mode*, *Policy*) instead of the echo area, and
+    history-list adds the *History* buffer (ADR-051's update).
+  * The demo film is re-recorded with the chrome at 125% after the film's
+    typist was fixed to wait for Alt+x's release before typing.
+
+ -- Josep Bigorra <jjbigorra@gmail.com>  Tue, 29 Dec 2026 20:15:00 +0100
+
 anansi (1.1.32-1) unstable; urgency=medium
 
   * The face vocabulary gains the transition attribute, the backdrop blur

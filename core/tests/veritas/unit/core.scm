@@ -33,6 +33,7 @@
   #:use-module ((anansi tab)
                 #:select (tab-id workspace-active-tab workspace-tab-count))
   #:use-module (json)
+  #:use-module (web uri)
   #:use-module (ice-9 q)
   #:use-module (ice-9 rdelim)
   #:use-module (ice-9 regex)
@@ -645,11 +646,11 @@
 (define %prompt-snapshots '())
 (define %prompt-navigations '())
 
-;; What the C-h k host saw: the prompt that asked for a sequence and the result
-;; prompt that carried the answer.  They are separate because the whole point is
-;; that the answer outlives the input prompt.
+;; What the C-h k host saw: the prompt that asked for a sequence and the URL of
+;; the *Key* report page Return opened.  They are separate because the whole point
+;; is that the answer outlives the input prompt.
 (define %key-description-input #f)
-(define %key-description-result #f)
+(define %key-description-url #f)
 
 ;; A host that opens the core's prompt with the command a key would route, types
 ;; into it with `prompt.input', submits with `RET', and records the snapshot the
@@ -763,14 +764,20 @@
              (answer message (list (cons "view" "v1")))
              (loop phase)]
             [(equal? method "view.command")
-             (let ((command (assoc-ref (assoc-ref message "params") "command")))
+             (let* ((params (assoc-ref message "params"))
+                    (command (assoc-ref params "command"))
+                    (url (assoc-ref (assoc-ref params "arguments") "url")))
                (answer message '())
-               (if (and (eq? phase 'page) (equal? command "navigate"))
-                 (begin
-                   (page-finished)
-                   (send-command "describe-key" "C-h k")
-                   (loop 'asking))
-                 (loop phase)))]
+               (cond
+                 [(and (eq? phase 'page) (equal? command "navigate"))
+                  (page-finished)
+                  (send-command "describe-key" "C-h k")
+                  (loop 'asking)]
+                 [(and (eq? phase 'sent) (equal? command "navigate") url)
+                  (set! %key-description-url url)
+                  (send-command "quit" "C-x C-c")
+                  (loop 'quitting)]
+                 [else (loop phase)]))]
             [(equal? method "quit")
              (answer message '())
              (let drain ()
@@ -789,12 +796,7 @@
                   [(and (eq? phase 'typed) (equal? event "prompt")
                      (equal? (assoc-ref message "input") "C-x C-f"))
                    (send-input "key" "RET")
-                   (loop 'described)]
-                  [(and (eq? phase 'described) (equal? event "prompt")
-                     (equal? (assoc-ref message "title") "Describe key: C-x C-f"))
-                   (set! %key-description-result message)
-                   (send-command "quit" "C-x C-c")
-                   (loop 'quitting)]
+                   (loop 'sent)]
                   [else (loop phase)]))])))))
   (close-port port))
 
@@ -1256,16 +1258,16 @@
             [else (loop)])))))
   (close-port port))
 
-;; The `chrome.rows' message the echo host saw after the routed `list-faces'
-;; command (M3-06), or #f.
-(define %echo-rows #f)
+;; The URL the host was told to open for the *Faces* report after the routed
+;; `list-faces' command, or #f.
+(define %report-url #f)
 
 ;; A host that serves one page, routes `list-faces' as a key would, records the
-;; core's `chrome.rows' answer, and asks the session to quit.  It is the live
-;; path the echo area takes to a window: the command writes rows in the session,
-;; the loop publishes them, and the host applies them without asking the core
-;; for anything.
-(define (host-with-echo-rows port)
+;; URL of the report page the core navigates to, and asks the session to quit.
+;; It is the live path a report takes to a window: the command builds the rows
+;; page in a buffer of its own and the host is told to open it, so the report is
+;; a page a person can scroll, not an echo row the next command replaces.
+(define (host-with-report-page port)
   (define (answer message value)
     (write-message port (list (cons "id" (assoc-ref message "id"))
                               (cons "ok" #t)
@@ -1286,20 +1288,25 @@
   (let loop ((phase 'page))
     (let ((message (read-message port)))
       (when message
-        (let ((method (assoc-ref message "method"))
-              (event (assoc-ref message "event")))
+        (let ((method (assoc-ref message "method")))
           (cond
             [(equal? method "view.create")
              (answer message (list (cons "view" "v1")))
              (loop phase)]
             [(equal? method "view.command")
-             (let ((command (assoc-ref (assoc-ref message "params") "command")))
+             (let* ((params (assoc-ref message "params"))
+                    (command (assoc-ref params "command"))
+                    (url (assoc-ref (assoc-ref params "arguments") "url")))
                (answer message '())
                (cond
                  [(and (eq? phase 'page) (equal? command "navigate"))
                   (page-finished)
                   (send-command "list-faces" "l")
-                  (loop 'listing)]
+                  (loop 'reporting)]
+                 [(and (eq? phase 'reporting) (equal? command "navigate") url)
+                  (set! %report-url url)
+                  (send-command "quit" "C-x C-c")
+                  (loop 'quitting)]
                  [(equal? command "quit") (loop 'quitting)]
                  [else (loop phase)]))]
             [(equal? method "quit")
@@ -1307,10 +1314,6 @@
              (let drain ()
                (when (read-message port) (drain)))
              (close-port port)]
-            [(and (eq? phase 'listing) (equal? event "chrome.rows"))
-             (set! %echo-rows message)
-             (send-command "quit" "C-x C-c")
-             (loop 'quitting)]
             [(equal? method "policy.set")
              (answer message '())
              (loop phase)]
@@ -1822,12 +1825,12 @@
         (assert-true (and (string-contains out "command quit") #t)
           #:name "and the fixture's quit ended the same session")))
 
-    (test "C-h k over the socket asks, previews and keeps the result on screen"
+    (test "C-h k over the socket asks, previews and opens the *Key* page"
       ;; M3-03's product path: the host routes the command event, the core opens
-      ;; its prompt (not a capability it does not have), Return opens a result
-      ;; prompt, and the description is still there after the input prompt closes.
+      ;; its prompt (not a capability it does not have), and Return opens the
+      ;; description in a buffer of its own instead of a vanishing echo row.
       (set! %key-description-input #f)
-      (set! %key-description-result #f)
+      (set! %key-description-url #f)
       (let* ((run (call-with-host host-with-a-key-description
                                   (lambda (path)
                                     (run-on path
@@ -1840,39 +1843,36 @@
              (code (assoc-ref run "code"))
              (out (assoc-ref run "stdout"))
              (input %key-description-input)
-             (result %key-description-result)
-             (row (and result (vector-ref (assoc-ref result "rows") 0))))
+             (page (and %key-description-url (uri-decode %key-description-url))))
         (assert-equal #:expect 0
           #:got code
-          #:name "the session ends cleanly after the result prompt")
+          #:name "the session ends cleanly after the report page opened")
         (assert-true (and input #t)
           #:name "the core published the prompt the command event opened")
         (assert-true (and (string-contains (assoc-ref input "title")
                                            "type a sequence")
                        #t)
           #:name "whose title says the sequence is typed in notation")
-        (assert-true (and result #t)
-          #:name "Return opened a separate result prompt")
-        (assert-equal #:expect "Describe key: C-x C-f"
-          #:got (and result (assoc-ref result "title"))
-          #:name "named for the sequence it describes")
-        (assert-true (and (string-contains (assoc-ref row "title")
-                                           "C-x C-f runs open")
+        (assert-true (and %key-description-url
+                       (string-prefix? "data:text/html" %key-description-url)
                        #t)
-          #:name "the result row names the command")
-        (assert-true (and (string-contains (assoc-ref result "preview")
-                                           "Interactively it takes no arguments")
+          #:name "Return opened the description as the *Key* buffer's page")
+        (assert-true (and page (string-contains page "C-x C-f runs open") #t)
+          #:name "the page names the command the sequence runs")
+        (assert-true (and page
+                       (string-contains page "Interactively it takes no arguments")
                        #t)
-          #:name "and its preview carries the documentation")
+          #:name "and carries the documentation")
         (assert-true (and (string-contains out "command describe-key") #t)
           #:name "the host's chord reached the command through `apply-command!'")))
 
-    (test "list-faces reaches a window as chrome.rows over the socket"
+    (test "list-faces reaches a window as the *Faces* page over the socket"
       ;; The user's flow end to end (M3-06): the host routes the command the key
-      ;; compiled to, the core writes the rows into its echo area, and the loop
-      ;; publishes them in the event the window draws.  No request is involved.
-      (set! %echo-rows #f)
-      (let* ((run (call-with-host host-with-echo-rows
+      ;; compiled to, the core builds the report page in a buffer of its own and
+      ;; asks the host to open it, and the page a person reads is the rows page
+      ;; with every face, not a truncated echo row.
+      (set! %report-url #f)
+      (let* ((run (call-with-host host-with-report-page
                                   (lambda (path)
                                     (run-on path
                                             (with-environment
@@ -1882,22 +1882,21 @@
                                                (with-open-url
                                                  (lambda () (with-window run-main)))))))))
              (code (assoc-ref run "code"))
-             (rows (and %echo-rows
-                     (vector->list (assoc-ref %echo-rows "rows")))))
+             (page (and %report-url (uri-decode %report-url))))
         (assert-equal #:expect 0
           #:got code
-          #:name "the session ends cleanly after the window was sent the rows")
-        (assert-true (and %echo-rows #t)
-          #:name "the core published the echo area the command wrote")
-        (assert-length #:expect 20
-          #:got rows
-          #:name "in the twenty rows a window may draw")
-        (assert-matches #:pattern (make-regexp "^default -- ")
-          #:got (car rows)
+          #:name "the session ends cleanly after the report page was opened")
+        (assert-true (and %report-url
+                       (string-prefix? "data:text/html" %report-url)
+                       #t)
+          #:name "the core navigated the window to the rows page")
+        (assert-true (and page (string-contains page "default -- ") #t)
           #:name "starting with the first face, which a truncated tail would lose")
-        (assert-matches #:pattern (make-regexp "^[0-9]+ more rows not shown")
-          #:got (list-ref rows 19)
-          #:name "and ending with the count the window is not shown")))
+        (assert-true
+          (and page
+            (string-contains page "tab-active -- The tab the core made current.")
+            #t)
+          #:name "and carrying the whole list, not the twenty rows a window draws")))
 
     (test "an open prompt keeps the loop ticking with the idle policy off"
       ;; M2-01's promise is that the event loop polls a prompt's asynchronous

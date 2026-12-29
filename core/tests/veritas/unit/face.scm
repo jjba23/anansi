@@ -306,6 +306,41 @@
         (assert-true (> (string-length light) 0)
           #:name "the sheet is still a sheet")))
 
+    (test "the UI scale multiplies every length the chrome's faces name"
+      (let* ((default (define-default-faces! (make-face-registry)))
+             (plain (faces-css default 'light)))
+        (assert-equal #:expect plain
+          #:got (faces-css (apply-appearance! default #:scale 100) 'light)
+          #:name "a scale of 100 leaves the sheet byte for byte")
+        (let* ((scaled-registry (define-default-faces! (make-face-registry)))
+               (scaled (faces-css (apply-appearance! scaled-registry #:scale 125)
+                                  'light)))
+          (assert-true (and (string-contains scaled "font: bold 15px monospace") #t)
+            #:name "the hint label's font grows by a quarter")
+          (assert-true (and (string-contains scaled "border-radius: 12.5px") #t)
+            #:name "the prompt's radius scales with it")
+          (assert-true (and (string-contains scaled "box-shadow: 0 15px 40px") #t)
+            #:name "and its shadow")
+          (assert-true (and (string-contains scaled
+                                             "transition: background-color 140ms ease")
+                         #t)
+            #:name "a transition's timings stay times, not lengths")
+          (assert-true (and (string-contains scaled "padding: 2.5px 10px") #t)
+            #:name "a tab's padding is written with the fraction the scale makes")
+          (assert-true (not (string-contains scaled "12px monospace"))
+            #:name "no unscaled font size is left behind"))
+        (let* ((glass-registry (define-default-faces! (make-face-registry)))
+               (glass (faces-css (apply-appearance! glass-registry
+                                                    #:scale 125
+                                                    #:glass? #t
+                                                    #:blur 16
+                                                    #:opacity 80)
+                                 'light)))
+          (assert-true (and (string-contains glass
+                                             "backdrop-filter: blur(16px) saturate(1.4)")
+                         #t)
+            #:name "the blur stays the blur row's radius, not the UI scale's"))))
+
     (test "the Emacs interface draws an inverse mode line"
       (let* ((registry (define-default-faces! (make-face-registry))))
         (apply-appearance! registry #:interface 'emacs)
@@ -342,7 +377,15 @@
         (assert-matches #:pattern (make-regexp "accent colour is a CSS colour")
           #:got (refusal-message
                  (lambda () (apply-appearance! registry #:accent 12)))
-          #:name "a non-text accent is refused")))
+          #:name "a non-text accent is refused")
+        (assert-matches #:pattern (make-regexp "UI scale is a whole percentage")
+          #:got (refusal-message
+                 (lambda () (apply-appearance! registry #:scale 40)))
+          #:name "a UI scale below the floor is refused")
+        (assert-matches #:pattern (make-regexp "UI scale is a whole percentage")
+          #:got (refusal-message
+                 (lambda () (apply-appearance! registry #:scale 1.5)))
+          #:name "a UI scale that is not a whole percent is refused")))
 
     (test "a stylesheet is for light or dark, and a registry is checked"
       (let ((registry (one-face)))

@@ -272,6 +272,7 @@
             toggle-frosted-glass
             set-blur
             set-chrome-opacity
+            set-ui-scale
             set-accent-color
             toggle-which-key
             set-theme
@@ -391,6 +392,8 @@
             switch-buffer
             switch-buffer-here
             history-search
+            history-list
+            history-list-rows
             bookmark-jump
             consult
             consult-open
@@ -869,14 +872,16 @@ none of it."
         (cons "strip-close-glyph" (config-value config 'strip-close-glyph))))
 
 ;; The faces a session starts with for CONFIG: the chrome's default faces with
-;; the configured frosted glass, opacity, blur, accent and interface applied.
+;; the configured frosted glass, opacity, blur, accent, interface and UI scale
+;; applied.
 (define (session-faces-for config)
   (apply-appearance! (define-default-faces! (make-face-registry))
                      #:glass? (config-value config 'frosted-glass)
                      #:blur (config-value config 'blur)
                      #:opacity (config-value config 'chrome-opacity)
                      #:accent (config-value config 'accent-color)
-                     #:interface (config-value config 'interface)))
+                     #:interface (config-value config 'interface)
+                     #:scale (config-value config 'ui-scale)))
 
 ;; Copy the faces a mode added into a freshly built registry: a reload that
 ;; changes the appearance rebuilds the default faces, and a mode's own faces are
@@ -1214,7 +1219,7 @@ Answers the policy-bundle sections the change touched, as a list of symbols
          (previous-interface (config-value previous 'interface))
          (previous-appearance
           (map (lambda (name) (config-value previous name))
-               '(frosted-glass blur chrome-opacity accent-color)))
+               '(frosted-glass blur chrome-opacity accent-color ui-scale)))
          (scheme (config-value config 'key-scheme))
          (which-key (config-value config 'which-key))
          (which-key-delay (config-value config 'which-key-delay))
@@ -1228,7 +1233,7 @@ Answers the policy-bundle sections the change touched, as a list of symbols
          (interface (config-value config 'interface))
          (appearance
           (map (lambda (name) (config-value config name))
-               '(frosted-glass blur chrome-opacity accent-color))))
+               '(frosted-glass blur chrome-opacity accent-color ui-scale))))
     (%set-session-key-scheme! session scheme)
     (%set-session-idle-seconds! session (if (eq? idle 'off) #f idle))
     (%set-session-open-new-tab-policy! session policy)
@@ -3402,6 +3407,60 @@ Every other prompt is edited exactly as it was before M2-04."
                          (open-url session url))))))
        (history-nodes (session-history session))))
 
+;; The address and name of the *History* page: a report in a buffer of its own,
+;; the shape *Bookmarks* and *Jobs* have.
+(define %history-address
+  "anansi:history")
+
+(define %history-buffer-name
+  "*History*")
+
+;; The rows the *History* buffer shows: one per visit, newest first, a title and
+;; its address, and how many times the visit was made when it was more than once.
+(define (history-list-rows history)
+  "Return the *History* buffer's rows for HISTORY, newest visit first.
+
+A row names the title the engine reported when it had one (the address alone when
+the title is the address), then the visit count when the visit was made more than
+once.  The rows are the visits `history-search' offers, ordered by the time the
+visit was made rather than by the tree's depth-first order, because a history
+page is read newest first."
+  (map (lambda (node)
+         (let ((url (history-node-url node))
+               (title (history-node-title node))
+               (visits (history-node-visits node)))
+           (string-append
+            (if (and (string? title)
+                  (not (string-null? title))
+                  (not (equal? title url)))
+              (string-append title " -- ")
+              "")
+            url
+            (if (and (number? visits) (> visits 1))
+              (format #f "  [~a visits]" visits)
+              ""))))
+       (let* ((nodes (history-nodes history))
+              (indexed (map (lambda (node index) (cons node index))
+                            nodes (iota (length nodes)))))
+         (map car
+              (sort indexed
+                    (lambda (left right)
+                      (let ((left-at (or (history-node-at (car left)) 0))
+                            (right-at (or (history-node-at (car right)) 0)))
+                        (if (= left-at right-at)
+                          (> (cdr left) (cdr right))
+                          (> left-at right-at)))))))))
+
+(define (history-list session)
+  "Show the *History* buffer: every visit this session remembers, newest first.
+
+This is the @code{history-list} command.  The report is a buffer of its own
+(`anansi:history') built from the same tree `history-search' offers: one row per
+visit with its title and address, newest first, so a person can read where they
+have been and keep it beside the page they are on.  Answers the buffer."
+  (show-report-page session %history-address %history-buffer-name
+                    (history-list-rows (session-history session))))
+
 ;; ====== Bookmarks (M4-05) ======
 ;;
 ;; The session owns one tree and these are its writers.  A bookmark is a path of
@@ -4426,6 +4485,10 @@ area; a page with no focused editable field refuses by name."
                     "Choose a visit from the session's history and open it."
                     history-search
                     #:interactive '())
+    (define-command registry 'history-list '()
+                    "Show the *History* buffer: every visit, newest first."
+                    history-list
+                    #:interactive '())
     (define-command registry 'bookmark-jump '()
                     "Choose a bookmark and open it."
                     bookmark-jump
@@ -4556,6 +4619,10 @@ area; a page with no focused editable field refuses by name."
     (define-command registry 'set-chrome-opacity '(opacity)
                     "Set the chrome's translucency as a percentage, from 20 through 100."
                     set-chrome-opacity
+                    #:interactive '(number))
+    (define-command registry 'set-ui-scale '(scale)
+                    "Set the chrome's UI scale as a percentage, from 50 through 300."
+                    set-ui-scale
                     #:interactive '(number))
     (define-command registry 'set-accent-color '()
                     "Read a CSS colour in a prompt and use it as the chrome's accent."
@@ -5429,8 +5496,8 @@ as the keymap and the strip do."
 
 ;; The prompt rows `describe-face' offers: one per face whose name contains the
 ;; query, with the face's documentation as the detail and its whole description
-;; as the preview.  The action leaves the description in the echo area, which a
-;; windowless session prints and a window draws from `chrome.rows'.
+;; as the preview.  The action opens the description in the *Face* buffer, where
+;; a person can read it whole and keep it beside the page they came from.
 (define (face-choice-rows session query)
   (filter-map
    (lambda (face)
@@ -5443,34 +5510,36 @@ as the keymap and the strip do."
           #:annotation "face"
           #:preview (describe-face-text face)
           #:action (lambda (row)
-                     (%set-session-echo!
-                      session
-                      (append (%session-echo session)
-                              (text->rows (describe-face-text face))))
+                     (show-report-page session
+                                       %face-address
+                                       %face-buffer-name
+                                       (text->rows (describe-face-text face)))
                      #t)))))
    (face-registry-faces (%session-faces session))))
 
 (define (describe-face session)
-  "Read a face name and describe it in the echo area.
+  "Read a face name and describe it in the *Face* buffer.
 
 This is the `describe-face' command, and it is the Emacs habit the faces are
 for: a person who wonders what `mode-line-url' is types its name, sees the
 documentation and both themes' attributes, and can then change it in a mode file
-without guessing.  The name is typed in the core's prompt buffer, and the
-preview follows the selection as it narrows."
+without guessing.  The name is typed in the core's prompt buffer, the preview
+follows the selection as it narrows, and Return opens the report in a buffer of
+its own (`anansi:face') rather than in the echo area."
   (show-command-prompt! session
                         "Describe face: type a name, then Return"
                         'face
                         (lambda (query) (face-choice-rows session query))))
 
 (define (list-faces session)
-  "Show every face and its documentation in the echo area.
+  "Show every face and its documentation in the *Faces* buffer.
 
 This is the `list-faces' command: one row per face, in the order the registry
 holds them, so a person can see the vocabulary the chrome draws with before
-redefining one.  The rows are left in the echo area and returned."
+redefining one.  The report opens in a buffer of its own (`anansi:faces'), so it
+is scrollable and stays beside the page it was asked over; the rows are returned."
   (let ((rows (text->rows (list-faces-text (%session-faces session)))))
-    (%set-session-echo! session (append (%session-echo session) rows))
+    (show-report-page session %faces-address %faces-buffer-name rows)
     rows))
 
 ;; ====== Changing the appearance from a command ======
@@ -5579,6 +5648,19 @@ surfaces while frosted glass is on."
   (let ((opacity (session-whole-number 'set-chrome-opacity value)))
     (session-set-config-row! session 'chrome-opacity opacity)
     (session-say! session (format #f "chrome opacity: ~a%" opacity))
+    session))
+
+(define (set-ui-scale session value)
+  "Set the chrome's UI scale as a percentage, from 50 through 300.
+
+This is the @code{set-ui-scale} command.  It takes a whole number in the range
+the @code{ui-scale} row accepts and refuses anything else by name with the row's
+bounds.  The faces are republished at once, so the tab strip, the mode line, the
+prompt and every chrome face grow or shrink without a reload; the page's own
+size is the separate @code{zoom} command."
+  (let ((scale (session-whole-number 'set-ui-scale value)))
+    (session-set-config-row! session 'ui-scale scale)
+    (session-say! session (format #f "ui scale: ~a%" scale))
     session))
 
 (define (set-accent-color session)
@@ -6744,14 +6826,14 @@ instead of opening an empty prompt.
         session))))
 
 (define (describe-policy session)
-  "Show @var{session}'s policy bundle as one row per section, in the echo area.
+  "Show @var{session}'s policy bundle as one row per section, in the *Policy* buffer.
 
 This is the `describe-policy' command: the readable half of `--dump-policy',
 with counts where a full section would be thousands of characters (the two
-stylesheets).  The rows are left in the echo area and returned, so a windowless
-session prints them."
+stylesheets).  The report opens in a buffer of its own (`anansi:policy'); the
+rows are returned."
   (let ((rows (policy-report (session-policy session))))
-    (%set-session-echo! session (append (%session-echo session) rows))
+    (show-report-page session %policy-address %policy-buffer-name rows)
     rows))
 
 (define (session-registry session)
@@ -7096,52 +7178,35 @@ bindings at all."
         #:preview (key-description-preview session text)
         #:action (lambda (row)
                    (let ((description (key-description session text)))
-                     (%set-session-echo! session (text->rows description))
-                     (show-description-prompt! session text description)
+                     (show-report-page session
+                                       %key-address
+                                       %key-buffer-name
+                                       (text->rows description))
                      description)))))))
 
-;; The description as its own prompt as well as echo rows the window draws from
-;; `chrome.rows' (M3-06).  A result prompt stays until Return or ESC, so the answer
-;; does not vanish when the input prompt closes, and the echo area keeps it after
-;; the prompt goes.
-(define (show-description-prompt! session sequence description)
-  (show-command-prompt! session
-                        (format #f "Describe key: ~a" sequence)
-                        'description
-                        (lambda (query)
-                          (list
-                           (make-prompt-row
-                            #:id "key-description"
-                            #:title (car (text->rows description))
-                            #:detail "Press Return or ESC to close"
-                            #:preview description
-                            #:action (lambda (row) #t))))
-                        #:limit 1))
-
 (define (describe-key-command session)
-  "Read a key sequence and describe the command it runs.
+  "Read a key sequence and describe the command it runs in the *Key* buffer.
 
 This is C-h k.  It uses the core's prompt buffer, not the synchronous M1-02
 `#:prompt' capability, because the native core never supplies that capability and
 a key-bound command that refused after the host had consumed its chord would be a
 command nobody could run.  The sequence is typed in the notation the keymaps use
 (`C-x C-f', not the chord itself), and the prompt says so; its row previews the
-description while it is typed.  Return opens the same description as a result
-prompt, so it is still on screen after the input prompt closes, and leaves the
-rows in the echo area for the chrome to draw (M3-06).  A sequence that is not in
-the key grammar refuses by name and leaves the prompt open, so a typo is corrected
-rather than swallowed."
+description while it is typed.  Return opens the description in a buffer of its
+own (`anansi:key'), so it is still on screen after the input prompt closes.  A
+sequence that is not in the key grammar refuses by name and leaves the prompt
+open, so a typo is corrected rather than swallowed."
   (show-command-prompt! session
                         "Describe key: type a sequence such as C-x C-f, then Return"
                         'key
                         (lambda (query) (describe-key-choice-rows session query))))
 
-;; The whole grammar of a session as the text `describe-bindings' leaves in the
-;; echo area: one line per binding, in key-sequence order, with the command it
-;; runs.  A sequence and the command are the same pair the compiled snapshot
-;; carries, so a report cannot name a binding the host would not route.  The first
-;; row says which scheme and which engine mode the grammar is, because a browser
-;; has one grammar at a time and a list without its name is a puzzle.
+;; The whole grammar of a session as the text `describe-bindings' shows in the
+;; *Bindings* buffer: one line per binding, in key-sequence order, with the
+;; command it runs.  A sequence and the command are the same pair the compiled
+;; snapshot carries, so a report cannot name a binding the host would not route.
+;; The first row says which scheme and which engine mode the grammar is, because
+;; a browser has one grammar at a time and a list without its name is a puzzle.
 (define (session-bindings-text session)
   (let* ((keymap (session-keymap session))
          (bindings (keymap-bindings keymap)))
@@ -7162,7 +7227,7 @@ rather than swallowed."
      "\n")))
 
 (define (describe-bindings session)
-  "List every binding of the focused buffer's grammar in the echo area.
+  "List every binding of the focused buffer's grammar in the *Bindings* buffer.
 
 This is the @code{describe-bindings} command: the cheat sheet for the grammar
 that is actually in force -- the session's key scheme with the focused buffer's
@@ -7171,10 +7236,11 @@ per key sequence, in the keymap's own order, with the command each one runs.  Th
 first line names the scheme and the mode and counts the bindings.  It reads the
 same composed keymap `C-h k' reads and the host routes with, so what it prints is
 what a key does; @code{C-h k} answers for one sequence and this answers for all of
-them.  The rows are left in the echo area and returned."
+them.  The report opens in a buffer of its own (`anansi:bindings'); the rows are
+returned."
   (let* ((text (session-bindings-text session))
          (rows (text->rows text)))
-    (%set-session-echo! session (append (%session-echo session) rows))
+    (show-report-page session %bindings-address %bindings-buffer-name rows)
     rows))
 
 (define (session-keymap-snapshot session)
@@ -7506,21 +7572,19 @@ when the buffer has the keyboard."
         [else (reverse rows)]))))
 
 (define (describe-mode session)
-  "Describe the modes enabled in the focused buffer, as the text it printed.
+  "Describe the modes enabled in the focused buffer, in the *Mode* buffer.
 
 This is the @code{describe-mode} command, and it is where a mode's documentation,
 its declared events and capabilities, the keys it claims and the conflicts
-composition resolved become something a person reads.  The text is left in the
-session's echo area -- one row per line -- and returned, so a caller can read what
-it said; the program prints and clears the echo after the command, as it does for
-`visit-tree'."
+composition resolved become something a person reads.  The report opens in a
+buffer of its own (`anansi:mode'); the text is returned."
   (let* ((buffer (session-buffer session))
          (modes (or (buffer-mode-values session buffer) '()))
          ;; The session's grants travel with the description (M7-06, R-3), so a
          ;; mode that declares a capability prints what it was granted beside it.
          (text (describe-modes (key-scheme (%session-key-scheme session)) modes
                                #:grants (session-mode-grants session))))
-    (%set-session-echo! session (append (%session-echo session) (text->rows text)))
+    (show-report-page session %mode-address %mode-buffer-name (text->rows text))
     text))
 
 ;; ====== A buffer of the core's own rows (M3-07, M3-09) ======
@@ -7566,6 +7630,40 @@ resolve."
     (touch-buffer-tab! session buffer)
     (refresh-buffer-tab-lifecycle! session buffer)
     buffer))
+
+;; ====== The core's reports, in buffers of their own ======
+;;
+;; `describe-face', `list-faces', `describe-bindings', `describe-key',
+;; `describe-mode' and `describe-policy' used to leave their text in the echo
+;; area: a report of ten to sixty rows that the window clips and the next command
+;; replaces.  A report is buffer content -- a person reads it top to bottom,
+;; scrolls it, selects from it and keeps it beside the page they came from -- so
+;; each one is an internal rows page in a buffer of its own, the shape *Jobs*,
+;; *Bookmarks* and *Checks* already have.  The echo area stays for the one line a
+;; command wants to say.
+
+(define %face-address "anansi:face")
+(define %face-buffer-name "*Face*")
+(define %faces-address "anansi:faces")
+(define %faces-buffer-name "*Faces*")
+(define %bindings-address "anansi:bindings")
+(define %bindings-buffer-name "*Bindings*")
+(define %key-address "anansi:key")
+(define %key-buffer-name "*Key*")
+(define %mode-address "anansi:mode")
+(define %mode-buffer-name "*Mode*")
+(define %policy-address "anansi:policy")
+(define %policy-buffer-name "*Policy*")
+
+(define (show-report-page session address title rows)
+  "Show ROWS as the internal report page at ADDRESS, in a buffer named TITLE.
+
+The rows are the report's own text, one line each; the page is a data URL the
+core builds from them (`rows-page-url'), so the engine renders it like any other
+page, and the buffer keeps its readable address (`anansi:faces',
+`anansi:bindings', ...) for the mode line and the visit tree.  Answers the
+buffer."
+  (show-internal-page session address title (rows-page-url title rows)))
 
 (define (session-prompt-buffer session)
   "Return the prompt this session has open, or #f when none is."

@@ -21,7 +21,7 @@ The [milestone list](https://github.com/jjba23/anansi/milestones) is the
 progress view.  A tracking issue opens with the goal, the task checklist and
 the exit criteria; each task issue holds its scope and its "done when".
 
-# The active plan (2026-12-29, v1.1.32)
+# The active plan (2026-12-29, v1.1.33)
 
 M9 is closed; the Linux 1.0 blockers in M6/M7/M8 are what stands between this
 tree and 1.0.0.
@@ -141,6 +141,30 @@ the frosted-glass surfaces; `protocol/fixtures/keys-emacs.json` and
 
 `maak reshot` re-recorded the demo film and doc clips with the solid prompt
 panel.
+
+## Settled in v1.1.33: a UI scale, reports in their own buffers, and a film at 125%
+
+A `ui-scale` config row (a whole percentage from 50 through 300, default 100)
+and the `set-ui-scale` command scale the chrome: `apply-appearance!` takes
+`#:scale` and multiplies every `<number>px` length a face names (fonts, padding,
+borders, radii, shadows) while the blur stays the `blur` row's and a transition's
+timings stay times; a scale of 100 leaves the sheet byte for byte what it was
+(ADR-071's update).  The page keeps its own `zoom`.
+
+The core's reports left the echo area: `describe-face` opens `*Face*`
+(`anansi:face`), `list-faces` `*Faces*` (`anansi:faces`), `describe-bindings`
+`*Bindings*` (`anansi:bindings`), `describe-key` `*Key*` (`anansi:key`),
+`describe-mode` `*Mode*` (`anansi:mode`) and `describe-policy` `*Policy*`
+(`anansi:policy`), each a rows page in a buffer of its own through
+`show-internal-page`; `describe-key`'s second result prompt is gone (ADR-051's
+update).  `history-list` adds the `*History*` buffer (`anansi:history`): one row
+per visit, newest first, with the title, the address and the visit count.
+
+The film's typist now waits 100 ms before typing, so the first characters are
+not delivered while Alt+x is still releasing (the bug that left the palette at
+zero rows after `reader-toggle`); `resources/demo/config.scm` sets `ui-scale
+125`, and `maak reshot` re-recorded the film, the long video and the fifteen
+clips with the larger chrome.
 
 ## Settled in v1.1.32: the chrome moves, carries depth, and the glass keeps its colour
 
@@ -597,6 +621,7 @@ control rather than a renderer; its first slice is `v1.1.9`'s).
 
 | Tag | What it is | Installable |
 | --- | --- | --- |
+| `1.1.33` | a UI scale and reports as buffers: the `ui-scale` row (50-300%) and `M-x set-ui-scale` scale every px length in the faces (ADR-071's update); `describe-face`, `list-faces`, `describe-bindings`, `describe-key`, `describe-mode` and `describe-policy` open `*Face*`, `*Faces*`, `*Bindings*`, `*Key*`, `*Mode*` and `*Policy*` instead of the echo area (ADR-051's update); `history-list` opens `*History*`; the film's typist waits for Alt+x's release and `maak reshot` re-recorded the film and clips with `ui-scale 125` | yes |
 | `1.1.32` | the chrome moves and carries depth: the face vocabulary gains `:transition` and the default tab, close mark and prompt row ease (ADR-071's update), `:backdrop-blur` renders `blur(...) saturate(1.4)`, the floating surfaces carry radii and shadows, the bottom prompt floats as an inset card, a horizontal strip's tabs keep their natural width beside their close marks with a pointer cursor, and the `hint-label` font is the shorthand GTK parses (ADR-094's update); `protocol/fixtures/policy.json`, the chrome goldens and `docs/api.md` are regenerated | yes |
 | `1.1.31` | a responsive website and two shell fixes: the site's header, documentation sidebar/menu and table of contents adapt to phones and wide screens, `site.css` joins the pruned stylesheet, the landing page reads the workspace version, README and the repository homepage link to <https://jointhefreeworld.org/anansi/>, and `.github/workflows/site.yml` deploys through Byggsteg while GitHub Pages stays disabled; WebKit tasks canonicalize `GUIX_LOCPATH`, `LOCPATH` and `LIBVA_DRIVERS_PATH` so bubblewrap does not mount onto a symlink destination in a Guix shell (#53); CEF builds pass `-Wl,-rpath-link` through `RUSTFLAGS` for every library libcef.so names and add `at-spi2-core`, `dbus` and `alsa-lib` to the Guix manifest and Nix dev shell (#52) | yes |
 | `1.1.30` | the website ships: `website/site.scm` and `website/prune.scm` render `website/dist` cleanly, `.github/workflows/site.yml` builds and deploys it to GitHub Pages with pinned `guile-uuid` and sister checkouts, and ADR-101 records the publishing decision; element hints (#50) wear the `hint-label` face, work in same-origin frames, refuse stale elements and take per-mode `#:hints` selectors; `maak debian-package`/`maak void-package` and the packaging CI job cover the Debian and Void recipes (#44, ADR-102); `maak build-chromium` and the CEF tasks add NSS/NSPR/CUPS/udev library directories from `pkg-config` to `LIBRARY_PATH`/`LD_LIBRARY_PATH`, and `manifest.scm`/the Nix dev shell carry those libraries (#52) | yes |

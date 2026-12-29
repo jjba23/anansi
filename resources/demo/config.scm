@@ -17,6 +17,7 @@
 (anansi! 'blur 12)                    ; blur radius in pixels when glass is on
 (anansi! 'chrome-opacity 85)          ; surface opacity percentage when glass is on
 (anansi! 'accent-color "#d63384")     ; the accent the demo film wears
+(anansi! 'ui-scale 125)               ; the chrome drawn a quarter larger, so the film reads
 (anansi! 'tab-unload-idle 900)        ; unload hidden tabs after 15 minutes
 (anansi! 'open-new-tab-policy 'child) ; a page's new tab becomes a child
 (anansi! 'split-buffer 'same)         ; a split shares the buffer; navigating forks

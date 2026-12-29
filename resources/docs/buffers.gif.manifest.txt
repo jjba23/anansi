@@ -1,8 +1,8 @@
 anansi demo gif
 ================
 output: resources/docs/buffers.gif
-sha256: 9532766770732bd59b9c0b22f209e5ac0e550382b8002930751c87f7317b3442
-bytes: 503259
+sha256: fd1d7f5e97df2c71e4fb46c0b03b2caff053f6a5201dcece84892ec3323a2758
+bytes: 514063
 format: gif
 cut: feature buffers
 scenes: 12
@@ -31,10 +31,10 @@ window: 1280x1080+0,0
 display: :160
 network: live pages: https://news.ycombinator.com/ https://en.wikipedia.org/wiki/Guile_(programming_language) https://srfi.schemers.org/ https://guix.gnu.org/ https://example.org/
 script: scripts/demo-gif.scm
-script-sha256: cb936401d8a06e77e746ccb11ac6dd4d867f94f547e36cccc6f2e7f8dd2cd9de
+script-sha256: 61b101de5a77d0edd57f55d5464c2bf496a9b4bc33c57d0ef64c98013f320ce0
 config: reports/doc-gifs/config.scm
-config-sha256: 4ae7423f4adda0bac96a040af4fe2c6f130d20f91dd8e2fc7c0f84db9c545ecb
-git-commit: b41411c07d9e6edc97a57d8408cafbdf1450904b
+config-sha256: e6565b5d89d21f0efb7a1cf3bb7001f87be89065a9345edd49704ae170dc0f93
+git-commit: 1a339ca608eda122882a71b632cd522af56d94bf
 
 git-status: dirty
 tools:
@@ -42,4 +42,4 @@ tools:
   maak: maak 1.6.8
   ffmpeg: ffmpeg version 6.1.6 Copyright (c) 2000-2026 the FFmpeg developers
   xdotool: xdotool version 4.20260303.1
-  xvfb: /nix/store/rwv0p65dgza4ivs9b5nazzk0805ckxa8-xvfb-21.1.25/bin/Xvfb
+  xvfb: /gnu/store/j96b54q010h9sq837226dq1j57iyxl1p-xorg-server-21.1.21/bin/Xvfb

@@ -132,3 +132,20 @@ The echo area's kinds on the wire, a mode line per pane after a split (the core
 sends one row for the focused buffer today, which is what the window draws), a
 mode-defined mode-line contribution (a mode may describe itself, but the row's
 shape is fixed), and the resize conversation ADR-050 leaves open.
+
+## Update (v1.1.33): reports are pages, not echo rows
+
+`chrome.rows` keeps its shape, and stops being where the core's reports go.
+`describe-face`, `list-faces`, `describe-bindings`, `describe-key`,
+`describe-mode` and `describe-policy` used to leave ten to sixty rows in the
+echo area, which the window clips at twenty and the next command replaces.  Each
+one now opens an internal rows page (`rows-page-url`) in a buffer of its own --
+`*Face*` (`anansi:face`), `*Faces*` (`anansi:faces`), `*Bindings*`
+(`anansi:bindings`), `*Key*` (`anansi:key`), `*Mode*` (`anansi:mode`) and
+`*Policy*` (`anansi:policy`) -- through `show-internal-page`, the shape *Jobs*,
+*Bookmarks*, *Checks* and *REPL* already have.  `describe-key` no longer opens a
+second result prompt: Return opens `*Key*` and the prompt closes.  The echo area
+carries the one-line messages commands leave; a report is scrollable, selectable
+buffer content and stays beside the page it was asked over.  `history-list`
+opens the same kind of page at `anansi:history` (`*History*`), one row per visit,
+newest first.

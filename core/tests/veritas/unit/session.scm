@@ -1254,7 +1254,8 @@
       (let* ((session (quiet-session))
              (commands (command-registry-commands (session-registry session))))
         (assert-equal
-          #:expect '(open-url open switch-buffer history-search bookmark-jump
+          #:expect '(open-url open switch-buffer history-search history-list
+                              bookmark-jump
                               execute-extended-command consult consult-open
                               consult-search insert-char insert-emoji
                               context-menu
@@ -1265,6 +1266,7 @@
                               describe-face list-faces ui-preset
                               enable-frosted-glass disable-frosted-glass
                               toggle-frosted-glass set-blur set-chrome-opacity
+                              set-ui-scale
                               set-accent-color toggle-which-key set-theme
                               describe-policy
                               jobs check-bookmarks sitemap checks job-cancel
@@ -1293,6 +1295,7 @@
           #:name "every command is enumerated, which is what M-x will read")
         (assert-equal
           #:expect '((open-url . 1) (set-blur . 1) (set-chrome-opacity . 1)
+                     (set-ui-scale . 1)
                      (tab-new . 1) (tab-move . 1) (zoom . 1)
                      (switch-engine . 1) (open-url-new-buffer . 1))
           #:got (filter-map (lambda (command)
@@ -5000,6 +5003,30 @@
                                 (last-request-url conversation "view.command"))
             #:name "and the engine is never asked to load the readable name"))))
 
+    (test "history-list shows every visit, newest first, in the *History* buffer"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation)))
+        (session-dispatch session 'open-url (list "https://one.example/"))
+        (session-dispatch session 'open-url (list "https://two.example/"))
+        (let ((buffer (session-dispatch session 'history-list '())))
+          (assert-equal #:expect "*History*"
+            #:got (buffer-title buffer)
+            #:name "the command shows a buffer named *History*")
+          (assert-equal #:expect "anansi:history"
+            #:got (buffer-url buffer)
+            #:name "addressed by a name of its own, so reload can rebuild it")
+          (assert-true (eq? buffer (session-buffer session))
+            #:name "in the focused window, keeping the page in its tab")
+          (let ((rows (history-list-rows (session-history session))))
+            (assert-true (>= (length rows) 2)
+              #:name "one row per visit the session made")
+            (assert-equal #:expect "https://two.example/"
+              #:got (car rows)
+              #:name "the newest visit is the first row")
+            (assert-equal #:expect "https://one.example/"
+              #:got (cadr rows)
+              #:name "and the older visit follows it")))))
+
     (test "M-3 bookmark-jump lists bookmarks and opens the chosen one"
       (let* ((conversation (make-conversation))
              (session (conversation-session conversation)))
@@ -5517,7 +5544,8 @@
       ;; it: enabling it opens a prompt, Allow records the grant for the session
       ;; and enables the mode, Deny leaves the mode off, and describe-mode prints
       ;; what was granted beside what was declared (ADR-079).
-      (let* ((session (quiet-session))
+      (let* ((session (conversation-session (make-conversation)))
+             (buffer (session-buffer session))
              (registry (session-modes session))
              (reader (define-mode registry 'reader "Read the page as prose."
                                   #:capabilities '(network clipboard)))
@@ -5557,18 +5585,25 @@
         (assert-equal #:expect #f
           #:got (session-prompt-buffer session)
           #:name "and no prompt is open")
-        ;; The description prints the grant beside the declaration.
+        ;; The description prints the grant beside the declaration in a buffer of
+        ;; its own, not in the echo area.
         (let ((text (describe-mode session)))
           (assert-matches #:pattern (make-regexp "Declares capabilities: network, clipboard")
             #:got text
             #:name "describe-mode prints what the mode declared")
           (assert-matches #:pattern (make-regexp "Granted capabilities: network, clipboard")
             #:got text
-            #:name "and what it was granted"))
-        (disable-mode session 'reader)
+            #:name "and what it was granted")
+          (let ((report (find (lambda (candidate)
+                                (equal? (buffer-url candidate) "anansi:mode"))
+                              (session-buffers session))))
+            (assert-equal #:expect "*Mode*"
+              #:got (and report (buffer-title report))
+              #:name "and opens the *Mode* buffer for a person to read")))
+        (disable-mode session 'reader #:buffer buffer)
         ;; A mode that declares nothing is enabled with no question at all.
         (assert-eq #:expect quiet
-          #:got (enable-mode session 'quiet)
+          #:got (enable-mode session 'quiet #:buffer buffer)
           #:name "a mode with no capabilities needs no grant")
         ;; A grant outside the five is refused by name, whatever it asks.
         (assert-matches #:pattern
@@ -5827,7 +5862,7 @@
           #:name "two focus changes with different maps are exactly two publications")))
 
     (test "M-3-01 describe-mode reports the modes and the conflict"
-      (let* ((session (quiet-session))
+      (let* ((session (conversation-session (make-conversation)))
              (registry (session-modes session))
              (lower-keys (let ((map (make-keymap 'reader)))
                            (define-key map "C-c a" 'read-page)))
@@ -5871,11 +5906,15 @@
            "C-c a: dark \\(priority 20\\) over reader \\(priority 10\\)")
           #:got text
           #:name "the conflict names the key and both modes")
-        (assert-true (pair? (session-echo session))
-          #:name "the report is left in the echo area for the chrome to draw")
-        (assert-equal #:expect "2 modes are enabled, and 1 key conflict is reported."
-          #:got (car (session-echo session))
-          #:name "its first row is the count a person reads first")))
+        (let ((buffer (find (lambda (candidate)
+                              (equal? (buffer-url candidate) "anansi:mode"))
+                            (session-buffers session))))
+          (assert-equal #:expect "*Mode*"
+            #:got (and buffer (buffer-title buffer))
+            #:name "the report opens in the *Mode* buffer, not the echo area")
+          (assert-equal #:expect '()
+            #:got (session-echo session)
+            #:name "and leaves the echo area clear for messages"))))
 
     (test "M-3-03 a session sends the active engine mode's map and escapes to normal"
       (let* ((conversation (make-conversation))
@@ -5930,7 +5969,7 @@
           #:name "normal-mode returns without the leader")))
 
     (test "M-3-03 describe-key asks for a sequence and names the command"
-      (let* ((session (quiet-session))
+      (let* ((session (conversation-session (make-conversation)))
              (prompt (call-interactively session 'describe-key)))
         (assert-equal #:expect
           "Describe key: type a sequence such as C-x C-f, then Return"
@@ -5948,22 +5987,20 @@
             #:got (prompt-row-preview row)
             #:name "and its preview names the command before Return"))
         (session-submit-prompt! session)
-        (assert-equal #:expect "Describe key: C-x C-f"
-          #:got (prompt-title (session-prompt-buffer session))
-          #:name "Return opens a result prompt instead of a vanishing echo")
-        (let ((row (prompt-selected-row (session-prompt-buffer session))))
-          (assert-matches #:pattern (make-regexp "^C-x C-f runs open\\.")
-            #:got (prompt-row-title row)
-            #:name "whose row names the command")
-          (assert-matches #:pattern (make-regexp "Interactively it takes no arguments")
-            #:got (prompt-row-preview row)
-            #:name "and whose preview is the whole description"))
-        (assert-matches #:pattern (make-regexp "^C-x C-f runs open\\.")
-          #:got (car (session-echo session))
-          #:name "the same description is left in the echo area for M3-06")
-        (session-submit-prompt! session)
         (assert-false (session-prompt-buffer session)
-          #:name "Return on the result closes it")))
+          #:name "Return closes the prompt and opens no second one")
+        (let ((buffer (find (lambda (candidate)
+                              (equal? (buffer-url candidate) "anansi:key"))
+                            (session-buffers session))))
+          (assert-equal #:expect "*Key*"
+            #:got (and buffer (buffer-title buffer))
+            #:name "the description opens in the *Key* buffer")
+          (assert-equal #:expect 'transcript
+            #:got (and buffer (buffer-page buffer))
+            #:name "as the core's rows page, not the echo area"))
+        (assert-equal #:expect '()
+          #:got (session-echo session)
+          #:name "and the echo area is not where the description went")))
 
     (test "M-3-03 describe-key previews the whole prefix subtree"
       (let* ((session (quiet-session))
@@ -6758,6 +6795,37 @@
                        #t)
           #:name "and toggling it again turns it back on")))
 
+    (test "set-ui-scale changes the scale row and republishes the faces"
+      (let* ((session (quiet-session))
+             (default (assoc-ref (session-faces-message session) "light")))
+        (assert-true (and (string-contains default "font: bold 12px monospace") #t)
+          #:name "the default sheet is at scale 100")
+        (call-interactively session 'set-ui-scale #:arguments '(125))
+        (let ((light (assoc-ref (session-faces-message session) "light")))
+          (assert-true (and (string-contains light "font: bold 15px monospace") #t)
+            #:name "set-ui-scale scales the font at once")
+          (assert-true (and (string-contains light "border-radius: 12.5px") #t)
+            #:name "and the prompt's radius"))
+        (assert-matches #:pattern (make-regexp "^ui scale: 125%")
+          #:got (car (reverse (session-echo session)))
+          #:name "and says the scale it set")
+        (assert-matches #:pattern (make-regexp "above the maximum 300")
+          #:got (refusal-message
+                 (lambda ()
+                   (call-interactively session 'set-ui-scale #:arguments '(400))))
+          #:name "a scale outside the row's bounds is refused by name")
+        (assert-matches #:pattern (make-regexp "below the minimum 50")
+          #:got (refusal-message
+                 (lambda ()
+                   (call-interactively session 'set-ui-scale #:arguments '(10))))
+          #:name "and so is one below the floor")
+        (call-interactively session 'set-ui-scale #:arguments '(100))
+        (assert-true (and (string-contains
+                           (assoc-ref (session-faces-message session) "light")
+                           "font: bold 12px monospace")
+                       #t)
+          #:name "setting it back to 100 restores the default heights")))
+
     (test "toggle-which-key and set-theme change their rows and publish them"
       (let* ((session (quiet-session))
              (before (assoc-ref (session-keymap-snapshot session) "which-key")))
@@ -6799,8 +6867,8 @@
             #:got (session-theme session)
             #:name "choosing one applies the theme row at once"))))
 
-    (test "M3-06 describe-face asks for a name and leaves the description in the echo"
-      (let* ((session (quiet-session))
+    (test "M3-06 describe-face asks for a name and opens the *Face* buffer"
+      (let* ((session (conversation-session (make-conversation)))
              (prompt (call-interactively session 'describe-face)))
         (assert-equal #:expect "Describe face: type a name, then Return"
           #:got (prompt-title prompt)
@@ -6814,24 +6882,39 @@
             #:got (prompt-row-preview row)
             #:name "and its preview is the whole description before Return"))
         (session-submit-prompt! session)
-        (assert-matches #:pattern (make-regexp "^mode-line-url\n")
-          #:got (string-join (session-echo session) "\n")
-          #:name "Return leaves the description in the echo area")
-        (assert-matches #:pattern (make-regexp "Class: anansi-url")
-          #:got (string-join (session-echo session) "\n")
-          #:name "including the class the window draws it with")))
+        (let ((buffer (find (lambda (candidate)
+                              (equal? (buffer-url candidate) "anansi:face"))
+                            (session-buffers session))))
+          (assert-equal #:expect "*Face*"
+            #:got (and buffer (buffer-title buffer))
+            #:name "Return opens the description in the *Face* buffer")
+          (assert-equal #:expect 'transcript
+            #:got (and buffer (buffer-page buffer))
+            #:name "as the core's rows page, not the echo area"))
+        (assert-equal #:expect '()
+          #:got (session-echo session)
+          #:name "and the echo area stays clear for messages")))
 
-    (test "M3-06 list-faces writes one row per face to the echo area"
-      (let* ((session (quiet-session))
+    (test "M3-06 list-faces opens one row per face in the *Faces* buffer"
+      (let* ((session (conversation-session (make-conversation)))
              (rows (session-dispatch session 'list-faces '())))
         (assert-true (> (length rows) 20)
           #:name "every default face is a row")
         (assert-matches #:pattern (make-regexp "^default -- ")
-          #:got (car (session-echo session))
+          #:got (car rows)
           #:name "the first row is the first face, with its documentation")
         (assert-true (not (null? (member "tab-active -- The tab the core made current."
-                                         (session-echo session))))
-          #:name "and a face a person would look for is there by name")))))
+                                         rows)))
+          #:name "and a face a person would look for is there by name")
+        (let ((buffer (find (lambda (candidate)
+                              (equal? (buffer-url candidate) "anansi:faces"))
+                            (session-buffers session))))
+          (assert-equal #:expect "*Faces*"
+            #:got (and buffer (buffer-title buffer))
+            #:name "the report opens in the *Faces* buffer"))
+        (assert-equal #:expect '()
+          #:got (session-echo session)
+          #:name "and not in the echo area")))))
 
 ;; ====== The echo area on the wire (M3-06) ======
 
@@ -6840,53 +6923,62 @@
     "the chrome's echo rows"
 
     (test "M3-06 a command's echo rows are published to the window from their start"
-      (let* ((pair (sending-session))
-             (session (car pair))
-             (sent (cdr pair))
-             (rows (session-dispatch session 'list-faces '())))
-        (assert-true (> (length rows) 20)
-          #:name "list-faces writes more rows than a window may draw")
-        (assert-equal #:expect '()
-          #:got (sent-chrome-rows sent)
-          #:name "dispatching alone sends nothing, because the echo may not be drawn")
-        (session-publish-echo! session)
-        (let* ((messages (sent-chrome-rows sent))
-               (message (car messages))
-               (wire (vector->list (assoc-ref message "rows"))))
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation)))
+        ;; One page with twenty-five children: each child is opened from the root
+        ;; and `back' returns to it, so the visit tree has more rows than a window
+        ;; draws.
+        (session-dispatch session 'open-url (list "https://example.org/"))
+        (for-each (lambda (index)
+                    (session-dispatch session 'open-url
+                                      (list (format #f "https://example.org/~a" index)))
+                    (session-dispatch session 'back '()))
+                  (iota 25))
+        (let ((rows (session-dispatch session 'visit-tree '())))
+          (assert-true (> (length rows) 20)
+            #:name "the visit tree writes more rows than a window may draw")
+          (assert-equal #:expect '()
+            #:got (conversation-events conversation "chrome.rows")
+            #:name "dispatching alone sends nothing, because the echo may not be drawn")
+          (session-publish-echo! session)
+          (let* ((messages (conversation-events conversation "chrome.rows"))
+                 (message (car messages))
+                 (wire (vector->list (assoc-ref message "rows"))))
+            (assert-length #:expect 1
+              #:got messages
+              #:name "one message carries the whole echo area")
+            (assert-length #:expect 20
+              #:got wire
+              #:name "the window is sent the most rows it may draw")
+            (assert-equal #:expect (car rows)
+              #:got (car wire)
+              #:name "a long report is sent from its beginning, not its end")
+            (assert-equal #:expect (take rows 19)
+              #:got (take wire 19)
+              #:name "the first rows are the report's own, in its order")
+            (assert-equal #:expect
+              (format #f
+                      "~a more rows not shown; a windowless session prints all of them"
+                      (- (length rows) 19))
+              #:got (list-ref wire 19)
+              #:name "and the last row says exactly how many are not sent"))
+          (session-publish-echo! session)
           (assert-length #:expect 1
-            #:got messages
-            #:name "one message carries the whole echo area")
-          (assert-length #:expect 20
-            #:got wire
-            #:name "the window is sent the most rows it may draw")
-          (assert-equal #:expect (car rows)
-            #:got (car wire)
-            #:name "a long report is sent from its beginning, not its end")
-          (assert-equal #:expect (take rows 19)
-            #:got (take wire 19)
-            #:name "the first rows are the report's own, in its order")
-          (assert-equal #:expect
-            (format #f
-                    "~a more rows not shown; a windowless session prints all of them"
-                    (- (length rows) 19))
-            #:got (list-ref wire 19)
-            #:name "and the last row says exactly how many are not sent"))
-        (session-publish-echo! session)
-        (assert-length #:expect 1
-          #:got (sent-chrome-rows sent)
-          #:name "the same rows again send nothing, so a repaint is not a message")))
+            #:got (conversation-events conversation "chrome.rows")
+            #:name "the same rows again send nothing, so a repaint is not a message"))))
 
     (test "M3-06 a short echo area is sent whole and an empty one is no message"
       (let* ((pair (sending-session))
              (session (car pair))
-             (sent (cdr pair))
-             (rows (session-dispatch session 'describe-policy '())))
-        (assert-true (and (pair? rows) (<= (length rows) 20))
-          #:name "the policy report is a short report")
+             (sent (cdr pair)))
+        (session-dispatch session 'toggle-which-key '())
+        (assert-true (and (pair? (session-echo session))
+                       (<= (length (session-echo session)) 20))
+          #:name "the which-key sentence is a short report")
         (session-publish-echo! session)
         (let* ((message (car (sent-chrome-rows sent)))
                (wire (vector->list (assoc-ref message "rows"))))
-          (assert-equal #:expect rows
+          (assert-equal #:expect (session-echo session)
             #:got wire
             #:name "a short report is sent row for row, with no marker"))
         (clear-session-echo! session)
@@ -6896,9 +6988,8 @@
           #:name "clearing the echo sends nothing; the window keeps the last message")))
 
     (test "M3-06 a face description with a blank line and a long row is still wire-ready"
-      (let* ((pair (sending-session))
-             (session (car pair))
-             (sent (cdr pair)))
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation)))
         (defface (session-faces session) 'two-paragraph
           (string-append "One line.\n\nSecond paragraph. "
                          (make-string 4500 #\a))
@@ -6908,26 +6999,26 @@
         (call-interactively session 'describe-face)
         (session-prompt-input! session "text" "two-paragraph")
         (session-submit-prompt! session)
-        (session-publish-echo! session)
-        (let* ((message (car (sent-chrome-rows sent)))
-               (wire (vector->list (assoc-ref message "rows"))))
-          (assert-length #:expect 6
-            #:got wire
-            #:name "the blank line is dropped, and the six real rows are sent")
-          (assert-true (not (member "" wire))
-            #:name "no empty row reaches a host that would refuse the whole event")
-          (assert-true (every (lambda (row) (<= (string-length row) 4000)) wire)
-            #:name "and a row over the schema's bound is shortened, not refused")
-          (assert-true (string-suffix? "..." (list-ref wire 2))
-            #:name "the shortened row ends where the ellipsis starts"))))
+        (let* ((buffer (find (lambda (candidate)
+                               (equal? (buffer-url candidate) "anansi:face"))
+                             (session-buffers session)))
+               (page (and buffer (buffer-page-url buffer))))
+          (assert-true (and page (string-prefix? "data:text/html" page) #t)
+            #:name "the description is an internal page the engine can load")
+          (assert-true (and page (<= (string-length page) 8192) #t)
+            #:name "a long description is abbreviated so the URL fits the protocol")
+          (assert-equal #:expect page
+            #:got (last-request-url conversation "view.command")
+            #:name "and the page the buffer holds is the one the host was told to open"))))
 
     (test "M3-06 a session with no host publishes its echo rows and sends nothing"
-      (let* ((session (quiet-session))
-             (rows (session-dispatch session 'list-faces '())))
-        (assert-true (pair? rows) #:name "the command still answers its rows")
+      (let* ((session (quiet-session)))
+        (session-dispatch session 'toggle-which-key '())
+        (assert-true (pair? (session-echo session))
+          #:name "the command still leaves its sentence in the echo area")
         (session-publish-echo! session)
-        (assert-equal #:expect rows
-          #:got (session-echo session)
+        (assert-equal #:expect (session-echo session)
+          #:got (session-echo-rows session)
           #:name "publishing without a send keeps the rows where a caller reads them")))))
 
 ;; ====== The policy bundle's reload report (M3-06) ======
@@ -8485,7 +8576,7 @@
           #:name "a second reopen refuses by name: the stack is empty")))
 
     (test "describe-bindings is the cheat sheet of the grammar in force"
-      (let* ((session (quiet-session))
+      (let* ((session (conversation-session (make-conversation)))
              (rows (call-interactively session 'describe-bindings)))
         (assert-matches
           #:pattern (make-regexp "^the effective grammar in normal mode, [0-9]+ bindings$")
@@ -8498,7 +8589,16 @@
                        #t)
           #:name "a binding and its command are one row")
         (assert-true (and (find (lambda (row) (string-contains row "M-x")) rows) #t)
-          #:name "and the palette itself is on the list")))))
+          #:name "and the palette itself is on the list")
+        (let ((buffer (find (lambda (candidate)
+                              (equal? (buffer-url candidate) "anansi:bindings"))
+                            (session-buffers session))))
+          (assert-equal #:expect "*Bindings*"
+            #:got (and buffer (buffer-title buffer))
+            #:name "the cheat sheet opens in the *Bindings* buffer"))
+        (assert-equal #:expect '()
+          #:got (session-echo session)
+          #:name "and not in the echo area")))))
 
 ;; Drive a sitemap job to its end: start it, write the outline the child would
 ;; have written, and report the job finished with STATUS.  The answer is the prompt

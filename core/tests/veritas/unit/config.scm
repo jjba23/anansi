@@ -112,7 +112,7 @@ thread, and the process id keeps two processes apart."
                                           strip-title-max-chars strip-close-glyph
                                           theme
                                           interface context-menu ui-preset frosted-glass blur
-                                          chrome-opacity accent-color
+                                          chrome-opacity accent-color ui-scale
                                           modes blocklist user-css repl client
                                           keepassxc-database keepassxc-key-file
                                           keepassxc-password-command)

@@ -838,6 +838,11 @@ failed scene still cleans up."
 ;; "no match" on the film's own scene.
 (define (type-text text)
   (focus-chrome)
+  ;; Give the toolkit a moment to finish processing the chord that opened the
+  ;; prompt: the first characters of a burst sent in the same frame as Alt+x's
+  ;; release were delivered while the modifier was still down and matched no
+  ;; command (`tab-new' became `b-new' and the palette settled at zero rows).
+  (usleep 100000)
   (xdotool "type" "--clearmodifiers" "--delay" "40" "--" text))
 
 (define (open-url window url)

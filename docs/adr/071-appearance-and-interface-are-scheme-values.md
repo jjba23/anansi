@@ -125,6 +125,20 @@ compositor-side blur protocol.  The CSS the faces emit is the same on every
 port; drawing the blur behind a translucent window remains the platform's
 business.
 
+## Update (v1.1.33): a UI scale for the chrome
+
+- **`apply-appearance!` takes `#:scale`, a whole percentage from 50 through 300
+  (default 100), and the config row `ui-scale` carries it** beside the other
+  appearance rows; `M-x set-ui-scale` sets the row and republishes the faces at
+  once.
+- **The scale multiplies every `<number>px` length a face names** -- font sizes,
+  padding, borders, radii and shadows -- so the tab strip, the mode line, the
+  prompt and the which-key panel grow or shrink together.  A blur stays the
+  `blur` row's radius and a transition's timings stay times; a scale of 100
+  leaves the sheet byte for byte what it was.  The page keeps its own size:
+  `zoom` is the page's, `ui-scale` is the chrome's, and the demo config sets
+  125 so the recorded film's chrome reads larger.
+
 ## Update (v1.1.32): motion, depth and a saturated frost
 
 - **The face vocabulary gains `:transition`** — a CSS `transition` shorthand
