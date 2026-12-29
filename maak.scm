@@ -11,6 +11,7 @@
 ;;   maak lint      the gate's second step on its own
 ;;   maak docs      the gate's third step on its own
 ;;   maak site      render the website into website/dist, docs and records included
+;;   maak site-deploy  render it and publish it to jointhefreeworld.org/anansi
 ;;   maak site-serve  serve website/dist on localhost, for reading it
 ;;   maak build     the gate's fourth step on its own
 ;;   maak tiers     the host compiled against each tier's platform crate (M8-02)
@@ -79,8 +80,8 @@
            doc-gifs film fmt fmt-check gif guix-package install install-smoke lint
            nix-package packaged-conformance reshot
            release release-check
-           release-dry-run release-publish servo servo-probe site site-serve
-           soak tiers
+           release-dry-run release-publish servo servo-probe site site-deploy
+           site-serve soak tiers
            toolchain tor-exit siblings siblings-fetch siblings-test unit video
            void-package webkit webkit-probe window)
   #:use-module (ice-9 ftw)
@@ -398,17 +399,41 @@ wrongly without a UTF-8 locale."
 ;; components every page is made of, and `olive-css', whose stylesheet the
 ;; pages link.  Both are read from a checkout beside this one -- the way the
 ;; projects this tree's author keeps are laid out -- unless `ANANSI_HYGGUILE' or
-;; `ANANSI_OLIVE_CSS' names another one, which is what makes the tasks runnable
-;; on a machine that keeps them somewhere else.
-(define (site-checkout variable fallback)
-  "The checkout VARIABLE names, or the sibling FALLBACK beside this tree."
-  (let ((named (getenv variable)))
-    (or named fallback)))
+;; `ANANSI_OLIVE_CSS' names another one.  A Byggsteg job checks every project
+;; out under `<job-clone>/<project>/<branch>', so when the beside-tree checkout
+;; is absent the task looks for the sister project there too; that is what lets
+;; the CI task in `.github/workflows/site.yml' run the same build a local
+;; `maak site' runs.
+(define (site-checkout variable sibling marker)
+  "The checkout VARIABLE names, a sibling checkout, or a Byggsteg clone.
+
+The local layout keeps SIBLING beside this tree (`../<sibling>').  A Byggsteg
+job keeps each project at `<job-clone>/<project>/<branch>', so from
+`<job-clone>/anansi/trunk' the sister project is `../../<sibling>/trunk'.  An
+existing checkout carrying MARKER wins; when neither exists the beside-tree
+path is returned, so the named skip says where it looked."
+  (or (getenv variable)
+      (let ((local (string-append "../" sibling)))
+        (and (file-exists? (string-append local marker)) local))
+      (let ((clone (string-append "../../" sibling "/trunk")))
+        (and (file-exists? (string-append clone marker)) clone))
+      (string-append "../" sibling)))
 
 ;; Where the site is rendered.  It is generated, and `website/dist' is in
 ;; `.gitignore': what is committed is the Scheme that renders it, not the pages.
 (define %site-dist
   "website/dist")
+
+;; Where the site is published.  jointhefreeworld.org serves
+;; `/srv/http/jointhefreeworld.org/<name>/' as
+;; `https://jointhefreeworld.org/<name>/' -- the way heks-linux and sift are
+;; published -- so publishing is putting the built directory there.  The server
+;; has nothing to be told when a project is added.
+(define %site-deploy-root
+  "/srv/http/jointhefreeworld.org")
+
+(define %site-deploy-dir
+  (string-append %site-deploy-root "/anansi"))
 
 ;; The port `maak site-serve' answers on: a constant, like `maak demo' URL,
 ;; because a task that asked for one would be a task with a question in it.
@@ -490,9 +515,14 @@ sheet pruned to the classes the rendered pages use.
 
 The site is a build of this tree, not part of the browser: neither `build' nor
 `ci' compiles it, and nothing in it is on the core's load path.  A machine with
-no hygguile or no olive-css checkout prints a named skip and succeeds."
-  (let ((hygguile (site-checkout "ANANSI_HYGGUILE" "../hygguile"))
-        (olive (site-checkout "ANANSI_OLIVE_CSS" "../olive-css")))
+no hygguile or no olive-css checkout prints a named skip and succeeds.
+`maak site-deploy' builds it with this same task and publishes it."
+  (let ((hygguile (site-checkout "ANANSI_HYGGUILE"
+                                 "hygguile"
+                                 "/src/hygguile/hygguile.scm"))
+        (olive (site-checkout "ANANSI_OLIVE_CSS"
+                              "olive-css"
+                              "/src/olive-css/tree-shaking.scm")))
     (cond
       ((not (file-exists? (string-append hygguile "/src/hygguile/hygguile.scm")))
        (log-info (string-append
@@ -523,6 +553,25 @@ no hygguile or no olive-css checkout prints a named skip and succeeds."
               #:env (list (string-append "ANANSI_HYGGUILE=" hygguile)
                           "LC_ALL=C.UTF-8")
               #:verbose? #t))))))
+
+(define (site-deploy)
+  "Render the website and publish it to `jointhefreeworld.org/anansi'.
+
+`maak site' builds `website/dist'; this task copies it into
+`/srv/http/jointhefreeworld.org/anansi', which nginx serves at
+https://jointhefreeworld.org/anansi/.  It runs where that directory is: on the
+machine that serves the site, or in the Byggsteg job that runs there, the way
+the sibling projects under ~/Hacking publish theirs.  The directory is emptied
+first, so a page removed from the corpus does not remain on the server beside
+the page that replaced it.  Deployment is a copy: no ssh, no rsync and no
+reload, because a file that is there is a file that is served.  The local build
+directory is removed afterwards: what the tree keeps is the source."
+  (site)
+  (log-info "publishing ~a to ~a" %site-dist %site-deploy-dir)
+  (mkdir-p %site-deploy-root)
+  (delete-file-recursively %site-deploy-dir)
+  (cp %site-dist %site-deploy-dir)
+  (delete-file-recursively %site-dist))
 
 (define (site-serve)
   "Serve `website/dist' on http://localhost:8099, for reading the site locally.

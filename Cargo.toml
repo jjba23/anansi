@@ -21,7 +21,7 @@ members = ["host/crates/*"]
 # The version of this checkout, and the only one: the git tag says it too, and a
 # test compares the two rather than keeping a second copy.  The tree is still
 # experimenting, so every number here but 1.0.0 is an experimental snapshot --
-# 1.1.30 ships the website (rendered and published to GitHub Pages from
+# 1.1.30 ships the website (rendered and published by
 # .github/workflows/site.yml), face-styled element hints with #:hints selectors
 # (ADR-094's update), named Debian and Void packaging tasks (ADR-102), and
 # runtime-library lookup for `maak build-chromium` (NSS, NSPR, CUPS, udev).

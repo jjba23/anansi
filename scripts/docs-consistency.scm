@@ -265,7 +265,7 @@
 
 ;; Directories the tasks generate and that a fresh clone does not carry.
 
-(define %generated-prefixes '("reports/" "target/"))
+(define %generated-prefixes '("reports/" "target/" "website/dist/"))
 
 ;; Paths a record names while saying they were never built, with the reason the
 ;; gate accepts them.  Keep this list short and explained.

@@ -1,6 +1,6 @@
 anansi (1.1.30-1) unstable; urgency=medium
 
-  * The website renders into website/dist and is published to GitHub Pages by
+  * The website renders into website/dist and is published by
     .github/workflows/site.yml; website/site.scm and website/prune.scm are
     fixed so maak site completes cleanly.
   * Element hints wear the hint-label face, render through face-css, work in

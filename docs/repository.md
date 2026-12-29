@@ -206,13 +206,21 @@ any shell with the same tools.  The tasks, one line each:
 - `maak site` renders the website into `website/dist/`: the front page,
   README.md, every chapter under `docs/` and every ADR record, with
   `dist/olive.min.css` pruned to the classes those pages use.  `maak site-serve`
-  serves it on `localhost:8099`.  Neither is a step of the gate, and neither is
-  needed to build or run the browser (ADR-101).
-- `.github/workflows/site.yml` renders the site on every push to `trunk`, every
-  pull request and `workflow_dispatch`, with checkouts of `hygguile` and
-  `olive-css` and the pinned `guile-uuid` commit, and deploys `website/dist` to
-  GitHub Pages on `trunk` at <https://jjba23.github.io/anansi/> (ADR-101's
-  amendment).
+  serves it on `localhost:8099`.  `maak site-deploy` renders it with the same
+  task and copies `website/dist` into `/srv/http/jointhefreeworld.org/anansi`,
+  which nginx serves at <https://jointhefreeworld.org/anansi/>; it runs where
+  that directory is (the server or the Byggsteg job on it) and removes the
+  local build after the copy.  `maak site` finds the sister checkouts beside
+  this tree (`../hygguile`, `../olive-css`, or `ANANSI_HYGGUILE` /
+  `ANANSI_OLIVE_CSS`) and in Byggsteg's clone layout on the server (each
+  sister project's `trunk` checkout beside the job's clone).  None of this is
+  a step of the gate, and none is needed to build or run the browser (ADR-101).
+- `.github/workflows/site.yml` has no build commands of its own: it runs
+  `maak-site` through Byggsteg on every push to `trunk`, every pull request
+  from this repository and `workflow_dispatch`, then `maak-site-deploy` on
+  `trunk` after the build passes.  Local and CI therefore run the same
+  `maak site` entrypoint and cannot drift; the published site is
+  <https://jointhefreeworld.org/anansi/> (ADR-101's second amendment).
 - `maak docs-consistency` reads the documents against the tree they describe
   (links and images, ADR numbers, paths, tasks, variables, CLI flags, lost
   layout entries, the manual's tables, the engine capability matrix and the ADR

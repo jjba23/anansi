@@ -1,27 +1,30 @@
-# anansi -- the website build and GitHub Pages deployment (ADR-101)
+# anansi -- the website build and publication (ADR-101)
 #
 # SPDX-License-Identifier: MIT
 # Copyright © Josep Bigorra <jjbigorra@gmail.com>
 #
-# `maak site` renders README.md, every chapter under docs/ and every ADR record
-# into website/dist/, using two sister checkouts (hygguile and olive-css) that
-# are deliberately not dependencies of the browser.  That is why the site is
-# not a step of `maak ci`: a checkout without the sisters prints a named skip
-# and the gate stays green.  This workflow is the other half: on a GitHub-hosted
-# runner it checks out the tree and the two sisters, installs Guile and the
-# Scheme libraries the pages need, renders the site and publishes it to GitHub
-# Pages on trunk.  A pull request renders the same pages without deploying.
+# The website is built and published the way the sibling projects under
+# ~/Hacking are: by Maak tasks, run by Byggsteg on the machine that serves
+# jointhefreeworld.org.  `maak site` is the one build entrypoint -- it renders
+# README.md, every chapter under docs/ and every ADR record into website/dist/
+# with hygguile and olive-css, then prunes olive.min.css -- and this workflow
+# has no build commands of its own.  It asks Byggsteg for `maak-site` on every
+# push to trunk, every pull request from this repository and workflow_dispatch,
+# so the CI check runs the same task a local `maak site` runs and the two
+# cannot drift.  `maak-site-deploy` runs on trunk after the build job passes:
+# `maak site-deploy` renders with the same entrypoint and copies website/dist
+# into /srv/http/jointhefreeworld.org/anansi, which nginx serves at
+# https://jointhefreeworld.org/anansi/.  A Byggsteg job runs its tasks where the
+# daemon runs -- that machine, with /srv/http on it -- so the copy is the
+# publication and needs no ssh, rsync or reload.  There is no GitHub Pages
+# deployment.
 #
-# `guile-uuid` is not packaged by Ubuntu 24.04, so its pinned commit is fetched
-# from Codeberg into the workspace and put on Guile's load path.  hygguile and
-# olive-css follow their trunk branches, because ADR-101 says the site reads
-# the versions those checkouts hold; pinning them here would be a second pin to
-# keep in step with the site's own expectations.
-#
-# The workflow needs Pages configured with `build_type: workflow` (the
-# repository's Pages settings, or `gh api -X POST repos/OWNER/REPO/pages -f
-# build_type=workflow`), and the deploy job asks for `pages: write` and
-# `id-token: write` to hand the artifact to Pages.
+# `maak site` reads the two sister checkouts beside this tree on a developer
+# machine (`../hygguile`, `../olive-css`, or ANANSI_HYGGUILE and
+# ANANSI_OLIVE_CSS) and the same projects in Byggsteg's clone layout
+# (`../../hygguile/trunk`, `../../olive-css/trunk`) on the server.  A pull
+# request from a fork is skipped: the daemon clones the repository the run
+# belongs to, and a branch that exists only in the fork is not there.
 
 name: site
 
@@ -36,79 +39,25 @@ permissions:
   contents: read
 
 concurrency:
-  group: pages
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  build:
+  site:
     name: 📖 Website
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Check out anansi
-        uses: actions/checkout@v4
-        with:
-          path: anansi
-
-      - name: Check out hygguile
-        uses: actions/checkout@v4
-        with:
-          repository: jjba23/hygguile
-          ref: trunk
-          path: hygguile
-
-      - name: Check out olive-css
-        uses: actions/checkout@v4
-        with:
-          repository: jjba23/olive-css
-          ref: trunk
-          path: olive-css
-
-      - name: Fetch guile-uuid
-        run: |
-          mkdir -p "$GITHUB_WORKSPACE/guile-uuid"
-          curl -fsSL \
-            https://codeberg.org/elb/guile-uuid/archive/cb82f8b9797f382f061f8f7954e241e036dd0f0a.tar.gz \
-            | tar xz -C "$GITHUB_WORKSPACE/guile-uuid" --strip-components=1
-
-      - name: Install Guile and Scheme libraries
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes guile-3.0 guile-gcrypt
-          guile --version
-
-      - name: Render the website
-        working-directory: anansi
-        env:
-          ANANSI_HYGGUILE: ${{ github.workspace }}/hygguile
-          ANANSI_OLIVE_CSS: ${{ github.workspace }}/olive-css
-          LC_ALL: C.UTF-8
-          GUILE_AUTO_COMPILE: "0"
-        run: |
-          guile -L "$GITHUB_WORKSPACE/guile-uuid" \
-                -L "$GITHUB_WORKSPACE/hygguile/src" \
-                -L website website/site.scm
-          guile -L "$GITHUB_WORKSPACE/olive-css/src" website/prune.scm
-          test -f website/dist/index.html
-          test -f website/dist/olive.min.css
-
-      - name: Upload the pages
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: anansi/website/dist
+    uses: jjba23/byggsteg-github/.github/workflows/byggsteg.yml@trunk
+    with:
+      tasks: maak-site
+      poll-limit: "450"
+    secrets: inherit
 
   deploy:
     name: 🚀 Publish the website
+    needs: site
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/trunk'
-    needs: build
-    runs-on: ubuntu-24.04
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    permissions:
-      pages: write
-      id-token: write
-    steps:
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
+    uses: jjba23/byggsteg-github/.github/workflows/byggsteg.yml@trunk
+    with:
+      tasks: maak-site-deploy
+      poll-limit: "450"
+    secrets: inherit

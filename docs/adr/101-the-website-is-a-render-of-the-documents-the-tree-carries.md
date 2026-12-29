@@ -158,3 +158,32 @@ site's output.  `website/site.scm` now removes the previous output with a
 recursive `delete-tree`, and `website/prune.scm` scans the used classes in one
 pass instead of rescanning the framework's sheet for every token, which brings
 the local render down to about 47 seconds.
+
+## Amendment: the site is published to jointhefreeworld.org (2026-12-29)
+
+This supersedes the publishing part of the amendment above: the GitHub Pages
+workflow is removed, and GitHub Pages is disabled for the repository.  The site
+is now published into `/srv/http/jointhefreeworld.org/anansi`, which nginx
+serves at <https://jointhefreeworld.org/anansi/>, the way the sibling projects
+under `~/Hacking` publish theirs.  `maak site-deploy` renders the site with
+`maak site` and copies `website/dist` there; it runs where that directory is,
+on the server or in the Byggsteg job that runs on it, and removes the local
+build after the copy.
+
+`.github/workflows/site.yml` has no build commands of its own.  It asks
+Byggsteg for `maak-site` on pushes to `trunk`, pull requests from this
+repository and `workflow_dispatch`, and for `maak-site-deploy` on `trunk` after
+the build job passes.  Local `maak site` and both CI jobs run one entrypoint,
+`maak site` (`website/site.scm` followed by `website/prune.scm`), so their
+builds cannot drift.  `maak site` finds the two sister checkouts beside this
+tree on a developer machine (`../hygguile`, `../olive-css`, or the
+`ANANSI_HYGGUILE` and `ANANSI_OLIVE_CSS` variables) and in Byggsteg's clone
+layout on the server (each sister project's `trunk` checkout beside the job's
+clone); the server's Guile already provides `(uuid generate)`, so CI fetches no
+separate
+`guile-uuid` checkout and installs no packages on a GitHub-hosted runner.
+
+Option 4 is unchanged: `maak site` is still not a step of `maak ci`, and a
+checkout without the sister projects still prints a named skip and builds the
+browser.  The site workflow is the CI check that the site renders and the
+publisher for the output, not a gate of the browser.

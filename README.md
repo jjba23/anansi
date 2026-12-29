@@ -28,7 +28,7 @@
 [the short film (GIF, 36 s)](resources/anansi-demo.gif) ·
 [a clip per feature (GIF)](resources/docs/buffers.gif) ·
 [the manual, with clips](docs/manual.md) ·
-[the website](https://jjba23.github.io/anansi/)
+[the website](https://jointhefreeworld.org/anansi/)
 
 > Every command is reachable from `M-x`, every command has a docstring, and a maskable key map with a which-key panel sits under it all.
 

@@ -145,12 +145,14 @@ panel.
 ## Settled in v1.1.30: the website ships, hints wear a face, and Chromium links again
 
 The website renders into `website/dist` and is published at
-<https://jjba23.github.io/anansi/> by `.github/workflows/site.yml`.  The
-workflow runs on pushes to `trunk`, pull requests and `workflow_dispatch`,
-checks out anansi, `hygguile` and `olive-css`, fetches the pinned `guile-uuid`
-commit, installs `guile-3.0` and `guile-gcrypt`, and deploys `website/dist` on
-`trunk`; `website/site.scm` now deletes the previous output recursively and
-`website/prune.scm` scans the used classes in one pass (ADR-101's amendment).
+<https://jointhefreeworld.org/anansi/> by `.github/workflows/site.yml`.  The
+workflow has no build commands of its own: it runs `maak site` (as `maak-site`)
+on pushes to `trunk`, pull requests and `workflow_dispatch`, then
+`maak-site-deploy` on `trunk`, through Byggsteg on the server that serves the
+site; `maak site-deploy` copies `website/dist` into
+`/srv/http/jointhefreeworld.org/anansi`.  `website/site.scm` deletes the
+previous output recursively and `website/prune.scm` scans the used classes in
+one pass (ADR-101's second amendment).
 Element hints (#50) gain the `hint-label` face (`face-css`, `:font` and the
 `anansi-hint-label` class), same-origin frame labels, cross-origin frame names,
 `stale` refusals, repeated-prompt cleanup and `#:hints` include/exclude
