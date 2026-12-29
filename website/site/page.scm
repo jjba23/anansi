@@ -99,40 +99,75 @@ left alone, so the same procedure serves the bar, the footer and the cards."
                                    font-sans))))
             "anansi")))
 
+(define (site-header root current)
+  "The frosted bar every page carries: the brand, the sections, the theme toggle.
+
+The markup is the page's own rather than the framework's plain navbar because
+the site needs one layout on a phone (brand and theme toggle on top, links
+underneath) and another on a wide screen (brand left, links centred, theme
+toggle right).  `website/site.css' holds those two layouts; the markup keeps
+the framework's link components and utilities."
+  `(header (@ (class ,(mk-class '(hg-site-header
+                                  bg-stone-300/75
+                                  dark:bg-onyx-700/75
+                                  hg-frost
+                                  shadow-md
+                                  sticky
+                                  top-0
+                                  w-full
+                                  z-32))))
+           (div (@ (class ,(mk-class '(hg-site-header-inner
+                                       mx-auto
+                                       max-w-360
+                                       w-full
+                                       px-4 sm:px-6 lg:px-8))))
+                (div (@ (class "hg-site-brand"))
+                     ,(brand-node root))
+                (nav (@ (class "hg-site-nav")
+                        (aria-label "Site"))
+                     ,@(site-nav root current))
+                ,@(ui-mode-button #:content "Light / dark"))))
+
 (define (site-footer root)
   "The footer every page of the site ends with."
   (footer
-   `((div (@ (class ,(mk-class '(flex flex-col gap-2))))
-          ,(p (string-append "anansi — the infinitely extensible web browser: "
-                             "a live Lisp program with a Guile Scheme core and "
-                             "a Rust GTK host.")
-              #:size '(text-md)
-              #:weight '(font-medium))
-          (div (@ (class ,(mk-class '(flex flex-row flex-wrap gap-x-4 gap-y-2
-                                           items-center))))
-               ,@(map (lambda (entry)
-                        (a (car entry)
-                           #:href (root (cdr entry))
-                           #:size '(text-md)))
-                      '(("source" . "https://github.com/jjba23/anansi")
-                        ("decision records" . "docs/adr/index.html")
-                        ("the manual" . "docs/manual.html")
-                        ("the licence" . "LICENSE")))))
-     (div (@ (class ,(mk-class '(flex flex-col gap-1))))
-          ,(p (list "Built with "
-                    (a "hygguile"
-                       #:href "https://github.com/jjba23/hygguile"
-                       #:size '(text-md))
-                    " and "
-                    (a "Olive CSS"
-                       #:href "https://github.com/jjba23/olive-css"
-                       #:size '(text-md))
-                    " from S-expressions, published from the tree's own Markdown.")
-              #:size '(text-md)
-              #:weight '(font-light))
-          ,(p "MIT, © 2026 Josep Bigorra"
-              #:size '(text-md)
-              #:weight '(font-light))))))
+   `((div (@ (class ,(mk-class '(mx-auto
+                                 max-w-360
+                                 w-full
+                                 flex
+                                 flex-col
+                                 gap-3))))
+          (div (@ (class ,(mk-class '(flex flex-col gap-2))))
+               ,(p (string-append "anansi — the infinitely extensible web browser: "
+                                  "a live Lisp program with a Guile Scheme core and "
+                                  "a Rust GTK host.")
+                   #:size '(text-md)
+                   #:weight '(font-medium))
+               (div (@ (class ,(mk-class '(flex flex-row flex-wrap gap-x-4 gap-y-2
+                                                items-center))))
+                    ,@(map (lambda (entry)
+                             (a (car entry)
+                                #:href (root (cdr entry))
+                                #:size '(text-md)))
+                           '(("source" . "https://github.com/jjba23/anansi")
+                             ("decision records" . "docs/adr/index.html")
+                             ("the manual" . "docs/manual.html")
+                             ("the licence" . "LICENSE")))))
+          (div (@ (class ,(mk-class '(flex flex-col gap-1))))
+               ,(p (list "Built with "
+                         (a "hygguile"
+                            #:href "https://github.com/jjba23/hygguile"
+                            #:size '(text-md))
+                         " and "
+                         (a "Olive CSS"
+                            #:href "https://github.com/jjba23/olive-css"
+                            #:size '(text-md))
+                         " from S-expressions, published from the tree's own Markdown.")
+                   #:size '(text-md)
+                   #:weight '(font-light))
+               ,(p "MIT, © 2026 Josep Bigorra"
+                   #:size '(text-md)
+                   #:weight '(font-light)))))))
 
 ;; ====== The document head ======
 
@@ -206,9 +241,7 @@ from; CURRENT marks the link of the page itself in the bar."
                                               text-onyx-500
                                               dark:text-stone-300))))
                        ,notification-tray
-                       ,(navbar (list (site-nav root current)
-                                      (ui-mode-button #:content "Light / dark"))
-                                #:brand (brand-node root))
+                       ,(site-header root current)
                        ,@body
                        ,(site-footer root)))))))))
 
@@ -234,8 +267,58 @@ from; CURRENT marks the link of the page itself in the bar."
                     (root "docs/adr/index.html"))
               (cons "the readme" (root "readme.html")))))
 
-(define (page-toc document)
-  "The rail of the sections DOCUMENT is divided into, or nothing.
+(define (documentation-sections documents root)
+  "The sections both the desktop sidebar and the phone menu carry."
+  (list (chapter-section documents root)
+        (record-section documents root)))
+
+(define %disclosure-summary-classes
+  '(flex
+    flex-row
+    items-center
+    justify-between
+    gap-2
+    cursor-pointer
+    select-none
+    rounded-2xl
+    border-2
+    border-stone-500/25
+    dark:border-onyx-100/25
+    bg-stone-100/75
+    dark:bg-onyx-900/50
+    px-4 py-3
+    font-sans font-medium
+    text-onyx-500
+    dark:text-stone-300
+    focus-visible:outline-2
+    focus-visible:outline-offset-2
+    outline-onyx-500))
+
+(define (documentation-menu documents root current)
+  "The collapsible documentation list a narrow screen gets.
+
+The sidebar becomes a plain list above the article below the large breakpoint,
+which on a long manual pushes the page a thousand pixels down.  A native
+`<details>' keeps the menu one tap away without JavaScript, and the desktop
+sidebar beside it stays the full sticky list from the large breakpoint up."
+  `(details (@ (class "hg-docs-menu"))
+            (summary (@ (class ,(mk-class %disclosure-summary-classes)))
+                     (span (@ (class ,(mk-class '(flex flex-row items-center gap-2))))
+                           ,(icon #:type 'list
+                                  #:weight 'bold
+                                  #:icon-css '(text-xl))
+                           "Documentation menu")
+                     ,(icon #:type 'caret-down
+                            #:weight 'bold
+                            #:icon-css '(hg-docs-menu-caret text-lg)))
+            (div (@ (class "hg-docs-menu-panel"))
+                 ,@(sidebar #:sections (documentation-sections documents root)
+                            #:current current
+                            #:sticky? #f
+                            #:label "The documentation and records"))))
+
+(define (page-toc-rows document)
+  "The section rows of DOCUMENT, or the empty list when it has no rail.
 
 Only a chapter has one: a decision record is short enough to read, and the index
 over them is a table already.  A chapter with fewer than three sections has no
@@ -250,29 +333,67 @@ second table of contents rather than a way across the page."
           (< (length rows) 3)
           (> (length rows) 40))
       '()
-      `((nav (@ (aria-label "On this page")
-                (class ,(mk-class '(flex flex-col gap-2
-                                         rounded-2xl
-                                         border-2
-                                         border-stone-500/25
-                                         dark:border-onyx-100/25
-                                         bg-stone-100/75
-                                         dark:bg-onyx-900/50
-                                         p-4
-                                         my-6))))
+      rows)))
+
+(define (page-toc-list rows)
+  "The links of the section list ROWS carry."
+  `(ul (@ (class ,(mk-class '(flex flex-col gap-1
+                                   list-none p-0
+                                   text-md))))
+       ,@(map (lambda (row)
+                `(li (@ (class ,(mk-class '(pl-1))))
+                     ,(a (cadr row)
+                         #:href (string-append "#" (caddr row))
+                         #:size '(text-md)
+                         #:weight '(font-normal))))
+              rows)))
+
+(define (page-toc document)
+  "The rail of the sections DOCUMENT is divided into, or nothing.
+
+A wide screen gets the open rail beside the prose, the way it was; a phone gets
+the same links behind an `On this page' disclosure so the article starts near
+the top of the screen.  `website/site.css' shows one and hides the other."
+  (let ((rows (page-toc-rows document)))
+    (if (null? rows)
+      '()
+      (list
+       `(nav (@ (aria-label "On this page")
+                (class ,(mk-class '(hg-docs-toc-desktop
+                                    flex flex-col gap-2
+                                    rounded-2xl
+                                    border-2
+                                    border-stone-500/25
+                                    dark:border-onyx-100/25
+                                    bg-stone-100/75
+                                    dark:bg-onyx-900/50
+                                    p-4
+                                    my-6))))
              ,(p "On this page"
                  #:size '(text-sm)
                  #:weight '(font-bold))
-             (ul (@ (class ,(mk-class '(flex flex-col gap-1
-                                             list-none p-0
-                                             text-md))))
-                 ,@(map (lambda (row)
-                          `(li (@ (class ,(mk-class '(pl-1))))
-                               (a ,(cadr row)
-                                  #:href ,(string-append "#" (caddr row))
-                                  #:size '(text-md)
-                                  #:weight '(font-normal))))
-                        rows)))))))
+             ,(page-toc-list rows))
+       `(details (@ (class "hg-docs-toc-mobile"))
+                 (summary (@ (class ,(mk-class %disclosure-summary-classes)))
+                          (span (@ (class ,(mk-class '(flex flex-row items-center gap-2))))
+                                ,(icon #:type 'list
+                                       #:weight 'bold
+                                       #:icon-css '(text-xl))
+                                "On this page")
+                          ,(icon #:type 'caret-down
+                                 #:weight 'bold
+                                 #:icon-css '(hg-docs-menu-caret text-lg)))
+                 (div (@ (class "hg-docs-toc-panel"))
+                      (nav (@ (aria-label "On this page")
+                              (class ,(mk-class '(flex flex-col gap-2
+                                                       rounded-2xl
+                                                       border-2
+                                                       border-stone-500/25
+                                                       dark:border-onyx-100/25
+                                                       bg-stone-100/75
+                                                       dark:bg-onyx-900/50
+                                                       p-4))))
+                           ,(page-toc-list rows))))))))
 
 (define (kind-badge kind)
   "The badge that says what sort of page this is."
@@ -305,11 +426,13 @@ DOCUMENTS is the whole corpus, which is what the sidebar lists."
                                         py-8
                                         flex flex-col lg:flex-row
                                         gap-8))))
-                 ,(sidebar #:sections (list (chapter-section documents root)
-                                            (record-section documents root))
-                           #:current (root output)
-                           #:label "The documentation")
-                 (article (@ (class ,(mk-class '(flex-1
+                 ,(documentation-menu documents root (root output))
+                 (div (@ (class "hg-docs-sidebar"))
+                      ,@(sidebar #:sections (documentation-sections documents root)
+                                 #:current (root output)
+                                 #:label "The documentation"))
+                 (article (@ (class ,(mk-class '(hg-doc-body
+                                                 flex-1
                                                  min-w-0
                                                  max-w-4xl
                                                  flex flex-col))))
@@ -329,7 +452,7 @@ DOCUMENTS is the whole corpus, which is what the sidebar lists."
                                            #:size '(text-md)
                                            #:weight '(font-normal)))
                                   ,(h1 title
-                                       #:size '(text-4xl)
+                                       #:size '(text-3xl sm:text-4xl)
                                        #:color '(hg-gradient-text))
                                   ,(p (document-blurb document)
                                       #:weight '(font-light)))

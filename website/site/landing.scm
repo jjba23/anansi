@@ -18,7 +18,6 @@
 
 (define-module (site landing)
   #:declarative? #t
-  #:use-module (ice-9 regex)
   #:use-module (ice-9 textual-ports)
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-13)
@@ -31,13 +30,23 @@
 ;; ====== What the tree says about itself ======
 
 (define (anansi-version)
-  "The version `Cargo.toml' declares for the workspace."
-  (let ((matched (regexp-exec (make-regexp "^version = \"([^\"]*)\"")
-                              (call-with-input-file "Cargo.toml"
-                                                    (lambda (port) (get-string-all port))))))
-    (if matched
-      (match:substring matched 1)
-      "the current tree")))
+  "The version `Cargo.toml' declares for the workspace.
+
+The version is the workspace package's line, not a line at the start of the
+file -- the workspace manifest opens with comments, so an anchored regexp
+never saw it and the page quietly fell back to the current tree."
+  (let ((lines (string-split (call-with-input-file "Cargo.toml"
+                                                   (lambda (port) (get-string-all port)))
+                             #\newline)))
+    (let loop ((lines lines))
+      (cond
+        [(null? lines) "the current tree"]
+        [(string-prefix? "version = \"" (car lines))
+         (let* ((prefix "version = \"")
+                (rest (substring (car lines) (string-length prefix)))
+                (end (or (string-index rest #\") (string-length rest))))
+           (substring rest 0 end))]
+        [else (loop (cdr lines))]))))
 
 (define (chapters documents)
   "The chapters of the documentation, in reading order."
@@ -78,6 +87,23 @@
        %badges))
 
 ;; ====== Pieces ======
+
+;; The card surface the landing page uses everywhere.  Hygguile's `card' takes
+;; a class list that replaces its default, so a card that only passed `h-full'
+;; lost its surface; naming the whole surface here gives every card the same
+;; border, frost, height and no stray vertical margin inside a grid.
+(define %card-classes
+  '(bg-stone-300/75
+    dark:bg-onyx-700/75
+    rounded-xl
+    shadow-md
+    border-2
+    border-stone-500/50
+    dark:border-onyx-100/50
+    overflow-hidden
+    flex
+    flex-col
+    h-full))
 
 ;; A run of shell a reader can copy: the preformatted block the chapters already
 ;; use, with the commands escaped for it.
@@ -137,7 +163,8 @@
            ,(card-title title))
       ,(p description
           #:size '(text-md)
-          #:weight '(font-light))))))
+          #:weight '(font-light))))
+   #:card-classes %card-classes))
 
 (define (stat value label)
   "One figure of the row under the hero."
@@ -159,7 +186,7 @@
       ,(p (document-blurb document)
           #:size '(text-md)
           #:weight '(font-light))))
-   #:card-classes '(h-full)))
+   #:card-classes %card-classes))
 
 (define (chapter-link document root)
   "A chapter's card, as one link a reader can click anywhere on."
@@ -191,7 +218,8 @@
           ,(h1 "anansi"
                #:color '(hg-gradient-text)
                #:size '(text-4xl sm:text-6xl))
-          ,(sub-h2 "the infinitely extensible web browser"))
+          ,(sub-h2 "the infinitely extensible web browser"
+                   #:size '(text-xl sm:text-2xl)))
      (div (@ (class ,(mk-class '(flex flex-row flex-wrap gap-3
                                       items-center))))
           ,(cta "read the manual" (root "docs/manual.html") #:primary? #t)
@@ -287,7 +315,7 @@
                                              md:grid-cols-2
                                              gap-5
                                              my-6
-                                             items-start))))
+                                             items-stretch))))
                  ,(feature-card 'globe
                                 "Real engines, one contract"
                                 (string-append
@@ -343,7 +371,10 @@
             ,(p (list "Every task runs from the tree's own " (code "maak")
                       " file, in a shell the manifest describes.")
                 #:weight '(font-light))
-            (div (@ (class ,(mk-class '(grid grid-cols-1 lg:grid-cols-2 gap-5))))
+            (div (@ (class ,(mk-class '(grid grid-cols-1
+                                             lg:grid-cols-2
+                                             gap-5
+                                             items-stretch))))
                  ,(card
                    (card-body
                     `((div (@ (class ,(mk-class '(flex flex-col gap-2))))
@@ -358,7 +389,8 @@
                               "# Nix\n"
                               "nix build .#anansi\n\n"
                               "# or from a checkout, into $HOME/.local\n"
-                              "maak install"))))))
+                              "maak install")))))
+                   #:card-classes %card-classes)
                  ,(card
                    (card-body
                     `((div (@ (class ,(mk-class '(flex flex-col gap-2))))
@@ -368,7 +400,8 @@
                               "maak demo          # the whole pipeline, no browser\n"
                               "maak window        # the real window, real Chromium\n\n"
                               "ANANSI_ENGINE=webkit maak window\n"
-                              "                   # the same window, on WebKitGTK")))))))
+                              "                   # the same window, on WebKitGTK")))))
+                   #:card-classes %card-classes))
             ,(p (list "The "
                       (a "manual" #:href (root "docs/manual.html"))
                       " has the key schemes, the modes, the commands and the "

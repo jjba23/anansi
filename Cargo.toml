@@ -21,6 +21,11 @@ members = ["host/crates/*"]
 # The version of this checkout, and the only one: the git tag says it too, and a
 # test compares the two rather than keeping a second copy.  The tree is still
 # experimenting, so every number here but 1.0.0 is an experimental snapshot --
+# 1.1.31 makes the website responsive and gives README and the repository
+# homepage its link, fixes the WebKitGTK sandbox launch in a Guix shell (#53)
+# and links the Chromium adapter with GNU ld's -rpath-link and every library
+# libcef.so names (#52).
+#
 # 1.1.30 ships the website (rendered and published by
 # .github/workflows/site.yml), face-styled element hints with #:hints selectors
 # (ADR-094's update), named Debian and Void packaging tasks (ADR-102), and
@@ -422,7 +427,7 @@ members = ["host/crates/*"]
 # view has its own request context and proxy, and block, upgrade and redirect
 # rules are applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-version = "1.1.30"
+version = "1.1.31"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

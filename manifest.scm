@@ -33,6 +33,7 @@
              (gnu packages commencement)
              (gnu packages compression)
              (gnu packages cups)
+             (gnu packages glib)
              (gnu packages gnome)
              (gnu packages gtk)
              (gnu packages guile)
@@ -85,17 +86,21 @@
        ;; a `-sys' crate refusing to compile rather than as a missing GTK.
        xz
 
-       ;; `libcef.so' names NSS, NSPR, CUPS and udev among its DT_NEEDED
-       ;; entries, and GNU ld has to resolve those symbols while linking the
-       ;; Chromium adapter.  These are not the CEF runtime (which stays in the
-       ;; cache root, ADR-041): they are the system libraries libcef itself
-       ;; links, and their `.pc' files let `maak build-chromium' and `maak cef'
-       ;; put nss's `lib/nss' on the linker search path (issue #52).  Without
-       ;; them the documented Guix shell links libcef.so only by accident.
+       ;; `libcef.so' names NSS, NSPR, CUPS, udev, ATK, AT-SPI, D-Bus and ALSA
+       ;; among its DT_NEEDED entries, and GNU ld has to resolve those symbols
+       ;; while linking the Chromium adapter.  These are not the CEF runtime
+       ;; (which stays in the cache root, ADR-041): they are the system libraries
+       ;; libcef itself links, and their `.pc' files let `maak build-chromium'
+       ;; and `maak cef' pass every directory through `-rpath-link',
+       ;; LIBRARY_PATH and LD_LIBRARY_PATH (issue #52).  Without them the
+       ;; documented Guix shell links libcef.so only by accident.
        nspr
        nss
        cups-minimal
        eudev
+       at-spi2-core
+       dbus
+       alsa-lib
 
        ;; WebKitGTK 6.0, the second engine (M9, ADR-064).  Optional in the
        ;; strongest sense this file has: the adapter's `webkit-runtime' feature

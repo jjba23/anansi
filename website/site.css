@@ -1,0 +1,180 @@
+/*
+  anansi site -- responsive and reading polish on top of the pruned Olive sheet.
+
+  website/prune.scm appends this file to website/dist/olive.min.css after the
+  framework's classes are pruned.  The hooks here (hg-site-*, hg-docs-*,
+  hg-doc-body) keep the pages mostly hygguile components while the header, the
+  documentation navigation and long prose fit phones as well as wide screens.
+*/
+
+/* ===== Header ===== */
+
+.hg-site-header-inner {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-areas:
+    "brand mode"
+    "nav nav";
+  align-items: center;
+  gap: 0.45rem 0.75rem;
+  padding-block: 0.7rem;
+}
+
+.hg-site-brand {
+  grid-area: brand;
+  justify-self: start;
+  display: flex;
+  align-items: center;
+}
+
+.hg-site-nav {
+  grid-area: nav;
+  justify-self: stretch;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.15rem 0.4rem;
+}
+
+.hg-site-header-inner > button {
+  grid-area: mode;
+  justify-self: end;
+}
+
+@media (min-width: 48rem) {
+  .hg-site-header-inner {
+    grid-template-columns: 1fr auto 1fr;
+    grid-template-areas: "brand nav mode";
+    gap: 1rem;
+    padding-block: 0.9rem;
+  }
+
+  .hg-site-nav {
+    justify-self: center;
+    justify-content: flex-start;
+    gap: 0.25rem 0.5rem;
+  }
+}
+
+@media (max-width: 47.99rem) {
+  .hg-site-header-inner > button {
+    padding-block: 0.4rem;
+    padding-inline: 0.7rem;
+  }
+
+  .hg-site-nav {
+    gap: 0.15rem;
+  }
+
+  .hg-site-nav a {
+    font-size: 0.875rem;
+    padding-block: 0.3rem;
+    padding-inline: 0.35rem;
+    white-space: nowrap;
+  }
+}
+
+/* ===== Documentation navigation ===== */
+
+.hg-docs-menu {
+  display: block;
+}
+
+.hg-docs-menu summary,
+.hg-docs-toc-mobile summary {
+  list-style: none;
+}
+
+.hg-docs-menu summary::-webkit-details-marker,
+.hg-docs-toc-mobile summary::-webkit-details-marker {
+  display: none;
+}
+
+.hg-docs-menu-caret {
+  transition: transform 150ms ease;
+}
+
+.hg-docs-menu[open] .hg-docs-menu-caret,
+.hg-docs-toc-mobile[open] .hg-docs-menu-caret {
+  transform: rotate(180deg);
+}
+
+/* The section rail is a disclosure on phones and the open rail on wide screens. */
+.hg-docs-toc-mobile {
+  display: block;
+  margin-block: 1.5rem;
+}
+
+.hg-docs-toc-panel {
+  padding-top: 0.5rem;
+}
+
+.hg-docs-toc-desktop {
+  display: none;
+}
+
+.hg-docs-menu-panel {
+  padding-top: 0.5rem;
+}
+
+.hg-docs-menu-panel .hg-sidebar {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
+
+.hg-docs-sidebar {
+  display: none;
+}
+
+@media (min-width: 64rem) {
+  .hg-docs-menu,
+  .hg-docs-toc-mobile {
+    display: none;
+  }
+
+  .hg-docs-toc-desktop {
+    display: flex;
+  }
+
+  .hg-docs-sidebar {
+    display: block;
+    flex: 0 0 18rem;
+    width: 18rem;
+    min-width: 0;
+  }
+
+  .hg-docs-sidebar > nav {
+    position: sticky;
+    top: 5.25rem;
+    max-height: calc(100vh - 6.25rem);
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+}
+
+/* ===== Documentation prose ===== */
+
+.hg-doc-body {
+  overflow-wrap: break-word;
+}
+
+/* Inline code in a paragraph or a cell has to wrap like the prose around it;
+   one long command or path must not widen the whole page on a phone. */
+.hg-doc-body :not(pre) > code {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.hg-doc-body a {
+  overflow-wrap: anywhere;
+}
+
+.hg-doc-body h1,
+.hg-doc-body h2,
+.hg-doc-body h3 {
+  overflow-wrap: anywhere;
+}

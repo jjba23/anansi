@@ -1,3 +1,72 @@
+# v1.1.31 -- a responsive website, the WebKit sandbox fixed, and Chromium links every library
+
+This is `v1.1.31`.  The website is responsive on phones and wide screens and is
+published at <https://jointhefreeworld.org/anansi/>; the README and the
+repository homepage link to it.  `maak webkit` no longer crashes in a Guix
+shell (#53), and `maak build-chromium` links against every library `libcef.so`
+names (#52).
+
+## The website is responsive and published
+
+- `website/site/page.scm` gives every page a responsive header -- brand and
+  theme toggle on top, links underneath on a phone; brand left, links centred,
+  toggle right on a wide screen -- a max-width footer, a fixed-width sticky
+  documentation sidebar on wide screens, a native `<details>` documentation
+  menu on narrow screens, and a collapsible `On this page` table of contents on
+  phones.  The desktop table of contents links point at their sections again.
+- `website/site/landing.scm` restores the card surface and equal-height grids,
+  makes the hero subheading responsive, and reads the workspace version from
+  `Cargo.toml` instead of falling back to "the current tree".
+  `website/site/markdown.scm` makes documentation headings smaller on phones.
+- `website/site.css` carries the header, documentation navigation, table of
+  contents and prose-wrapping rules; `website/prune.scm` appends it to the
+  pruned `olive.min.css` and reports its size.  `maak site` renders 78 pages and
+  the 16,403-byte stylesheet (3,346 bytes from `site.css`), with no horizontal
+  overflow at 375 px, 768 px, 1024 px or 1280 px.
+- `README.md` carries an explicit website line near the top, and the GitHub
+  repository homepage is <https://jointhefreeworld.org/anansi/>.  GitHub Pages
+  stays disabled: `.github/workflows/site.yml` builds with `maak site` and
+  deploys through Byggsteg to `/srv/http/jointhefreeworld.org/anansi` with
+  `maak site-deploy`.
+
+## WebKit starts in a Guix shell (#53)
+
+- Guix's WebKitGTK patch bind-mounts every directory named by `GUIX_LOCPATH`,
+  `LOCPATH` and `LIBVA_DRIVERS_PATH` into its bubblewrap sandbox.  A Guix shell
+  sets `GUIX_LOCPATH` to `<profile>/lib/locale`, which is a symlink, and bwrap
+  refuses to mount on a symlink destination, so WebKit failed to launch its
+  web process and dbus-proxy.
+- `maak.scm` now canonicalizes each entry of those three variables once per
+  command, drops missing entries and duplicates, and passes the result to
+  `maak webkit`, `maak webkit-probe`, `maak conformance-webkit`, `maak
+  bench-webkit`, `maak bench-webkit-native` and `ANANSI_ENGINE=webkit maak
+  browse`/`window`.  The WebKit sandbox stays enabled (ADR-064).
+
+## Chromium links against every library libcef.so names (#52)
+
+- `libcef.so` names NSS, NSPR, CUPS, udev, ATK, AT-SPI, D-Bus and ALSA among
+  its `DT_NEEDED` entries.  GNU ld does not use `LIBRARY_PATH` or `-L` to find
+  a shared library's own dependencies; it needs `-rpath-link`.  `maak
+  build-chromium` and every CEF task now pass one
+  `-Wl,-rpath-link,<directories>` link argument through `RUSTFLAGS`, ask
+  `pkg-config` for each module separately so one missing `.pc` file does not
+  hide the others, and keep the directories in `LIBRARY_PATH` and
+  `LD_LIBRARY_PATH`.
+- `manifest.scm` adds `at-spi2-core`, `dbus` and `alsa-lib` beside `nspr`,
+  `nss`, `cups-minimal` and `eudev`; the Nix development shell in `flake.nix`
+  adds the same three.  The README's build notes name the same libraries and
+  explain the `-Wl,-rpath-link` step.  The v1.1.30 `LIBRARY_PATH` change was
+  not enough for GNU ld to resolve libcef's dependencies; this release does.
+
+## What is still not here
+
+The `.deb` and `.xbps` builds and the autopkgtest/Void smokes remain
+machine-dependent and print their named skips when their tools are absent.
+The demo film still has no scene for hints, the heading outline or
+`tab-reopen`; `maak reshot` needs a private Xvfb and a real engine.  The
+Chromium conformance job still waits on its runner image (#28, #2), and the
+macOS and Windows ports remain open (M10, M11).
+
 # v1.1.30 -- the website ships, hints wear a face, and Chromium links again
 
 This is `v1.1.30`.  The tree now renders and publishes its own website, element

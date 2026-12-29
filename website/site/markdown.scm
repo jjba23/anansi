@@ -469,12 +469,16 @@ its start number, the column its content begins in and that content."
      #:leading '(leading-6)))
 
 (define (heading-size level)
-  "The type scale a heading of LEVEL sits at."
+  "The type scale a heading of LEVEL sits at.
+
+The scale starts one step smaller on a phone and grows at the small
+breakpoint, so a long chapter title does not fill the viewport before its
+first paragraph."
   (case level
     [(1) '(text-4xl)]
-    [(2) '(text-3xl)]
-    [(3) '(text-2xl)]
-    [else '(text-xl)]))
+    [(2) '(text-2xl sm:text-3xl)]
+    [(3) '(text-xl sm:text-2xl)]
+    [else '(text-lg sm:text-xl)]))
 
 (define (heading-margin level)
   "The space a heading of LEVEL keeps above and below it."

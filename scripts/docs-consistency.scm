@@ -325,7 +325,11 @@
              (token (if (string-suffix? "/" base)
                       (substring base 0 (- (string-length base) 1))
                       base)))
-        (and (regexp-exec shape token)
+        ;; `../hygguile' and `../olive-css' name sister checkouts beside this
+        ;; tree, not tree paths: a fixture outside the checkout must pass
+        ;; without those siblings existing.
+        (and (not (string-prefix? "../" trimmed))
+          (regexp-exec shape token)
           (string-contains token "/")
           (let ((top (car (string-split token #\/))))
             (and (known-top-level? top)

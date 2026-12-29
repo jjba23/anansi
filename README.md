@@ -18,6 +18,8 @@
 >
 > The core reloads from source while the window stays up, so you change how the browser behaves by editing a file, not by clicking through a settings page.
 
+**Website:** [jointhefreeworld.org/anansi](https://jointhefreeworld.org/anansi/)
+
 
 <img src="resources/anansi-squircle-small.png" alt="anansi" width="128">
 <span></span>
@@ -39,7 +41,7 @@
 core that owns the browser state and reloads from source while the window stays
 up, and a Rust host that owns the platform.
 
-The last tag is `v1.1.30`; the [release notes](docs/release-notes.md) say what
+The last tag is `v1.1.31`; the [release notes](docs/release-notes.md) say what
 each tag added and the [roadmap](docs/roadmap.md) says what is next.
 
 ### What works today
@@ -284,10 +286,15 @@ one word:
 and `servo-runtime`.
 
 `maak build-chromium` needs the pinned CEF distribution (below) and the runtime
-libraries `libcef.so` links -- NSS, NSPR, CUPS and udev -- visible to
-`pkg-config`; the pinned Guix manifest and the Nix development shell carry
-them, and the task adds their library directories to the linker and loader
-paths.  `maak build-webkit` needs `webkitgtk-6.0.pc` on pkg-config's path,
+libraries `libcef.so` links -- NSS, NSPR, CUPS, udev, ATK, AT-SPI, D-Bus and
+ALSA -- visible to `pkg-config`.  The pinned Guix manifest and the Nix
+development shell carry them; after pulling a changed `manifest.scm`, enter
+the Guix shell again so the new packages are on `pkg-config`'s path.  The task
+asks `pkg-config` for each library directory, passes one `-Wl,-rpath-link`
+argument through `RUSTFLAGS` so GNU ld resolves `libcef.so`'s own
+dependencies, and adds the directories to `LIBRARY_PATH` and
+`LD_LIBRARY_PATH`.  `maak build-webkit` needs `webkitgtk-6.0.pc` on
+pkg-config's path,
 `maak build-servo` compiles `libservo` 0.9 from the pinned crates, and each task
 names its missing prerequisite before cargo starts.
 

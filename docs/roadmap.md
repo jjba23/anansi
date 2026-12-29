@@ -21,7 +21,7 @@ The [milestone list](https://github.com/jjba23/anansi/milestones) is the
 progress view.  A tracking issue opens with the goal, the task checklist and
 the exit criteria; each task issue holds its scope and its "done when".
 
-# The active plan (2026-12-29, v1.1.30)
+# The active plan (2026-12-29, v1.1.31)
 
 M9 is closed; the Linux 1.0 blockers in M6/M7/M8 are what stands between this
 tree and 1.0.0.
@@ -141,6 +141,44 @@ the frosted-glass surfaces; `protocol/fixtures/keys-emacs.json` and
 
 `maak reshot` re-recorded the demo film and doc clips with the solid prompt
 panel.
+
+## Settled in v1.1.31: a responsive website and two shell fixes
+
+The website is responsive on phones and wide screens: `website/site/page.scm`
+adds a responsive header, a fixed-width sticky documentation sidebar on wide
+screens, a native `<details>` documentation menu on phones and a collapsible
+`On this page` table of contents whose links point at their sections again;
+`website/site/landing.scm` restores the card surfaces and equal-height grids,
+makes the hero subheading responsive and reads the workspace version from
+`Cargo.toml`; `website/site/markdown.scm` scales documentation headings for
+phones; and `website/prune.scm` appends `website/site.css` (header,
+navigation, table of contents and prose wrapping) to the pruned
+`olive.min.css`.  `maak site` renders 78 pages and the 16,403-byte stylesheet
+(3,346 bytes from `site.css`).
+`README.md` carries an explicit website line and the repository homepage is
+<https://jointhefreeworld.org/anansi/>; `.github/workflows/site.yml` deploys
+through Byggsteg to `/srv/http/jointhefreeworld.org/anansi` with `maak
+site-deploy`, and GitHub Pages stays disabled.  `scripts/docs-consistency.scm`
+no longer reads `../hygguile` and `../olive-css` as tree paths, so its fixture
+passes without the sister checkouts beside the checkout.
+
+`maak webkit`, `maak webkit-probe`, `maak conformance-webkit`, `maak
+bench-webkit`, `maak bench-webkit-native` and `ANANSI_ENGINE=webkit maak
+browse`/`window` canonicalize `GUIX_LOCPATH`, `LOCPATH` and
+`LIBVA_DRIVERS_PATH` before WebKitGTK starts.  Guix's WebKitGTK patch
+bind-mounts those directories with bubblewrap, and a Guix shell's
+`<profile>/lib/locale` is a symlink, which bwrap refuses as a mount
+destination; resolving the entries lets the engine start with its sandbox
+still on (ADR-064, #53).
+
+`maak build-chromium` and the CEF tasks ask `pkg-config` for NSS, NSPR, CUPS,
+udev, ATK, AT-SPI, D-Bus and ALSA one module at a time, pass one
+`-Wl,-rpath-link,<directories>` link argument through `RUSTFLAGS`, and keep the
+directories in `LIBRARY_PATH` and `LD_LIBRARY_PATH`.  GNU ld does not use
+`LIBRARY_PATH` or `-L` for libcef's own `DT_NEEDED` entries, so the v1.1.30
+`LIBRARY_PATH` change was not enough.  `manifest.scm` adds `at-spi2-core`,
+`dbus` and `alsa-lib` beside `nspr`, `nss`, `cups-minimal` and `eudev`; the
+Nix development shell adds the same three (#52).
 
 ## Settled in v1.1.30: the website ships, hints wear a face, and Chromium links again
 
@@ -531,6 +569,7 @@ control rather than a renderer; its first slice is `v1.1.9`'s).
 
 | Tag | What it is | Installable |
 | --- | --- | --- |
+| `1.1.31` | a responsive website and two shell fixes: the site's header, documentation sidebar/menu and table of contents adapt to phones and wide screens, `site.css` joins the pruned stylesheet, the landing page reads the workspace version, README and the repository homepage link to <https://jointhefreeworld.org/anansi/>, and `.github/workflows/site.yml` deploys through Byggsteg while GitHub Pages stays disabled; WebKit tasks canonicalize `GUIX_LOCPATH`, `LOCPATH` and `LIBVA_DRIVERS_PATH` so bubblewrap does not mount onto a symlink destination in a Guix shell (#53); CEF builds pass `-Wl,-rpath-link` through `RUSTFLAGS` for every library libcef.so names and add `at-spi2-core`, `dbus` and `alsa-lib` to the Guix manifest and Nix dev shell (#52) | yes |
 | `1.1.30` | the website ships: `website/site.scm` and `website/prune.scm` render `website/dist` cleanly, `.github/workflows/site.yml` builds and deploys it to GitHub Pages with pinned `guile-uuid` and sister checkouts, and ADR-101 records the publishing decision; element hints (#50) wear the `hint-label` face, work in same-origin frames, refuse stale elements and take per-mode `#:hints` selectors; `maak debian-package`/`maak void-package` and the packaging CI job cover the Debian and Void recipes (#44, ADR-102); `maak build-chromium` and the CEF tasks add NSS/NSPR/CUPS/udev library directories from `pkg-config` to `LIBRARY_PATH`/`LD_LIBRARY_PATH`, and `manifest.scm`/the Nix dev shell carry those libraries (#52) | yes |
 | `1.1.29` | the docs read easier: `resources/anansi-squircle-small.png` (256x256, 39,545 bytes) is the logo the README shows, at 128 points; the README states what anansi is in one sentence and links the projects and standards it names, with the ADR row pointing at `docs/adr/README.md`; 77 Markdown files are re-wrapped so no paragraph runs past four lines or three sentences (2,924 to 5,251 paragraphs, the longest 40 lines to 13) and seven flattened `- item` runs are bullet lists again; text-preserving, with no change to the browser | yes |
 | `1.1.28` | page ends and an opaque prompt panel: `scroll-to-top` / `scroll-to-end` bound to `HOME` / `END` in every scheme (`M-<` / `M->` in emacs, `C-HOME` / `C-END` in cua, `gg` / `G` in vi); the host stops adding a second `S-` to shifted characters, fixing `M-<`/`M->` and existing capitals; the prompt box gains the `anansi-prompt` class and the `prompt` face (opaque in both themes, part of frosted glass), with regenerated key/policy fixtures, refreshed palette golden and re-recorded film | yes |

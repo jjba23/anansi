@@ -694,17 +694,34 @@ tests are the Linux tier's and start Linux processes."
 ;; from crates.io (a large dependency graph, fetched on first build) and is
 ;; experimental and never a release gate (ADR-082).
 
-;; `libcef.so` names NSS, NSPR, CUPS and udev among its DT_NEEDED entries, and
-;; GNU ld has to resolve those symbols while linking the adapter.  A
-;; distribution keeps the libraries in the linker's default search path; a Guix
-;; or Nix shell keeps them under store prefixes, and nss puts its libraries in
-;; `lib/nss' rather than `lib'.  Ask pkg-config where those packages keep their
-;; libraries -- the same question a C library's build script would ask -- and
-;; hand the answer to GCC through LIBRARY_PATH and to the loader through
-;; LD_LIBRARY_PATH.  Without this, linking depends on the host's paths, which is
-;; what issue #52 reported.
+;; `libcef.so` names NSS, NSPR, CUPS, udev, ATK, AT-SPI, D-Bus and ALSA
+;; among its DT_NEEDED entries, and GNU ld has to resolve those symbols while
+;; linking the adapter.  A distribution keeps the libraries in the linker's
+;; default search path; a Guix or Nix shell keeps them under store prefixes, and
+;; nss puts its libraries in `lib/nss' rather than `lib'.  Ask pkg-config where
+;; each package keeps its libraries -- one module at a time, so one missing
+;; `.pc' file does not hide the others -- and give the answer to GNU ld through
+;; `-rpath-link', to GCC through LIBRARY_PATH and to the loader through
+;; LD_LIBRARY_PATH.  `-L' and LIBRARY_PATH alone do not resolve a shared
+;; library's own DT_NEEDED entries, which is what issue #52 reported.
 (define %cef-link-pc-modules
-  '("nspr" "nss" "cups" "libudev"))
+  '("nspr" "nss" "cups" "libudev" "atk" "atk-bridge-2.0" "atspi-2" "dbus-1" "alsa"))
+
+(define (cef-pc-dirs module)
+  "Return the library directories pkg-config names for MODULE, or the empty list."
+  (catch #t
+    (lambda ()
+      (let* ((command (string-append "pkg-config --libs-only-L " module
+                                     " 2>/dev/null"))
+             (port (open-input-pipe command))
+             (text (read-string port)))
+        (close-pipe port)
+        (delq #f (map (lambda (word)
+                        (and (string-prefix? "-L" word)
+                             (< 2 (string-length word))
+                             (substring word 2)))
+                      (string-tokenize text)))))
+    (lambda _ '())))
 
 (define (cef-link-dirs)
   "Return the library directories pkg-config names for CEF's runtime libraries.
@@ -712,21 +729,21 @@ tests are the Linux tier's and start Linux processes."
 The list is empty when pkg-config is absent or cannot find the modules: a
 machine whose linker already searches its system library directories needs no
 extra `-L', and guessing a store path here would be a second pin to rot."
-  (catch #t
-    (lambda ()
-      (when (program-on-path? "pkg-config")
-        (let* ((command (string-append "pkg-config --libs-only-L "
-                                       (string-join %cef-link-pc-modules " ")
-                                       " 2>/dev/null"))
-               (port (open-input-pipe command))
-               (text (read-string port)))
-          (close-pipe port)
-          (delq #f (map (lambda (word)
-                          (and (string-prefix? "-L" word)
-                               (< 2 (string-length word))
-                               (substring word 2)))
-                        (string-tokenize text))))))
-    (lambda _ '())))
+  (if (program-on-path? "pkg-config")
+      (let loop ((modules %cef-link-pc-modules) (seen '()) (out '()))
+        (if (null? modules)
+            (reverse out)
+            (let inner ((dirs (cef-pc-dirs (car modules)))
+                        (seen seen)
+                        (out out))
+              (if (null? dirs)
+                  (loop (cdr modules) seen out)
+                  (if (member (car dirs) seen)
+                      (inner (cdr dirs) seen out)
+                      (inner (cdr dirs)
+                             (cons (car dirs) seen)
+                             (cons (car dirs) out)))))))
+      '()))
 
 (define (cef-library-path)
   "Return LIBRARY_PATH with CEF's runtime directories in front, or #f."
@@ -740,12 +757,29 @@ extra `-L', and guessing a store path here would be a second pin to rot."
                                     '()))
                         ":")))))
 
+(define (cef-rustflags)
+  "Return RUSTFLAGS with `-Wl,-rpath-link' for CEF's runtime directories, or #f.
+
+GNU ld resolves the DT_NEEDED entries of a shared library through
+`-rpath-link' when they are not in the linker's default search path; it does
+not use LIBRARY_PATH or `-L' for that question.  The full directory list is
+passed as one rpath-link argument so every library is found (issue #52)."
+  (let ((dirs (cef-link-dirs)))
+    (and (pair? dirs)
+         (let ((flag (string-append "-Clink-arg=-Wl,-rpath-link,"
+                                    (string-join dirs ":")))
+               (inherited (getenv "RUSTFLAGS")))
+           (if (and inherited (not (string-null? inherited)))
+               (string-append inherited " " flag)
+               flag)))))
+
 (define (cef-ld-library-path)
   "Return LD_LIBRARY_PATH with `target/debug' and CEF's runtime directories.
 
 `target/debug' stays first because the CEF probe loads the adapter and libcef
 copied beside it; the runtime directories follow so a cached distribution with
-no RUNPATH of its own still finds NSS, NSPR, CUPS and udev."
+no RUNPATH of its own still finds NSS, NSPR, CUPS, udev, ATK, AT-SPI, D-Bus and
+ALSA."
   (let* ((target (string-append (getcwd) "/target/debug"))
          (inherited (getenv "LD_LIBRARY_PATH"))
          (paths (append (list target)
@@ -759,12 +793,16 @@ no RUNPATH of its own still finds NSS, NSPR, CUPS and udev."
 (define (cef-build-env root)
   "Return the environment cargo needs to link the CEF adapter at ROOT.
 
-CEF_PATH points `cef-dll-sys' at the distribution; LIBRARY_PATH adds the
-runtime libraries' directories when pkg-config found them."
-  (let ((library-path (cef-library-path)))
+CEF_PATH points `cef-dll-sys' at the distribution; LIBRARY_PATH and RUSTFLAGS
+carry the runtime libraries' directories when pkg-config found them."
+  (let ((library-path (cef-library-path))
+        (rustflags (cef-rustflags)))
     (append (list (string-append "CEF_PATH=" root))
             (if library-path
                 (list (string-append "LIBRARY_PATH=" library-path))
+                '())
+            (if rustflags
+                (list (string-append "RUSTFLAGS=" rustflags))
                 '()))))
 
 (define (build-chromium)
@@ -1472,6 +1510,7 @@ artifact; this task then compares no budget and says so.  It is not part of
             #:verbose? #t)
        (run (append (webkit-view-display)
                     (list "target/release/examples/webkit_native_bench"))
+            #:env (webkit-env)
             #:verbose? #t)
        (if (file-exists? artifact)
            (run (list (core-interpreter) %budget-gate "--webkit-native")
@@ -1525,6 +1564,43 @@ the engine started and failed rather than that the runner never had one."
   (unless (webkit-dev-available?)
     (task-error (string-append task " drives the WebKitGTK engine, and WebKitGTK 6.0's development files are not on this machine")
                 #:hint "Install the WebKitGTK 6.0 development files (`webkitgtk6.0-devel' on Void and Fedora, `libwebkitgtk-6.0-dev' on Debian, `webkitgtk-6.0' on Arch), or run the task in the pinned Guix shell (`guix time-machine --channels=channels.scm -- shell -m manifest.scm`), which carries webkitgtk and libsoup.  pkg-config has to find webkitgtk-6.0.pc and a runtime library alone is not enough; no display is needed to build it.  `maak ci' needs none of it.")))
+
+(define (canonical-path-list value)
+  "Return VALUE's colon-separated directories with symlinks resolved and duplicates dropped.
+
+An entry that does not exist is dropped: bubblewrap cannot mount it and
+WebKitGTK's patch has nothing to add for it."
+  (let loop ((entries (string-split value #\:)) (seen '()) (out '()))
+    (if (null? entries)
+        (string-join (reverse out) ":")
+        (let* ((entry (car entries))
+               (resolved (and (not (string-null? entry))
+                              (catch #t
+                                (lambda () (canonicalize-path entry))
+                                (lambda _ #f)))))
+          (if (and resolved (not (member resolved seen)))
+              (loop (cdr entries) (cons resolved seen) (cons resolved out))
+              (loop (cdr entries) seen out))))))
+
+(define (webkit-env)
+  "Environment assignments that keep WebKitGTK's Guix sandbox working.
+
+Guix's WebKitGTK patch bind-mounts every directory named by `GUIX_LOCPATH',
+`LOCPATH' and `LIBVA_DRIVERS_PATH' into the sandbox with bubblewrap.  A Guix
+shell sets `GUIX_LOCPATH' to `<profile>/lib/locale', a symlink, and bwrap refuses
+to mount on a symlink destination.  Resolve each entry to the store directory
+it names before the engine starts; the sandbox stays on (ADR-064, issue #53)."
+  (let loop ((names '("GUIX_LOCPATH" "LOCPATH" "LIBVA_DRIVERS_PATH"))
+             (out '()))
+    (if (null? names)
+        (reverse out)
+        (let* ((name (car names))
+               (value (getenv name))
+               (resolved (and value (canonical-path-list value))))
+          (loop (cdr names)
+                (if (and resolved (not (string-null? resolved)))
+                    (cons (string-append name "=" resolved) out)
+                    out))))))
 
 (define (webkit-view-display)
   "The display wrapper a WebKitGTK view needs, or @code{#f} when this machine has neither a display nor @code{xvfb-run}.
@@ -1598,15 +1674,19 @@ built without the feature or when GTK cannot open a display."
                      (list "cargo" "test" "--locked" "--features" "webkit-runtime"
                            "--test" "conformance" "-p" "anansi-engine-webkit"
                            "--" "--nocapture"))
-             #:env (list (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/conformance-webkit")
-                         (string-append "ANANSI_GUILE=" (core-interpreter)))
+             #:env (append
+                    (list (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/conformance-webkit")
+                          (string-append "ANANSI_GUILE=" (core-interpreter)))
+                    (webkit-env))
              #:verbose? #t)
         (run (append (webkit-display)
                      (list "cargo" "test" "--locked" "--features"
                            "anansi-host/webkit-runtime"
                            "--test" "view_frame" "-p" "anansi-host"
                            "--" "--nocapture"))
-             #:env (list (string-append "ANANSI_GUILE=" (core-interpreter)))
+             #:env (append
+                    (list (string-append "ANANSI_GUILE=" (core-interpreter)))
+                    (webkit-env))
              #:verbose? #t)
         ;; And one windowed session, where the *window* hosts the engine: the page is a
         ;; `WebKitWebView` in its pane and the pixels are read off a private display
@@ -1616,6 +1696,7 @@ built without the feature or when GTK cannot open a display."
                    "anansi-chrome/webkit-runtime"
                    "--test" "native_engine" "-p" "anansi-chrome"
                    "--" "--nocapture")
+             #:env (webkit-env)
              #:verbose? #t))))
 
 (define (webkit-probe)
@@ -1659,9 +1740,11 @@ this task refuses by name when the development files are absent
                  (list "cargo" "run" "--locked" "--features"
                        "anansi-engine-webkit/webkit-runtime"
                        "--bin" "webkit-probe" "-p" "anansi-engine-webkit" "--"))
-         #:env (list (string-append "ANANSI_CACHE_DIR=" directory)
-                     (string-append "ANANSI_GUILE=" (core-interpreter))
-                     (string-append "ANANSI_VIDEO=" video))
+         #:env (append
+                (list (string-append "ANANSI_CACHE_DIR=" directory)
+                      (string-append "ANANSI_GUILE=" (core-interpreter))
+                      (string-append "ANANSI_VIDEO=" video))
+                (webkit-env))
          #:verbose? #t)))
 
 (define (webkit)
@@ -1693,12 +1776,14 @@ under the ignored @code{reports/} tree."
          #:verbose? #t)
     (log-info "visiting ~a in WebKitGTK" url)
     (run (append (webkit-display) (list "target/debug/anansi"))
-         #:env (list (string-append "ANANSI_GUILE=" (core-interpreter))
-                     (string-append "ANANSI_CORE_DIR=" (getcwd) "/core")
-                     "ANANSI_ENGINE=webkit"
-                     (string-append "ANANSI_OPEN_URL=" url)
-                     (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/webkit/cache")
-                     (string-append "ANANSI_RUNTIME_DIR=" (webkit-runtime-dir)))
+         #:env (append
+                (list (string-append "ANANSI_GUILE=" (core-interpreter))
+                      (string-append "ANANSI_CORE_DIR=" (getcwd) "/core")
+                      "ANANSI_ENGINE=webkit"
+                      (string-append "ANANSI_OPEN_URL=" url)
+                      (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/webkit/cache")
+                      (string-append "ANANSI_RUNTIME_DIR=" (webkit-runtime-dir)))
+                (webkit-env))
          #:verbose? #t)))
 
 (define (servo-probe)
@@ -1850,13 +1935,15 @@ pipeline seen from outside it."
             #:verbose? #t)
        (log-info "visiting ~a in WebKitGTK" url)
        (run (append (webkit-display) (list "target/debug/anansi"))
-            #:env (list (string-append "ANANSI_GUILE=" (core-interpreter))
-                        (string-append "ANANSI_CORE_DIR=" (getcwd) "/core")
-                        "ANANSI_ENGINE=webkit"
-                        (string-append "ANANSI_OPEN_URL=" url)
-                        (string-append "LD_LIBRARY_PATH=" (cef-ld-library-path))
-                        (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/browse/cache")
-                        (string-append "ANANSI_RUNTIME_DIR=" (browse-runtime-dir)))
+            #:env (append
+                   (list (string-append "ANANSI_GUILE=" (core-interpreter))
+                         (string-append "ANANSI_CORE_DIR=" (getcwd) "/core")
+                         "ANANSI_ENGINE=webkit"
+                         (string-append "ANANSI_OPEN_URL=" url)
+                         (string-append "LD_LIBRARY_PATH=" (cef-ld-library-path))
+                         (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/browse/cache")
+                         (string-append "ANANSI_RUNTIME_DIR=" (browse-runtime-dir)))
+                   (webkit-env))
             #:verbose? #t)]
       ;; The experimental Servo engine (M12, ADR-082): libservo on a software
       ;; surface, off-screen in the host; no display is needed to visit a page.
@@ -1939,14 +2026,16 @@ the host starts it as a sibling and refuses the session when it is missing."
             #:verbose? #t)
        (log-info "opening the window on ~a in WebKitGTK" url)
        (run (list "target/debug/anansi")
-            #:env (list (string-append "ANANSI_GUILE=" (core-interpreter))
-                        (string-append "ANANSI_CORE_DIR=" (getcwd) "/core")
-                        "ANANSI_ENGINE=webkit"
-                        "ANANSI_WINDOW=1"
-                        (string-append "ANANSI_OPEN_URL=" url)
-                        (string-append "LD_LIBRARY_PATH=" (cef-ld-library-path))
-                        (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/window/cache")
-                        (string-append "ANANSI_RUNTIME_DIR=" (window-runtime-dir)))
+            #:env (append
+                   (list (string-append "ANANSI_GUILE=" (core-interpreter))
+                         (string-append "ANANSI_CORE_DIR=" (getcwd) "/core")
+                         "ANANSI_ENGINE=webkit"
+                         "ANANSI_WINDOW=1"
+                         (string-append "ANANSI_OPEN_URL=" url)
+                         (string-append "LD_LIBRARY_PATH=" (cef-ld-library-path))
+                         (string-append "ANANSI_CACHE_DIR=" (getcwd) "/reports/window/cache")
+                         (string-append "ANANSI_RUNTIME_DIR=" (window-runtime-dir)))
+                   (webkit-env))
             #:verbose? #t)]
       ;; The experimental Servo engine in the window (M12, ADR-082): the page is
       ;; rendered on the software surface in the host and its frames reach the
@@ -2212,6 +2301,7 @@ workflow runs this task as its own job."
             #:verbose? #t)
        (run (append (webkit-view-display)
                     (list "target/release/examples/webkit_bench"))
+            #:env (webkit-env)
             #:verbose? #t)
        (if (file-exists? artifact)
            (run (list (core-interpreter) %budget-gate "--webkit")

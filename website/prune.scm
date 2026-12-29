@@ -42,6 +42,7 @@
 (use-modules (ice-9 format)
              (ice-9 ftw)
              (ice-9 textual-ports)
+             (rnrs bytevectors)
              (srfi srfi-1)
              (srfi srfi-13)
              (olive-css tree-shaking))
@@ -65,6 +66,11 @@
 ;; The copy the pages link, and the file it is written to.
 (define page-stylesheet
   (string-append artifact-directory "/olive.min.css"))
+
+;; The site's own responsive polish appended after the pruned framework sheet:
+;; it carries hooks the pages name (`hg-site-*', `hg-docs-*', `hg-doc-body') for
+;; layouts Olive's single utilities cannot express, and is not part of Olive.
+(define site-stylesheet "website/site.css")
 
 ;; The companion sheets hygguile inlines into every page: a class they define is
 ;; painted whether or not Olive's pruned sheet carries it.
@@ -302,16 +308,35 @@ and it survives only when its own selector names a class the pages use."
 (define output
   (tree-shake-css cut used))
 
+(define site-css
+  (if (file-exists? site-stylesheet)
+    (read-all site-stylesheet)
+    ""))
+
+(define served-stylesheet
+  (string-append output
+                 (if (string-null? site-css) "" "\n")
+                 site-css))
+
+(define (byte-length text)
+  "Return TEXT's length in UTF-8 bytes."
+  (bytevector-length (string->utf8 text)))
+
 (call-with-output-file page-stylesheet
-                       (lambda (port) (display output port)))
+                       (lambda (port) (display served-stylesheet port)))
 
 (format #t
-        "anansi site: olive-css: ~a classes, ~a -> ~a -> ~a bytes in ~a~%"
+        (string-append
+         "anansi site: olive-css: ~a classes, ~a -> ~a -> ~a + ~a = ~a bytes "
+         "in ~a (~a from site.css)~%")
         (length used)
-        (string-length sheet)
-        (string-length cut)
-        (string-length output)
-        page-stylesheet)
+        (byte-length sheet)
+        (byte-length cut)
+        (byte-length output)
+        (byte-length site-css)
+        (byte-length served-stylesheet)
+        page-stylesheet
+        (byte-length site-css))
 
 ;; ====== Reading the sheet back ======
 
@@ -334,7 +359,7 @@ and it survives only when its own selector names a class the pages use."
   (string-concatenate (map read-all companion-sheets)))
 
 (define served
-  (string-append output companions))
+  (string-append served-stylesheet companions))
 
 (define names
   (delete-duplicates (map name-in used)))
