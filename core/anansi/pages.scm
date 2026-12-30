@@ -26,6 +26,7 @@
   #:declarative? #t
   #:use-module (sxml simple)
   #:use-module (web uri)
+  #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-13)
   #:export (page->html
             page->data-url
@@ -64,6 +65,12 @@
    " font: .9em ui-monospace, monospace; }"
    "code { font: .95em ui-monospace, monospace; overflow-wrap: anywhere; }"
    ".detail { border-left: .25rem solid #c77; padding-left: .8rem; color: #755; }"
+   ".links { list-style: none; padding: 0; display: grid; gap: .6rem; }"
+   ".links a { display: block; padding: .7rem .9rem; border: 1px solid #999;"
+   " border-radius: .5rem; text-decoration: none; color: inherit; }"
+   ".links a:hover { background: rgba(127, 127, 127, 0.16); }"
+   ".links .url { display: block; color: #667; font-size: .85rem; }"
+   ".hint { color: #555; }"
    ".foot { color: #666; margin-top: 2.4rem; font-size: .9rem; }"))
 
 ;; One document around BODY, with TITLE in the head.  The title is what the
@@ -110,37 +117,91 @@ data URL.
   (string-append "data:text/html;charset=utf-8,"
                  (uri-encode (page->html page))))
 
-(define (start-page)
+(define (start-page-link-pairs links)
+  "Return the valid (LABEL . URL) pairs in LINKS, in order.
+
+Each entry is a string written @code{Label = URL}.  The label and URL are
+trimmed, the URL must begin with @code{https://} or @code{http://}, and any
+entry that is not a string or does not name a usable link is skipped rather
+than rendered as broken markup."
+  (filter-map
+   (lambda (entry)
+     (and (string? entry)
+       (let* ((at (string-index entry #\=))
+              (label (and at (string-trim-both (substring entry 0 at))))
+              (url (and at (string-trim-both (substring entry (1+ at))))))
+         (and label url
+           (not (string-null? label))
+           (not (string-null? url))
+           (or (string-prefix? "https://" url)
+             (string-prefix? "http://" url))
+           (cons label url)))))
+   (if (list? links) links '())))
+
+(define* (start-page #:key (heading "anansi")
+                     (message "A keyboard-driven browser whose policy is Guile Scheme.")
+                     (links '())
+                     (show-keys? #t))
   "Return the start page, as an SXML document.
 
 The page names the keys that start a session, including the two that open a
 prompt, so a person who opens the browser with no URL sees something they can do
-rather than an empty pane and a list of actions that refuse.  It is a value, not a
-file: the session builds it when it shows the start buffer, so changing it needs
-no file and no new engine scheme."
-  (document
-   "anansi"
-   `((h1 "anansi")
-     (p (@ (class "lede"))
-        "A keyboard-driven browser whose policy is Guile Scheme.")
-     (h2 "Keys")
-     (dl (dt (kbd "M-x")) (dd "Choose a command by name, with its arguments after it")
-         (dt (kbd "C-x C-f")) (dd "Open a URL or search")
-         (dt (kbd "g") " / " (kbd "F5")) (dd "Reload the page")
-         (dt (kbd "C-g")) (dd "Stop the load in progress")
-         (dt (kbd "C-x 2") " / " (kbd "C-x 3")) (dd "Split the pane")
-         (dt (kbd "C-x o")) (dd "Move focus to the next pane")
-         (dt (kbd "C-x C-c")) (dd "Quit"))
-     (p (@ (class "foot"))
-        "This page is built from SXML by anansi itself."))))
+rather than an empty pane and a list of actions that refuse.  HEADING is the
+page's title and heading (empty uses @code{anansi}); MESSAGE is the sentence
+under it (empty hides it); LINKS is a list of @code{Label = URL} quick links
+that become clickable cards; SHOW-KEYS? @code{#f} hides the keyboard table for a
+mouse-first page.  It is a value, not a file: the session builds it from its
+configuration whenever it shows or returns to the start page."
+  (let* ((title (if (and (string? heading) (not (string-null? heading)))
+                  heading
+                  "anansi"))
+         (lede (and (string? message) message))
+         (items (start-page-link-pairs links)))
+    (document
+     title
+     `((h1 ,title)
+       ,@(if (and lede (not (string-null? lede)))
+           `((p (@ (class "lede")) ,lede))
+           '())
+       ,@(if (null? items)
+           '()
+           `((h2 "Quick links")
+             (ul (@ (class "links"))
+                 ,@(map (lambda (item)
+                          `(li (a (@ (href ,(cdr item)))
+                                  ,(car item)
+                                  (span (@ (class "url")) ,(cdr item)))))
+                        items))))
+       (p (@ (class "hint"))
+          "Click a tab to switch, click its " (kbd "×") " to close it, or click "
+          (kbd "+") " in the tab strip for a new tab.")
+       ,@(if show-keys?
+           `((h2 "Keys")
+             (dl (dt (kbd "M-x")) (dd "Choose a command by name, with its arguments after it")
+                 (dt (kbd "C-x C-f")) (dd "Open a URL or search")
+                 (dt (kbd "M-x new-tab")) (dd "Open a new tab on this page")
+                 (dt (kbd "C-x t 0")) (dd "Close the active tab")
+                 (dt (kbd "g") " / " (kbd "F5")) (dd "Reload the page")
+                 (dt (kbd "C-g")) (dd "Stop the load in progress")
+                 (dt (kbd "C-x 2") " / " (kbd "C-x 3")) (dd "Split the pane")
+                 (dt (kbd "C-x o")) (dd "Move focus to the next pane")
+                 (dt (kbd "C-x C-c")) (dd "Quit")))
+           '())
+       (p (@ (class "foot"))
+          "This page is built from SXML by anansi itself.")))))
 
-(define (start-page-url)
+(define* (start-page-url #:key (heading "anansi")
+                         (message "A keyboard-driven browser whose policy is Guile Scheme.")
+                         (links '())
+                         (show-keys? #t))
   "Return the start page as the data URL the engine loads.
 
-The address the buffer shows is @code{start-page-address}; this is the document
+HEADING, MESSAGE, LINKS and SHOW-KEYS? are passed to @code{start-page}.  The
+address the buffer shows is @code{start-page-address}; this is the document
 behind it.  Keeping the two apart is what lets the mode line say
 @code{anansi:start} instead of a percent-encoded HTML document."
-  (page->data-url (start-page)))
+  (page->data-url (start-page #:heading heading #:message message
+                              #:links links #:show-keys? show-keys?)))
 
 (define (start-page-address)
   "Return the address a buffer shows while it is on the start page.

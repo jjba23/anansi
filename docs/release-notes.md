@@ -1,3 +1,63 @@
+# v1.1.35 -- a friendlier start page, a clickable new-tab button, and the extensions story
+
+This is `v1.1.35`.  Anansi's first surface is friendlier and easier with a
+mouse: the tab strip has a clickable `+` button, CUA has a `C-t` new-tab chord,
+and the start page's heading, message, quick links and keyboard list come from
+configuration.  The modes that already power ad blocking and the rest are
+documented as the extension system in a new chapter (ADR-104).
+
+## A customizable start page
+
+- Four config rows shape the page: `start-page-heading` (default `anansi`;
+  empty falls back to it), `start-page-message` (default the one-line
+  description; empty hides the lede), `start-page-links` (default `()`; entries
+  are `"Label = URL"` and only `http`/`https` links are kept) and
+  `start-page-show-keys` (default `#t`).
+- `(anansi pages)`'s `start-page` and `start-page-url` accept `#:heading`,
+  `#:message`, `#:links` and `#:show-keys?`.  Quick links render as clickable
+  cards, the page includes a mouse hint beside the key list, and the list names
+  `M-x new-tab` and the key that closes the active tab.
+- A `reload-config` or a config edit reaches the start page on the next new tab,
+  `C-x 4 n` or return to `anansi:start`; the core reads the current rows each
+  time it builds or addresses the page.
+
+## One new-tab path, mouse or keyboard
+
+- `new-tab` is a zero-argument core command that opens a fresh tab on the
+  configured start page; the buffer stays a start buffer (`anansi:start`), so
+  history and crash recovery treat it like any start page.
+- CUA binds `C-t` to `new-tab`.  Emacs keeps `C-x t 2` (`tab-new`, which asks
+  for a URL on the `M-x` line) and Vi is unchanged.
+- The GTK tab strip ends with a `+` label styled by the new `tab-new` face
+  (`anansi-tab-new`), a `Button` named `New tab` with a tooltip and pointer
+  click.  It sends a `new-tab` line to the host, which sends the existing
+  `command` event with `sequence` `new-tab-button`; no protocol schema change
+  was needed.  `protocol/fixtures/policy.json` is regenerated for the new face,
+  and the `full-dark-tabs.png` and `full-light-tabs.png` goldens are re-recorded
+  with the `+` button at the end of the strip.
+
+## The Lisp extension story
+
+- [the extensions chapter](extensions.md) explains that a mode is the extension
+  unit: a Guile file in the core that declares keys, commands, hooks and the
+  engine-neutral policy rules the host applies.  No JavaScript extension API,
+  manifest or store exists, and none is pretended.
+- It covers the eight shipped modes, why the design keeps Lisp out of the frame
+  loop, what capabilities mean (consent, not a sandbox), adblock as a worked
+  example, a complete example mode with its installer, and how to load one
+  today -- add it to the shipped modes list or pass a custom installer to
+  `make-session`.  The limits are stated plainly: a drop-in extension directory
+  and runtime loading of new source files are not built yet.
+- The README, manual and website chapter list link to the new chapter.
+
+## What is still not here
+
+The start page is still the core's built-in SXML page with its own stylesheet,
+not arbitrary HTML.  Loading a brand-new mode file at runtime still needs the
+program to install it at start-up.  The demo film and the manual's start-page
+GIF are not re-recorded: they show the previous start page, without the mouse
+hint and the `M-x new-tab` row.
+
 # v1.1.34 -- ad blocking from standard filter lists, compiled by the core
 
 This is `v1.1.34`.  Anansi now blocks ads and hides their elements from the

@@ -257,6 +257,7 @@
                                  ("C-h k" . describe-key)
                                  ("C-o" . open)
                                  ("C-q" . quit)
+                                 ("C-t" . new-tab)
                                  ("END" . scroll-to-end)
                                  ("F3" . find-next)
                                  ("F5" . reload)
@@ -474,6 +475,9 @@
         (assert-equal #:expect #f
           #:got (keymap-ref cua "C-v")
           #:name "C-v is not taken from a CUA page")
+        (assert-equal #:expect 'new-tab
+          #:got (keymap-ref cua "C-t")
+          #:name "C-t opens a fresh new tab in CUA, as browsers teach")
         (assert-equal #:expect #f
           #:got (keymap-ref vi "M-v")
           #:name "M-v is not taken from a vi page")))

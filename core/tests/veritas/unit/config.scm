@@ -110,6 +110,8 @@ thread, and the process id keeps two processes apart."
                                           split-buffer search-engine
                                           strip-position strip-width
                                           strip-title-max-chars strip-close-glyph
+                                          start-page-heading start-page-message
+                                          start-page-links start-page-show-keys
                                           theme
                                           interface context-menu ui-preset frosted-glass blur
                                           chrome-opacity accent-color ui-scale

@@ -72,6 +72,13 @@
         (assert-true (contains? (page->html page)
                                 "with its arguments after it")
           #:name "and says that a command's arguments go on the same line")
+        (assert-equal #:expect #f
+          #:got (contains? (page->html page) "C-x t 2")
+          #:name "the page leaves out the tab-new chord, which waits for a URL argument")
+        (assert-true (contains? (page->html page) "M-x new-tab")
+          #:name "and names the zero-argument command that opens a new tab")
+        (assert-true (contains? (page->html page) "C-x t 0")
+          #:name "and the key that closes the active tab")
         (assert-true (contains? (page->html page) "<title>anansi</title>")
           #:name "and its title is the name the mode line shows")
         (assert-equal #:expect "anansi:start"
@@ -80,6 +87,45 @@
         (assert-equal #:expect "data:text/html;charset=utf-8,"
           #:got (substring (start-page-url) 0 29)
           #:name "start-page-url is the document's data URL")))
+
+    (test "the start page is configurable and keeps only usable quick links"
+      (let* ((page (start-page #:heading "My home"
+                               #:message "A calm place to start."
+                               #:links '("Docs = https://example.org/docs"
+                                         "bad entry"
+                                         "Bad scheme = javascript:alert(1)"
+                                         "Search = http://example.org/search?a=1=2")
+                               #:show-keys? #f))
+             (html (page->html page)))
+        (assert-true (contains? html "<title>My home</title>")
+          #:name "the configured heading is the document's title")
+        (assert-true (contains? html "<h1>My home</h1>")
+          #:name "and its first heading")
+        (assert-true (contains? html "A calm place to start.")
+          #:name "the configured message is shown")
+        (assert-true (contains? html "href=\"https://example.org/docs\"")
+          #:name "a quick link is a real anchor a mouse can click")
+        (assert-true (contains? html "http://example.org/search?a=1=2")
+          #:name "the URL is kept after the first equals sign")
+        (assert-equal #:expect #f
+          #:got (contains? html "javascript:")
+          #:name "a non-web link is skipped, not rendered")
+        (assert-equal #:expect #f
+          #:got (contains? html "bad entry")
+          #:name "a malformed entry is skipped")
+        (assert-equal #:expect #f
+          #:got (contains? html ">Keys</h2>")
+          #:name "show-keys? #f hides the keyboard table")
+        (assert-true (contains? html "Click a tab to switch")
+          #:name "the mouse hint stays so the page still says what controls exist")))
+
+    (test "an empty start-page heading falls back and message can hide"
+      (let ((html (page->html (start-page #:heading "" #:message ""))))
+        (assert-true (contains? html "<title>anansi</title>")
+          #:name "an empty heading falls back to the page's own name")
+        (assert-equal #:expect #f
+          #:got (contains? html "class=\"lede\"")
+          #:name "an empty message renders no empty lede")))
 
     (test "the error page names the URL, the reason, and the way out"
       (let ((page (error-page "https://example.org/a?b=1" "connection refused"))

@@ -545,6 +545,9 @@ async fn pump(
                     WindowInput::TabClick { id, action } => {
                         browser.tab_click(id, action);
                     }
+                    WindowInput::NewTab => {
+                        browser.new_tab();
+                    }
                     WindowInput::Display(display) => {
                         browser.display_changed(display);
                     }

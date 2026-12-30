@@ -41,25 +41,28 @@
 core that owns the browser state and reloads from source while the window stays
 up, and a Rust host that owns the platform.
 
-The last tag is `v1.1.34`; the [release notes](docs/release-notes.md) say what
+The last tag is `v1.1.35`; the [release notes](docs/release-notes.md) say what
 each tag added and the [roadmap](docs/roadmap.md) says what is next.
 
 ### What works today
 
-- **Browse**: tabs (child tabs, pinning, idle unloading, and `tab-reopen` so a
-  close is undoable), split panes, the visit tree, history, bookmarks in
+- **Browse**: tabs (child tabs, pinning, idle unloading, `tab-reopen` so a
+  close is undoable, and a clickable + button in the strip), split panes, the
+  visit tree, history, bookmarks in
   [`lenkesamler`](https://github.com/jjba23/lenkesamler)'s formats, sessions,
-  and a page-tree export.
+  and a page-tree export.  The new-tab page is yours to shape: heading, message,
+  clickable quick links and the keyboard list are config rows.
 - **From the keyboard**: emacs-style keys by default, `M-x` with completion and
   prompt arguments, a which-key panel under a held prefix,
   [nyxt](https://nyxt-browser.com/)-style element hints (`hint`, `hint-new-tab`),
   the page's outline (`jump-heading`), `C-x 8` character and emoji pickers, and
   `describe-` commands, `describe-bindings` among them, that answer from the
   live browser.
-- **Hack it live**: modes are Guile files (adblock, reader, small-web,
-  user-css, blocklist, dark, force-https, zoom); the core reloads from source
-  without the window disappearing, and `M-x reload-config` applies an edit to
-  `config.scm` at once.
+- **Hack it live**: modes are Guile files and the extension system -- adblock,
+  reader, small-web, user-css, blocklist, dark, force-HTTPS and zoom ship, and
+  [the extensions chapter](docs/extensions.md) tells the whole story.  The core
+  reloads from source without the window disappearing, and `M-x reload-config`
+  applies an edit to `config.scm` at once.
 - **Block ads**: the `adblock` mode compiles standard filter lists (Adblock
   Plus/EasyList, hosts files, bare hostnames) in the core into host-pattern
   blocks and a generic element-hiding sheet, with a report of the rule classes
@@ -194,6 +197,7 @@ macOS and Windows are planned ports (ADR-096), the Emacs client has its first sl
 |Document                                   |Answers                                                                 |
 |-------------------------------------------|------------------------------------------------------------------------|
 |[the manual](docs/manual.md)               |install, run, configure, keys, modes, troubleshoot                      |
+|[extensions](docs/extensions.md)           |why modes are the extension system, adblock, writing and loading one    |
 |[the design](docs/design.md)               |what we are building, for whom, non-goals and success criteria          |
 |[the architecture](docs/architecture.md)   |invariants, planes, processes, display, chrome, tiers, capabilities     |
 |[the core](docs/core.md)                   |the Guile core: object model, event loop, config, trees, tabs, REPL     |

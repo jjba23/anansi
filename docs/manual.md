@@ -657,7 +657,12 @@ reader reads, and the echo area wraps instead of widening.
 
 With no URL to open, the window starts on the browser's own start page, which
 the core renders from SXML into a data URL, so the first thing you see names the
-keys rather than showing an empty pane.
+keys rather than showing an empty pane.  The page is friendly to shape: the
+`start-page-heading`, `start-page-message`, `start-page-links` and
+`start-page-show-keys` rows set its heading, lede, clickable quick links and
+whether the keyboard list shows, and a reload picks them up for the next new
+tab.  The strip's + button and CUA's `C-t` also open a fresh tab on that page
+(`new-tab`).
 
 Close the window or type `C-x C-c` in it, and the session ends the way every
 session ends: the host closes the socket, the core stops through its `closed`
@@ -722,8 +727,10 @@ and `L` run.
 
 A click on a tab in the strip switches to that tab and a middle click closes it;
 every tab also carries a close mark (`×`, a `Button` named for the tab it
-closes) beside its title, so closing a tab is one click a person can see -- the
-tab strip is a mouse target as well as `C-x t`.
+closes) beside its title, and a `+` button at the end of the strip (a `Button`
+named `New tab`) opens a fresh tab on the start page, so opening and closing a
+tab are one click a person can see -- the tab strip is a mouse target as well
+as `C-x t`.
 
 The keyboard is the core's too: the window sends every key to the host, and the
 host routes it through the compiled keymap the core pushed, so `g` and `F5` run
@@ -747,6 +754,7 @@ A title the page changes while you type shows up in the mode line at once.
 | `C-x 4 b` | `—` | `switch-buffer-here` | point the focused pane at an existing buffer, leaving other panes alone |
 | `C-x 4 f` | `—` | `open-url-new-buffer` | open a URL in a new independent buffer in the focused pane |
 | `C-x 4 n` | `—` | `new-buffer` | give the focused pane a fresh buffer on the start page |
+| `—` | `C-t` | `new-tab` | open a fresh tab on the configured start page |
 | `C-x C-s` | `—` | `save-page` | save the focused page as a PDF or a BMP screenshot |
 | `C-x 8 RET` | `—` | `insert-char` | insert a Unicode character by name or code point into the focused field |
 | `C-x 8 e` | `—` | `insert-emoji` | insert an emoji into the focused field |
@@ -1233,7 +1241,9 @@ and optional `enable` and `disable` procedures.
 
 Eight modes ship -- adblock, blocklist, dark, force-HTTPS, reader, small web,
 user CSS and zoom -- and each is a file under `core/anansi/modes/`.  This
-section is what a mode file uses and what `M-x describe-mode` shows.
+section is what a mode file uses and what `M-x describe-mode` shows; for the
+whole extensions story, from adblock to writing and loading your own mode, read
+[the extensions chapter](extensions.md).
 
 ```scheme
 (define keys (make-keymap 'blocklist))
@@ -2019,24 +2029,27 @@ pages and scroll positions, and the tab you enter puts its own back.
 
 | Key | Command | What it does |
 | --- | --- | --- |
-| `C-x t 2` | `tab-new` | open a URL in a new tab (argument prompt not wired yet) |
+| `C-x t 2` | `tab-new` | open a URL in a new tab |
+| `—` | `new-tab` | open a fresh tab on the configured start page (CUA's `C-t`, or the strip's + button) |
 | `C-x t 0` | `tab-close` | close the active tab |
 | `C-x t o` | `tab-next` | make the next tab active, wrapping |
 | `C-x t O` | `tab-previous` | make the previous tab active, wrapping |
-| `C-x t m` | `tab-move` | move the active tab (argument prompt not wired yet) |
+| `C-x t m` | `tab-move` | move the active tab by an offset |
 | `C-x t p` | `tab-pin` | pin or unpin the active tab |
 | `C-x t U` | `tab-unload` | release the active tab's views, keeping its page |
 | `C-x t u` | `tab-reopen` | reopen the tab closed most recently, under the tab it hung from |
 
-Every one of them appears in `M-x` with its docstring.  `tab-new` and `tab-move`
-take an argument; `M-x` lists them but marks them unavailable and refuses them
-by name, and their key bindings cannot supply the argument either, so those two
-are not yet a keyboard path.
+Every one of them appears in `M-x` with its docstring.  `new-tab`, `tab-close`,
+`tab-next`, `tab-previous`, `tab-pin`, `tab-unload` and `tab-reopen` take no
+argument and work from a key or `M-x`.  `tab-new` and `tab-move` take an
+argument: give it on the `M-x` line (`M-x tab-new example.org`,
+`M-x tab-move -1`), or pass the URL or offset directly from Scheme.  A key
+binding alone supplies no argument, so `C-x t 2` and `C-x t m` refuse by name;
+use `M-x` for those two.  A pinned root stays at the front of the strip; it
+does not move to a group, because groups do not exist yet.
 
-A Scheme caller passes the URL or the offset directly.  `tab-close`, `tab-next`,
-`tab-previous`, `tab-pin` and `tab-unload` take no argument and work from the
-keyboard now.  A pinned root stays at the front of the strip; it does not move
-to a group, because groups do not exist yet.
+The strip's `+` button and CUA's `C-t` send `new-tab`, which opens a fresh tab
+whose first buffer is the configured start page.
 
 A page that asks for a tab (`target`_blank=, a popup) gets one according to
 `open-new-tab-policy`: `child`, the default, makes the asking tab the parent;
@@ -2207,6 +2220,10 @@ never hang on a config.  docs/security.md records what the sandbox still is not
 | `strip-width` | integer 10-60 | `20` | the vertical strip's width |
 | `strip-title-max-chars` | integer 8-200 | `32` | the most characters a tab title asks for before it is ellipsized |
 | `strip-close-glyph` | a string | `×` | the glyph the tab close mark draws; empty draws no mark |
+| `start-page-heading` | a string | `anansi` | the heading the start page shows; empty falls back to `anansi` |
+| `start-page-message` | a string | `A keyboard-driven browser whose policy is Guile Scheme.` | the sentence under the start page heading; empty hides it |
+| `start-page-links` | a list of `Label = URL` entries | `()` | clickable quick links on the start page; only http and https links are kept |
+| `start-page-show-keys` | `#t` or `#f` | `#t` | whether the start page lists the keyboard shortcuts |
 | `theme` | `light`, `dark`, `system` | `system` | the chrome theme |
 | `interface` | `browser`, `emacs` | `browser` | the chrome's arrangement |
 | `context-menu` | `traditional`, `emacs` | `traditional` | the right click menu: a pointer menu that follows the mouse, or the Emacs + Vertico bottom prompt |
@@ -2253,6 +2270,12 @@ ellipsizes, and `strip-close-glyph` is the character the close mark draws; both
 ride on `chrome.layout` to the window (ADR-098), so a mode or a theme names
 them.
 
+The four `start-page-*` rows are read whenever the start page is built: at
+start-up, for `new-tab` and `C-x 4 n`, and after `M-x reload-config`.  A link
+entry is one string `"Label = URL"`; an entry without `=` or with a scheme
+other than `http`/`https` is skipped, and `start-page-show-keys #f` hides the
+keyboard table.
+
 `interface` chooses the chrome's arrangement: `browser` keeps the tab strip
 above the page, while `emacs` hides the strip unless the file names a
 `strip-position` row itself and draws the mode line inverse like an Emacs status
@@ -2286,7 +2309,8 @@ that row; `--check-config` is how a script makes a finding fatal.
 A running browser reads its file again when the file changes.  The core looks at
 the file every half second, waits until a save has settled, and then applies it;
 `M-x reload-config` asks for the same reload by hand.  A reload changes policy
-only: the key scheme, the idle policy and the new-tab policy.
+and settings only: the key scheme, the idle policy, the new-tab policy and the
+start-page rows among them.  A new or refreshed tab shows the updated start page.
 
 Buffers, tabs, the visit tree, scroll positions and an open prompt stay exactly
 as they were, so a key scheme can be tried without losing the page you were
@@ -2453,7 +2477,8 @@ tree a screen reader can walk.  The chrome names what it draws (M7-03):
 - the tab strip is a tab list named `Tabs`; each tab is a `Tab` named with its
   title and described with its facts (`active`, `pinned`, `unloaded`,
   `crashed`), reporting `Selected` for the active tab, `Expanded` for a tab with
-  children in the strip, and its position in the strip;
+  children in the strip, and its position in the strip; its `+` button is a
+  `Button` named `New tab`;
 - the mode line is a `Status` region named with its spans' text;
 - the echo area is a `Status` region, or an `Alert` for an error;
 - the prompt is a named group holding a list named `Prompt rows`; each row is a
@@ -2461,9 +2486,10 @@ tree a screen reader can walk.  The chrome names what it draws (M7-03):
   reporting `Selected` for the row the prompt has selected and its position.
 
 Switch tabs from the keyboard with `C-x t o` (`tab-next`) and `C-x t O`
-(`tab-previous`), and collapse a tab with `C-x t U` (`tab-unload`), which
-releases its engine surface and keeps its row; `C-x t p` pins it.  No mouse is
-needed for any of them.
+(`tab-previous`), open one with `C-t` in CUA (`new-tab`), and collapse a tab
+with `C-x t U` (`tab-unload`), which releases its engine surface and keeps its
+row; `C-x t p` pins it.  The strip's tabs, close marks and `+` button are mouse
+targets too, so no mouse is needed for any of them.
 
 The **page's** own accessibility tree is the engine's, not the core's, and both
 engines export it since `v1.1.8`: `M-x accessibility-tree` reports the engine's

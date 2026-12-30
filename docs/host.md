@@ -254,7 +254,11 @@ executes policy) the policy bundle -- is [the port contract](port-contract.md).
   A click on a tab is the host's: the window's tab labels hit-test it and the
   host sends `tab.click` with the core's tab id and `activate` (a primary click)
   or `close` (a middle click), so the mouse uses the tab switch and close paths
-  the keyboard commands do.
+  the keyboard commands do.  The strip's `+` button hits its own `new-tab` line:
+  the window sends that line, `WindowInput::NewTab` makes the host send the
+  existing `command` event with `command` `new-tab` and `sequence`
+  `new-tab-button`, and the core runs its zero-argument `new-tab` toward the
+  configured start page (ADR-104).
 
   The mouse's back and forward buttons are the visit tree's `back` and
   `forward`: the host consumes both halves and sends the same `command` event a

@@ -480,6 +480,7 @@
                forward
                visit-tree
                tab-new
+               new-tab
                tab-close
                tab-next
                tab-previous
@@ -779,7 +780,7 @@
 ;;          the command and nothing else.
 
 (define %version
-  "1.1.34")
+  "1.1.35")
 
 (define (anansi-version)
   "Return the version of this checkout as a string.

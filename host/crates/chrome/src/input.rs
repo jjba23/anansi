@@ -76,6 +76,13 @@ pub(crate) const PROMPT_HOVER_PREFIX: &str = "prompt.hover ";
 /// core's tab switch and close paths.
 pub(crate) const TAB_PREFIX: &str = "tab ";
 
+/// The whole line the tab strip's + button writes.
+///
+/// It carries no id and no coordinates: the button hit-tests itself and asks for a
+/// new tab, and the host sends the core the same `new-tab` command the keyboard
+/// uses.  The word is separate from `tab ` so the two tab lines stay readable.
+pub(crate) const NEW_TAB_LINE: &str = "new-tab";
+
 /// The prefix that makes a line the display the window is on.
 ///
 /// The window is the only process that knows its surface's scale and the display's
@@ -151,6 +158,11 @@ impl Outbox {
         let _ = self.line(&format!(
             "{TAB_PREFIX}{{\"tab\":{id},\"action\":\"{action}\"}}"
         ));
+    }
+
+    /// Write the click on the tab strip's + button, as the word the host reads.
+    pub(crate) fn new_tab(&self) {
+        let _ = self.line(NEW_TAB_LINE);
     }
 
     /// Write one input event, as the line the host reads (ADR-045).

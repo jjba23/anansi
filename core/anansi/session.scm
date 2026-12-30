@@ -415,6 +415,7 @@
             forward
             visit-tree
             tab-new
+            new-tab
             tab-close
             tab-next
             tab-previous
@@ -1107,7 +1108,7 @@ is reachable through `session-workspace' and the policy through
                                  ;; closed: the label alphabet and the reopen
                                  ;; stack both start empty.
                                  #f '())))
-    (set-buffer-page! buffer 'start (start-page-url))
+    (set-buffer-page! buffer 'start (session-start-page-url session))
     (register-built-in-commands! session)
     ;; A program installs the modes it ships here (M3-08): the installer is
     ;; called with the session, so a mode file can define its mode, its commands
@@ -4728,6 +4729,10 @@ area; a page with no focused editable field refuses by name."
                     "Open URL in a new tab, as a child of the active tab by policy."
                     tab-new
                     #:interactive '(url))
+    (define-command registry 'new-tab '()
+                    "Open a new tab showing the start page."
+                    new-tab
+                    #:interactive '())
     (define-command registry 'tab-close '()
                     "Close the active tab, keeping a tab to show."
                     tab-close
@@ -8244,15 +8249,24 @@ that lost the race with a destroy -- and @code{#f} is the honest answer."
            (touch-buffer-tab! session buffer)
            (apply throw key arguments))))
 
+;; The start page as SESSION's current configuration renders it.  The rows are
+;; read on every call so a reload, a preset or a new tab sees the page the
+;; configuration describes now, and an unset session uses the key table's
+;; defaults through `session-preset-base'.
+(define (session-start-page-url session)
+  (let ((config (session-preset-base session)))
+    (start-page-url #:heading (config-value config 'start-page-heading)
+                    #:message (config-value config 'start-page-message)
+                    #:links (config-value config 'start-page-links)
+                    #:show-keys? (config-value config 'start-page-show-keys))))
+
 ;; Show the start document in BUFFER, shown in WINDOW, and return the buffer.
 ;; The start page is what a fresh buffer begins on and what `show-start-page'
-;; returns to, so both share this body: the document is encoded once (or reused
-;; when the buffer already holds it), the pane's view is created or reused, and
-;; the navigation, visit and strip follow.
+;; returns to, so both share this body: the document is encoded from the current
+;; configuration, the pane's view is created or reused, and the navigation,
+;; visit and strip follow.
 (define (show-start-page-in! session procedure window buffer)
-  (let ((page-url (or (and (eq? (buffer-page buffer) 'start)
-                        (buffer-page-url buffer))
-                    (start-page-url))))
+  (let ((page-url (session-start-page-url session)))
     (set-window-buffer! window buffer)
     (set-buffer-url! buffer (start-page-address))
     (set-buffer-title! buffer #f)
@@ -8657,7 +8671,7 @@ the buffer is returned as @code{open-url} and @code{reload} return theirs."
 (define (recover-buffer! session buffer)
   (let* ((url (buffer-url buffer))
          (start? (equal? url (start-page-address)))
-         (page-url (if start? (start-page-url) url)))
+         (page-url (if start? (session-start-page-url session) url)))
     (retry-internal-page! session buffer (and start? 'start) page-url)))
 
 ;; ====== Walking the visit tree (M1-08) ======
@@ -8670,7 +8684,7 @@ the buffer is returned as @code{open-url} and @code{reload} return theirs."
 (define (navigate-to-visit! session buffer node command)
   (let* ((url (history-node-url node))
          (start? (equal? url (start-page-address)))
-         (page-url (if start? (start-page-url) url))
+         (page-url (if start? (session-start-page-url session) url))
          (previous-url (buffer-url buffer))
          (previous-title (buffer-title buffer))
          (previous-page (buffer-page buffer))
@@ -10245,6 +10259,8 @@ policy answers @code{'()} and reads nothing."
                   parent)))
     (require-send session 'command-error command %view-show)
     (let* ((workspace (%session-workspace session))
+           (start? (equal? url (start-page-address)))
+           (page-url (if start? (session-start-page-url session) url))
            (buffer (new-buffer! session))
            (frame (make-frame #:window (make-window #:buffer buffer)))
            (window (frame-focus frame))
@@ -10261,10 +10277,10 @@ policy answers @code{'()} and reads nothing."
                  ;; active yet, or will stay in the background, must not paint over
                  ;; the page the person is reading.  The switch below is what shows
                  ;; it, and a background tab is shown only when it is activated.
-                 (set-buffer-page! buffer #f #f)
-                 (navigate-buffer! session buffer url)
+                 (set-buffer-page! buffer (and start? 'start) (and start? page-url))
                  (set-buffer-url! buffer url)
                  (set-buffer-title! buffer #f)
+                 (navigate-buffer! session buffer page-url)
                  (note-visit! session buffer url)
                  (workspace-touch! workspace)
                  ;; A background tab has not been activated, but it is new and
@@ -10301,6 +10317,17 @@ the new tab a child of the active one, @code{sibling} puts it beside it, and
 and the tab it left keeps its split tree, its views and their scroll anchors,
 which is what a tab switch must never destroy.  The tab is returned."
   (open-new-tab! session (workspace-active-tab (%session-workspace session)) url))
+
+(define (new-tab session)
+  "Open a new tab showing the start page, as a child of the active tab by policy.
+
+This is the @code{new-tab} command behind the tab strip's + button and CUA's
+@code{C-t}: the new tab is a fresh buffer on the configured start page, it
+follows the same @code{open-new-tab-policy} parent rule as @code{tab-new}, and
+it becomes the active tab.  The tab is returned."
+  (open-new-tab! session (workspace-active-tab (%session-workspace session))
+                 (start-page-address)
+                 #:command 'new-tab))
 
 ;; Destroy the views of a tab whose close or unload has already committed, then
 ;; publish the strip.  Cleanup is not rolled back: every view is destroyed even

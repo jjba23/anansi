@@ -588,7 +588,8 @@ same gesture the emacs scheme spells with its prefix, because a CUA user expects
 the zoom shortcut without a prefix; `M-LEFT' and `M-RIGHT' go back and forward in
 the visit tree, the chords a browser on this side of the fence already taught.
 The one prefix is `C-h`, for `C-h k`; every other chord is whole, so a CUA user
-never waits for a second chord except to ask what a key does.
+never waits for a second chord except to ask what a key does.  `C-t` opens a
+fresh new-tab page, the chord every browser on this side of the fence taught.
 
 The page search is bound the way a browser on this side of the fence binds a find
 bar (M2-04): `C-f' opens the prompt, `F3' moves to the next match and `S-F3' to
@@ -623,6 +624,7 @@ applications that spell a document jump with Control.  ADR-094 adds `M-l' for
     (define-key keymap "S-F3" 'find-previous)
     (define-key keymap "M-c" 'find-toggle-case)
     (define-key keymap "M-r" 'find-toggle-regex)
+    (define-key keymap "C-t" 'new-tab)
     (define-key keymap "C-q" 'quit)
     (define-key keymap "C-h k" 'describe-key)
     ;; The CUA spelling of the two chords a pointer user reaches for: `M-l`

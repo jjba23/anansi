@@ -224,6 +224,36 @@ config module is what interprets these values; a row only states them."
     #:default "×"
     #:documentation
     "The glyph the tab close mark draws; the empty string draws no mark.")
+   ;; The new-tab page's content (ADR-104): the heading and message a person reads,
+   ;; the quick links (each written "Label = URL" and kept only for an http or https
+   ;; address), and whether the keyboard cheat sheet is shown.  The core renders
+   ;; these into the SXML start page; an empty message hides the lede.
+   (make-key-spec
+    #:name 'start-page-heading
+    #:type 'string
+    #:default "anansi"
+    #:documentation
+    "The heading and title of the start page; empty falls back to anansi.")
+   (make-key-spec
+    #:name 'start-page-message
+    #:type 'string
+    #:default "A keyboard-driven browser whose policy is Guile Scheme."
+    #:documentation
+    "The sentence under the start page's heading; empty hides it.")
+   (make-key-spec
+    #:name 'start-page-links
+    #:type 'string-list
+    #:default '()
+    #:documentation
+    (string-append
+     "Quick links on the start page, each \"Label = URL\" with an http or https "
+     "address, such as (\"Manual = https://example.org/\")."))
+   (make-key-spec
+    #:name 'start-page-show-keys
+    #:type 'boolean
+    #:default #t
+    #:documentation
+    "Show the keyboard shortcut list on the start page: #t or #f.")
    (make-key-spec
     #:name 'theme
     #:type 'closed-set

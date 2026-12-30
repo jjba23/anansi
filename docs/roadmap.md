@@ -21,7 +21,7 @@ The [milestone list](https://github.com/jjba23/anansi/milestones) is the
 progress view.  A tracking issue opens with the goal, the task checklist and
 the exit criteria; each task issue holds its scope and its "done when".
 
-# The active plan (2026-12-30, v1.1.34)
+# The active plan (2026-12-30, v1.1.35)
 
 M9 is closed; the Linux 1.0 blockers in M6/M7/M8 are what stands between this
 tree and 1.0.0.
@@ -141,6 +141,19 @@ the frosted-glass surfaces; `protocol/fixtures/keys-emacs.json` and
 
 `maak reshot` re-recorded the demo film and doc clips with the solid prompt
 panel.
+
+## Settled in v1.1.35: a friendlier start page and a mouse new-tab button
+
+A new zero-argument `new-tab` command opens a fresh tab on the configured start
+page (ADR-104).  The GTK strip ends with a clickable `+` button (a `Button`
+named `New tab`) that sends the `new-tab` line to the host and reaches the core
+as the existing `command` event; CUA binds `C-t` to the same command.  Four
+config rows -- `start-page-heading`, `start-page-message`, `start-page-links`
+and `start-page-show-keys` -- shape the start page, with clickable quick links,
+a mouse hint and a `tab-new` face for the button; a reload reaches the next new
+tab.  `docs/extensions.md` tells the extension story: modes are the unit,
+eight ship, adblock is the worked example, and an example mode shows how to
+write and load one.
 
 ## Settled in v1.1.34: ad blocking from standard filter lists
 
@@ -634,6 +647,7 @@ control rather than a renderer; its first slice is `v1.1.9`'s).
 
 | Tag | What it is | Installable |
 | --- | --- | --- |
+| `1.1.35` | a friendlier, customizable start page and mouse-friendly new tab: the four `start-page-*` config rows shape the heading, message, clickable quick links and keyboard list (ADR-104); `new-tab` opens a fresh tab on it, CUA binds `C-t`, and the GTK strip's `+` button sends a `new-tab` line that becomes the existing `command` event; the `tab-new` face styles the button, `protocol/fixtures/policy.json` is regenerated, and `docs/extensions.md` tells the Lisp extension story with adblock as the worked example | yes |
 | `1.1.34` | ad blocking from standard filter lists: the `adblock` mode and core compiler turn Adblock Plus/EasyList, hosts-file and bare-hostname lists into engine-neutral `block` intercept rules and a generic CSS element-hiding sheet, with compile-time exception subtraction, a named skip report and a per-buffer file-stamp cache (ADR-103); `adblock-lists` and `adblock-allow` rows, `adblock-toggle` on `C-c A`, `adblock-prompt` on `C-c L`, and eight compiler names join `(anansi api)`; `docs/api.md` is regenerated and the film is unchanged because the demo config does not enable `adblock` | yes |
 | `1.1.33` | a UI scale and reports as buffers: the `ui-scale` row (50-300%) and `M-x set-ui-scale` scale every px length in the faces (ADR-071's update); `describe-face`, `list-faces`, `describe-bindings`, `describe-key`, `describe-mode` and `describe-policy` open `*Face*`, `*Faces*`, `*Bindings*`, `*Key*`, `*Mode*` and `*Policy*` instead of the echo area (ADR-051's update); `history-list` opens `*History*`; the film's typist waits for Alt+x's release and `maak reshot` re-recorded the film and clips with `ui-scale 125` | yes |
 | `1.1.32` | the chrome moves and carries depth: the face vocabulary gains `:transition` and the default tab, close mark and prompt row ease (ADR-071's update), `:backdrop-blur` renders `blur(...) saturate(1.4)`, the floating surfaces carry radii and shadows, the bottom prompt floats as an inset card, a horizontal strip's tabs keep their natural width beside their close marks with a pointer cursor, and the `hint-label` font is the shorthand GTK parses (ADR-094's update); `protocol/fixtures/policy.json`, the chrome goldens and `docs/api.md` are regenerated | yes |

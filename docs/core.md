@@ -351,6 +351,9 @@ by a page's `target`_blank=/popup request and by the `open-new-tab-policy`
 setting; pinning of roots; a horizontal strip composed as rows with one
 revision; and the six commands `tab-new`, `tab-close`, `tab-next`,
 `tab-previous`, `tab-move` and `tab-pin` under `C-x t` in the emacs scheme.
+The tree has since added `new-tab` (zero arguments, a fresh tab on the
+configured start page, bound to CUA's `C-t` and sent by the strip's + button),
+the four `start-page-*` config rows that shape that page, and `tab-reopen`.
 
 A switch hides the tab being left with `view.hide` and shows and focuses the new
 tab's views, so a hidden tab keeps its layout, its views and their scroll.

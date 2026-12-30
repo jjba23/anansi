@@ -684,13 +684,16 @@
 (define* (conversation-session conversation
                                #:key (idle-seconds 1800)
                                (open-new-tab-policy 'child)
-                               (split-buffer 'same))
+                               (split-buffer 'same)
+                               (config #f) (config-file #f))
   (make-session #:request (conversation-request conversation)
                 #:close (lambda () #t)
                 #:send (conversation-send conversation)
                 #:idle-seconds idle-seconds
                 #:open-new-tab-policy open-new-tab-policy
-                #:split-buffer split-buffer))
+                #:split-buffer split-buffer
+                #:config config
+                #:config-file config-file))
 
 ;; A session over the same scripted host, but one request is refused with a
 ;; `capability-missing' the way a real host refuses a capability.  The transport
@@ -1275,8 +1278,9 @@
                               certificate-exceptions certificate-exception-add
                               certificate-exception-remove
                               password-fill password-save password-list
-                              tab-new tab-close tab-next tab-previous tab-move tab-pin
-                              tab-unload tab-reopen zoom scroll-page-down scroll-page-up
+                              tab-new new-tab tab-close tab-next tab-previous tab-move
+                              tab-pin tab-unload tab-reopen zoom
+                              scroll-page-down scroll-page-up
                               scroll-to-top scroll-to-end
                               find-in-page find-in-page-backward find-next find-previous
                               find-toggle-case find-toggle-regex
@@ -3054,6 +3058,68 @@
           (assert-equal #:expect (+ requests 2)
             #:got (length (conversation-requests conversation))
             #:name "one create and one navigate bought the tab"))))
+
+    (test "new-tab opens a tab on the configured start page, and a reload updates it"
+      (call-with-config-file
+       (string-append "(anansi! 'start-page-heading \"Home\")\n"
+                      "(anansi! 'start-page-message \"Welcome\")\n"
+                      "(anansi! 'start-page-links\n"
+                      "           '(\"Docs = https://example.org/\"))\n"
+                      "(anansi! 'start-page-show-keys #f)\n")
+       (lambda (path)
+         (let* ((conversation (make-conversation))
+                (session (conversation-session
+                          conversation
+                          #:config (load-config-file path)
+                          #:config-file path))
+                (workspace (session-workspace session)))
+           (session-dispatch session 'open-url (list "https://a.example/"))
+           (forget-sent! conversation)
+           (let* ((tab (session-dispatch session 'new-tab '()))
+                  (buffer (tab-buffer tab))
+                  (params (cdr (last (conversation-requests conversation))))
+                  (url (assoc-ref (assoc-ref params "arguments") "url")))
+             (assert-equal #:expect 2
+               #:got (workspace-tab-count workspace)
+               #:name "new-tab adds a tab")
+             (assert-equal #:expect 1
+               #:got (tab-parent tab)
+               #:name "under the active tab by policy")
+             (assert-equal #:expect (tab-id tab)
+               #:got (tab-id (workspace-active-tab workspace))
+               #:name "and makes it active")
+             (assert-equal #:expect "anansi:start"
+               #:got (buffer-url buffer)
+               #:name "the buffer has the readable start address")
+             (assert-equal #:expect 'start
+               #:got (buffer-page buffer)
+               #:name "and is marked as an internal start page")
+             (assert-true (and (string-contains url "Home") #t)
+               #:name "the navigation carries the configured heading")
+             (assert-true (and (string-contains url "example.org") #t)
+               #:name "and the configured quick link")
+             (assert-equal #:expect "anansi:start"
+               #:got (assoc-ref (assoc-ref params "arguments") "display")
+               #:name "while the chrome is told the readable address")
+             (write-text path "(anansi! 'start-page-heading \"Reloaded\")\n")
+             (assert-true (session-reload-config! session)
+               #:name "a reload applies the edited start page")
+             (let* ((next (session-dispatch session 'new-tab '()))
+                    (next-params
+                     (cdr (last (conversation-requests conversation))))
+                    (next-url (assoc-ref (assoc-ref next-params "arguments")
+                                         "url")))
+               (assert-equal #:expect 3
+                 #:got (workspace-tab-count workspace)
+                 #:name "another new-tab opens")
+               (assert-true (and (string-contains next-url "Reloaded") #t)
+                 #:name "with the new heading")
+               (assert-equal #:expect #f
+                 #:got (string-contains next-url "Home")
+                 #:name "and not the old one")
+               (assert-equal #:expect "anansi:start"
+                 #:got (buffer-url (tab-buffer next))
+                 #:name "still as a start-page buffer")))))))
 
     (test "the strip reaches the host only when a row changes"
       (let* ((conversation (make-conversation))

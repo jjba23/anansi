@@ -39,6 +39,11 @@ members = ["host/crates/*"]
 # with the chrome a quarter larger (the film's typist now waits for Alt+x's
 # release before typing).
 #
+# 1.1.35 adds a friendlier, customizable start page (four start-page-* config
+# rows), a clickable + button in the tab strip, the zero-argument new-tab
+# command on CUA C-t, the tab-new face, and docs/extensions.md telling the Lisp
+# extension story (ADR-104).
+#
 # 1.1.34 adds ad blocking from standard filter lists: the adblock mode and the
 # core filter-list compiler (ADR-103), the adblock-lists and adblock-allow
 # config rows, the adblock-toggle and adblock-prompt commands, and the
@@ -445,7 +450,7 @@ members = ["host/crates/*"]
 # view has its own request context and proxy, and block, upgrade and redirect
 # rules are applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-version = "1.1.34"
+version = "1.1.35"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

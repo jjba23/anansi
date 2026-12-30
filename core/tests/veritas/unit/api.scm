@@ -126,7 +126,7 @@ the set, not the walk."
     consult-search insert-char insert-emoji context-menu
     hint hint-new-tab jump-heading describe-bindings
     reload stop restart back
-    forward visit-tree tab-new tab-close tab-next tab-previous tab-move tab-pin
+    forward visit-tree tab-new new-tab tab-close tab-next tab-previous tab-move tab-pin
     tab-unload tab-reopen zoom scroll-page-down scroll-page-up scroll-to-top scroll-to-end
     switch-engine
     quit-session show-start-page

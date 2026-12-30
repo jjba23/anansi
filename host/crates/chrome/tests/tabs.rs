@@ -20,8 +20,10 @@
 //! same named skip, because the machine has no usable screen.  GTK failing on
 //! the private Xvfb itself is a failure: a display was supplied.
 
+use std::cell::Cell;
 use std::env;
 use std::process::{Command, ExitCode, Stdio};
+use std::rc::Rc;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -211,6 +213,13 @@ fn run() -> Result<(), Failure> {
     // call `window.rs::build` makes, with only the page widget supplied here.
     let (mut bar, window) =
         NativeChrome::page_window(&page).map_err(|error| Failure::Toolkit(error.to_string()))?;
+    let new_tab_clicked = Rc::new(Cell::new(false));
+    let clicked = Rc::clone(&new_tab_clicked);
+    bar.connect_tab_click(move |choice| {
+        if matches!(choice, anansi_chrome::native::TabChoice::New) {
+            clicked.set(true);
+        }
+    });
     window.set_default_size(1280, 1080);
     window.present();
     let (body, strip_box) = window_parts(&window)?;
@@ -290,6 +299,31 @@ fn run() -> Result<(), Failure> {
                 "a tab row's close mark is not visible for a live row".to_owned(),
             ));
         }
+    }
+    // The + button is the last child of the strip: a visible pointer target a
+    // person clicks to open a new tab, after every row it adds to.
+    let new_tab = find_class(strip_box.upcast_ref(), "anansi-tab-new")
+        .ok_or_else(|| "the strip has no + button for a new tab".to_owned())?;
+    if !new_tab.is_visible() {
+        return Err(Failure::Check(
+            "the strip's + button is not visible".to_owned(),
+        ));
+    }
+    if strip_box.last_child().as_ref() != Some(&new_tab) {
+        return Err(Failure::Check(
+            "the strip's + button is not the last child of the strip".to_owned(),
+        ));
+    }
+    let controllers = new_tab.observe_controllers();
+    let gesture = (0..controllers.n_items())
+        .filter_map(|index| controllers.item(index))
+        .find_map(|item| item.downcast::<gtk::GestureClick>().ok())
+        .ok_or_else(|| "the strip's + button has no click gesture".to_owned())?;
+    gesture.emit_by_name::<()>("released", &[&1i32, &0.0f64, &0.0f64]);
+    if !new_tab_clicked.get() {
+        return Err(Failure::Check(
+            "a click on the strip's + button did not send TabChoice::New".to_owned(),
+        ));
     }
     for label in &labels {
         let marked = has_active_marker(label.text().as_str());
@@ -555,6 +589,9 @@ fn tab_labels(tabs: &gtk::Box) -> Result<Vec<gtk::Label>, String> {
     let mut child = tabs.first_child();
     while let Some(widget) = child {
         child = widget.next_sibling();
+        if widget.has_css_class("anansi-tab-new") {
+            continue;
+        }
         let row = widget
             .downcast::<gtk::Box>()
             .map_err(|_| "the strip contains a widget that is not a row box".to_owned())?;
@@ -578,6 +615,9 @@ fn tab_closes(tabs: &gtk::Box) -> Result<Vec<gtk::Label>, String> {
     let mut child = tabs.first_child();
     while let Some(widget) = child {
         child = widget.next_sibling();
+        if widget.has_css_class("anansi-tab-new") {
+            continue;
+        }
         let row = widget
             .downcast::<gtk::Box>()
             .map_err(|_| "the strip contains a widget that is not a row box".to_owned())?;

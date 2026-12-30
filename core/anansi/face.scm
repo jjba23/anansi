@@ -949,4 +949,15 @@ red in both themes."
            #:dark '((:foreground . "#999999") (:padding . "0 4px")
                     (:transition . "color 120ms ease")
                     (:hover (:foreground . "#b00020"))))
+  (defface registry 'tab-new
+           "The new-tab button at the end of the tab strip."
+           #:class "anansi-tab-new"
+           #:light '((:foreground . "#444444") (:padding . "2px 8px")
+                     (:weight . bold) (:border-radius . "6px")
+                     (:transition . "background-color 140ms ease, color 140ms ease")
+                     (:hover (:background . "rgba(128, 128, 128, 0.18)")))
+           #:dark '((:foreground . "#bbbbbb") (:padding . "2px 8px")
+                    (:weight . bold) (:border-radius . "6px")
+                    (:transition . "background-color 140ms ease, color 140ms ease")
+                    (:hover (:background . "rgba(128, 128, 128, 0.18)"))))
   registry)

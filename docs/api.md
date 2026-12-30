@@ -2481,6 +2481,15 @@ and points the focused window at it; any other pane or tab keeps the buffer it
 was showing.  It is the explicit half of `split-buffer`'s `independent` split: a
 pane gets a page of its own without navigating away from the one it had.
 
+## `new-tab`
+
+Open a new tab showing the start page, as a child of the active tab by policy.
+
+This is the `new-tab` command behind the tab strip's + button and CUA's
+`C-t`: the new tab is a fresh buffer on the configured start page, it
+follows the same `open-new-tab-policy` parent rule as `tab-new`, and
+it becomes the active tab.  The tab is returned.
+
 ## `open-location`
 
 Open URL or search text in the focused window.

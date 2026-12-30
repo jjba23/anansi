@@ -1,3 +1,16 @@
+anansi (1.1.35-1) unstable; urgency=medium
+
+  * A friendlier, customizable start page: start-page-heading, start-page-message,
+    start-page-links and start-page-show-keys rows shape the start page,
+    with clickable quick links, a mouse hint and a tab-new face (ADR-104).
+  * A clickable + button in the tab strip, the zero-argument new-tab command on
+    CUA C-t, and a start-page special case in open-new-tab!.
+  * docs/extensions.md tells the Lisp extension story: modes are the extension
+    system, eight ship, adblock is the worked example, and an example mode
+    shows how to write and load one.
+
+ -- Josep Bigorra <jjbigorra@gmail.com>  Wed, 30 Dec 2026 12:00:00 +0100
+
 anansi (1.1.34-1) unstable; urgency=medium
 
   * Ad blocking from standard filter lists: the adblock mode and core

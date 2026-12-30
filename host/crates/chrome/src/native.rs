@@ -142,6 +142,12 @@ const TAB_CRASHED: &str = "anansi-tab-crashed";
 /// same would be telling a person the two are one thing.
 const TAB_CLOSE: &str = "anansi-tab-close";
 
+/// The CSS class the new-tab button carries at the end of the strip.
+///
+/// It is a button rather than a tab: it opens a new tab and never selects one, and
+/// a stylesheet that styled it as a tab would say it is one of the rows it adds.
+const TAB_NEW: &str = "anansi-tab-new";
+
 /// What the close mark says when the core's layout has not named one.
 ///
 /// A multiplication sign and not a letter: it is the mark every tab strip on the
@@ -562,6 +568,8 @@ pub enum TabChoice {
     Activate(u64),
     /// A middle click: close this tab.
     Close(u64),
+    /// A primary click on the + button: open a new tab on the start page.
+    New,
 }
 
 /// The callback a tab label's gesture runs, shared with labels built later.
@@ -604,6 +612,9 @@ pub struct NativeChrome {
     host_window: Option<gtk::Window>,
     column: gtk::Box,
     tabs: gtk::Box,
+    /// The + button at the end of the strip: a pointer target that asks the core
+    /// for a fresh tab.  It lives in the strip so it moves with a vertical strip.
+    new_tab: gtk::Label,
     prompt: gtk::Box,
     which_key: gtk::Label,
     prompt_title: gtk::Label,
@@ -766,6 +777,25 @@ impl NativeChrome {
         }
         let prompt_click: PromptClick = Rc::new(RefCell::new(None));
         let tab_click: TabClick = Rc::new(RefCell::new(None));
+        // The new-tab button: a button a person clicks, with the same pointer
+        // cursor and accessible name a tab's close mark has.  Its gesture runs
+        // the shared tab-click cell so a bar without a callback ignores it.
+        let new_tab = gtk::Label::new(Some("+"));
+        new_tab.set_xalign(0.5);
+        new_tab.add_css_class(TAB_NEW);
+        new_tab.set_cursor_from_name(Some("pointer"));
+        new_tab.set_tooltip_text(Some("New tab"));
+        new_tab.set_accessible_role(gtk::AccessibleRole::Button);
+        new_tab.update_property(&[gtk::accessible::Property::Label("New tab")]);
+        let new_tab_click = Rc::clone(&tab_click);
+        let new_tab_gesture = gtk::GestureClick::new();
+        new_tab_gesture.set_button(gtk::gdk::BUTTON_PRIMARY);
+        new_tab_gesture.connect_released(move |_gesture, _presses, _x, _y| {
+            if let Some(callback) = new_tab_click.borrow().as_ref() {
+                callback(TabChoice::New);
+            }
+        });
+        new_tab.add_controller(new_tab_gesture);
         connect_outside_click(&tabs, &prompt_click);
         connect_outside_click(&prompt_title, &prompt_click);
         connect_outside_click(&prompt_input, &prompt_click);
@@ -810,6 +840,7 @@ impl NativeChrome {
             host_window: None,
             column,
             tabs,
+            new_tab,
             prompt,
             which_key,
             prompt_title,
@@ -1045,6 +1076,7 @@ impl NativeChrome {
         } else {
             close_glyph
         };
+        let mut added_row = false;
         for (index, row) in strip.rows().iter().enumerate() {
             let existing = self.tab_labels.get(index).cloned();
             let widget = match existing {
@@ -1124,6 +1156,7 @@ impl NativeChrome {
                     row_box.append(&label);
                     row_box.append(&close);
                     self.tabs.append(&row_box);
+                    added_row = true;
                     let widget = TabWidget {
                         row: row_box,
                         label,
@@ -1183,6 +1216,14 @@ impl NativeChrome {
             widget.row.set_visible(false);
             widget.label.set_visible(false);
             widget.close.set_visible(false);
+        }
+        // The + button is always the last strip child, after every tab row.  It
+        // is appended once and moved only when a new row was just added.
+        if added_row || self.new_tab.parent().is_none() {
+            if self.new_tab.parent().is_some() {
+                self.tabs.remove(&self.new_tab);
+            }
+            self.tabs.append(&self.new_tab);
         }
     }
 

@@ -335,10 +335,10 @@ never saw it and the page quietly fell back to the current tree."
                  ,(feature-card 'code
                                 "Hack it while it runs"
                                 (string-append
-                                 "Modes are Guile files — adblock, reader, small-web, "
-                                 "user-css, blocklist, dark, force-https, zoom — "
-                                 "and the core reloads from source without the "
-                                 "window disappearing."))
+                                 "Modes are the extension system — Guile files for "
+                                 "adblock, reader, small-web, user-css, blocklist, "
+                                 "dark, force-HTTPS and zoom — and the core reloads "
+                                 "from source without the window disappearing."))
                  ,(feature-card 'app-window
                                 "A real window"
                                 (string-append

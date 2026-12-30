@@ -215,9 +215,14 @@ fn check_accessibility(chrome: &NativeChrome) -> Option<String> {
     // sentence a reader hears, and the glyph it draws is `×`, so the name is what
     // this checks: GTK's own helper compares a property value and hands back the
     // difference, which is the same shape the state check above uses.
-    let close_buttons: Vec<&gtk::Widget> = widgets
+    let buttons: Vec<&gtk::Widget> = widgets
         .iter()
         .filter(|widget| has_role(widget, gtk::AccessibleRole::Button))
+        .collect();
+    let close_buttons: Vec<&gtk::Widget> = buttons
+        .iter()
+        .copied()
+        .filter(|button| label_text(button).starts_with('\u{00D7}'))
         .collect();
     if close_buttons.len() != tabs.len() {
         return Some(format!(
@@ -227,12 +232,6 @@ fn check_accessibility(chrome: &NativeChrome) -> Option<String> {
         ));
     }
     for button in &close_buttons {
-        if !label_text(button).starts_with('\u{00D7}') {
-            return Some(format!(
-                "a tab's close button draws {:?}, not the close mark",
-                label_text(button)
-            ));
-        }
         let named = ["Close Docs", "Close Sub"]
             .iter()
             .any(|name| has_property_value(button, name));
@@ -242,6 +241,20 @@ fn check_accessibility(chrome: &NativeChrome) -> Option<String> {
                 accessible_label(button)
             ));
         }
+    }
+    // The new-tab button at the end of the strip: a `+` a pointer can click,
+    // named for a reader separately from the close marks.
+    let new_tab_buttons: Vec<&gtk::Widget> = buttons
+        .iter()
+        .copied()
+        .filter(|button| has_property_value(button, "New tab"))
+        .collect();
+    if new_tab_buttons.len() != 1 || label_text(new_tab_buttons[0]) != "+" {
+        return Some(format!(
+            "expected one new-tab button named New tab drawing +, found {} ({:?})",
+            new_tab_buttons.len(),
+            new_tab_buttons.first().map(|button| label_text(button))
+        ));
     }
 
     // The mode line: a status region with an accessible label.

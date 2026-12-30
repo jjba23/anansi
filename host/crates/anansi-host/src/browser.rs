@@ -2102,14 +2102,16 @@ impl Browser {
     }
 
     /// Send the command a routed key named, when there is a serving loop to send it to.
-    fn send_command(&self, sequence: &str, command: &str) {
-        let Some(commands) = self.commands.as_ref() else {
-            return;
-        };
-        let _ = commands.send(Outgoing::new(
-            EventName::Command,
-            json!({ "command": command, "sequence": sequence }),
-        ));
+    /// Answers whether a serving loop accepted the event.
+    fn send_command(&self, sequence: &str, command: &str) -> bool {
+        self.commands.as_ref().is_some_and(|commands| {
+            commands
+                .send(Outgoing::new(
+                    EventName::Command,
+                    json!({ "command": command, "sequence": sequence }),
+                ))
+                .is_ok()
+        })
     }
 
     /// Answer `view.command`: `navigate`, `reload`, `stop`, `zoom`, `scroll`,
@@ -3388,6 +3390,17 @@ impl Browser {
             json!({ "tab": id, "action": action }),
         ));
         true
+    }
+
+    /// Send the core the new-tab command when the tab strip's + button was clicked.
+    ///
+    /// The button is chrome input like a tab click, and it needs no tab id because
+    /// it adds a tab rather than selecting or closing one.  The host sends the same
+    /// `command` event a keyboard binding sends, naming the core's `new-tab` command;
+    /// the core owns the new tab and its start page.  Answers whether the command
+    /// had a serving loop to reach.
+    pub fn new_tab(&mut self) -> bool {
+        self.send_command("new-tab-button", "new-tab")
     }
 
     /// Whether the named view is currently in the window, or [`None`] when this host
@@ -6218,6 +6231,27 @@ mod tests {
             routed.try_recv().is_err(),
             "a stale tab click sends nothing"
         );
+    }
+
+    #[test]
+    fn the_new_tab_button_sends_the_new_tab_command() {
+        let engine = double();
+        let mut browser = Browser::with_sink(Engines::Mock(engine), None, None);
+        assert!(
+            !browser.new_tab(),
+            "a host with no serving loop has nowhere to send the click"
+        );
+        let (commands, mut routed) = tokio::sync::mpsc::unbounded_channel();
+        browser.set_command_sink(commands);
+        assert!(
+            browser.new_tab(),
+            "the + button's click reaches the serving loop"
+        );
+        let event = routed.try_recv().expect("the command reached the core");
+        assert_eq!(event.name, EventName::Command);
+        assert_eq!(event.payload["command"], "new-tab");
+        assert_eq!(event.payload["sequence"], "new-tab-button");
+        assert!(routed.try_recv().is_err(), "one click sends one command");
     }
 
     #[test]
