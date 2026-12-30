@@ -60,7 +60,7 @@
 
 rustPlatform.buildRustPackage {
   pname = "anansi";
-  version = "1.1.36";
+  version = "1.1.37";
 
   src = ./.;
 

@@ -110,6 +110,50 @@ fn equal_revisions_name_one_strip_and_never_go_backwards() {
 }
 
 #[test]
+fn a_row_outside_a_group_reads_null_and_refuses_false() {
+    // The schema's `group-id` is an integer or null.  A row outside a group
+    // carries `null`; a `false` there -- which is what a `#f` in the Guile core
+    // becomes on the wire -- was the message that disconnected the core on the
+    // first strip a page's title touched, so both halves are pinned here.
+    let mut browser = host();
+    browser
+        .apply_event(
+            EventName::TabStrip,
+            &snapshot(
+                1,
+                json!([
+                    { "id": 1, "title": "Alone", "active": true, "pinned": false, "depth": 0,
+                      "kind": "tab", "collapsed": false, "has-children": false, "color": "",
+                      "group-id": null, "group-name": "", "group-color": "" },
+                    { "id": 2, "title": "Work", "active": false, "pinned": false, "depth": 0,
+                      "kind": "group", "collapsed": false, "has-children": true, "color": "blue",
+                      "group-id": 2, "group-name": "Work", "group-color": "blue" }
+                ]),
+            ),
+        )
+        .expect("a row outside a group carries null and the host reads the strip");
+    assert_eq!(browser.strip().rows()[0].group_id(), None);
+    assert_eq!(browser.strip().rows()[1].group_id(), Some(2));
+
+    let refused = browser
+        .apply_event(
+            EventName::TabStrip,
+            &snapshot(
+                2,
+                json!([{ "id": 1, "title": "Alone", "active": true, "pinned": false,
+                         "depth": 0, "group-id": false }]),
+            ),
+        )
+        .expect_err("false is not an integer or null");
+    assert_eq!(refused.kind, ErrorKind::Malformed, "got {refused:?}");
+    assert_eq!(
+        browser.strip().rows().len(),
+        2,
+        "a refused snapshot leaves the strip alone"
+    );
+}
+
+#[test]
 fn a_malformed_strip_is_refused_and_changes_nothing() {
     let mut browser = host();
     browser

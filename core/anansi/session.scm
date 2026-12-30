@@ -9991,6 +9991,13 @@ the transport failure it is and ends the session."
 
 ;; One strip row as the host's event carries it: the same fields `strip-row' has,
 ;; with strings as keys, because the wire is JSON.
+;;
+;; A row outside a group has no group id, and that absence is the symbol `null'
+;; and not `#f': the IPC encoder writes JSON `null' for that symbol (the IPC),
+;; while `#f' is the JSON boolean `false', and the schema's `group-id' is an
+;; integer or null.  A row whose `group-id' went out as `false' was a message the
+;; host refused, and it disconnected the core on the first strip that carried a
+;; tab outside a group.
 (define (strip-row-message row)
   (list (cons "id" (strip-row-tab-id row))
         (cons "title" (strip-row-title row))
@@ -10002,7 +10009,7 @@ the transport failure it is and ends the session."
         (cons "collapsed" (strip-row-collapsed? row))
         (cons "has-children" (strip-row-has-children? row))
         (cons "color" (strip-row-color row))
-        (cons "group-id" (strip-row-group-id row))
+        (cons "group-id" (or (strip-row-group-id row) 'null))
         (cons "group-name" (strip-row-group-name row))
         (cons "group-color" (strip-row-group-color row))))
 

@@ -7718,6 +7718,53 @@
             #:got (tab-parent reopened)
             #:name "and the tab inside it"))))
 
+    (test "a strip row's group id is an integer or the wire's null, never false"
+      ;; The host decodes `group-id' as an integer or null and the IPC encoder
+      ;; writes JSON `false' for `#f'.  A row outside a group whose id went out
+      ;; as `#f' was a message the host refused -- and it disconnected the core
+      ;; on the first strip a page's title touched.
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (workspace (session-workspace session)))
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (let ((tab-a (workspace-active-tab workspace)))
+          (session-dispatch session 'tab-new (list "https://b.example/"))
+          (let ((tab-b (workspace-active-tab workspace)))
+            (forget-sent! conversation)
+            (session-dispatch session 'tab-group '())
+            (session-prompt-input! session "text" "Work")
+            (session-prompt-input! session "key" "RET")
+            (let* ((group (car (workspace-groups workspace)))
+                   (gid (tab-group-id group))
+                   (message (car (conversation-events conversation "tab.strip")))
+                   (rows (vector->list (assoc-ref message "tabs")))
+                   (encoded (scm->json-string message))
+                   (wire (vector->list
+                          (assoc-ref (json->scm (open-input-string encoded))
+                                     "tabs")))
+                   (row-of (lambda (rows id)
+                             (find (lambda (row)
+                                     (eqv? (assoc-ref row "id") id))
+                                   rows)))
+                   (outside (row-of rows (tab-id tab-a)))
+                   (inside (row-of rows (tab-id tab-b)))
+                   (outside-wire (row-of wire (tab-id tab-a)))
+                   (inside-wire (row-of wire (tab-id tab-b))))
+              (assert-equal #:expect 'null
+                #:got (assoc-ref outside "group-id")
+                #:name "a row outside a group carries the symbol null")
+              (assert-true (and (string-contains encoded "\"group-id\":null") #t)
+                #:name "which the encoder writes as JSON null, not as false")
+              (assert-equal #:expect gid
+                #:got (assoc-ref inside "group-id")
+                #:name "and a row inside a group names the group's id")
+              (assert-equal #:expect 'null
+                #:got (assoc-ref outside-wire "group-id")
+                #:name "a JSON reader reads the absent group back as null")
+              (assert-equal #:expect gid
+                #:got (assoc-ref inside-wire "group-id")
+                #:name "and the group's id as the integer it was sent as"))))))
+
 
 ))
 

@@ -1,8 +1,8 @@
 anansi demo gif
 ================
 output: resources/anansi-demo.gif
-sha256: c37e9fd5b5aa00444763954a977e064f43e1880469ce465ee48a565ff47df69d
-bytes: 2431786
+sha256: f1a53b75b659f756089b925511bdbcd506176cfb0cd51a5486bc96ce9744ac83
+bytes: 2594186
 format: gif
 cut: short
 scenes: 19
@@ -40,8 +40,8 @@ network: live pages: https://news.ycombinator.com/ https://en.wikipedia.org/wiki
 script: scripts/demo-gif.scm
 script-sha256: 61b101de5a77d0edd57f55d5464c2bf496a9b4bc33c57d0ef64c98013f320ce0
 config: reports/demo-gif/config.scm
-config-sha256: e6565b5d89d21f0efb7a1cf3bb7001f87be89065a9345edd49704ae170dc0f93
-git-commit: 1a339ca608eda122882a71b632cd522af56d94bf
+config-sha256: 0dd825d9ef856c46932c97e705d9aeb8f891e731ad2c95a9871ad6ea3902cebf
+git-commit: 242020ad2eba62821af4fafcde0f96c51723562c
 
 git-status: dirty
 tools:
@@ -49,4 +49,4 @@ tools:
   maak: maak 1.6.8
   ffmpeg: ffmpeg version 6.1.6 Copyright (c) 2000-2026 the FFmpeg developers
   xdotool: xdotool version 4.20260303.1
-  xvfb: /gnu/store/j96b54q010h9sq837226dq1j57iyxl1p-xorg-server-21.1.21/bin/Xvfb
+  xvfb: /gnu/store/n8azg5mz2k1zqmmf0m72xqryig3cl8zn-xorg-server-21.1.26/bin/Xvfb

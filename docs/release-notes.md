@@ -1,3 +1,35 @@
+# v1.1.37 -- the strip a tab outside a group sends, and a film at 140%
+
+This is `v1.1.37`, a patch release.  A tab outside a group published its
+`tab.strip` row with `group-id` as `false` instead of the wire's `null`, a
+message the host refused -- and it disconnected the core on the first strip a
+page's title touched.  The row now sends `null`, and a core regression test
+asserts the encoding.  The demo film is re-recorded with the chrome at 140% and
+the frosted glass on.
+
+## The absent group id on the wire
+
+- `strip-row-message` wrote `group-id` as `#f`, which the IPC encoder writes as
+  the JSON boolean `false`; the schema's `group-id` is an integer or `null`, so
+  the host's decoder refused the whole `tab.strip` as "invalid type: boolean
+  `false`, expected u64" and closed the connection.  A row outside a group now
+  carries the symbol `null` -- the wire's `null`, the shape `tree.append`'s
+  absent parent already uses -- and a group row or a row inside a group carries
+  the group's integer id (M1-09, M2-08).
+- The Veritas suite asserts both sides of the encoding: the serialized JSON of
+  a row outside a group reads `"group-id":null` and comes back from a JSON
+  reader as `null`, and a row inside a group names the group's id as an integer.
+  The test fails against the old `#f` encoding.
+
+## The film, re-recorded
+
+- `resources/anansi-demo.gif` and `resources/anansi-demo.mp4` are re-recorded
+  with `resources/demo/config.scm`'s `ui-scale 140` and `frosted-glass #t`,
+  after the tab tree, the clickable `+` button and the UI scale landed; the
+  fifteen clips under `resources/docs/` are re-recorded from the same config.
+  The manifests and SHA-256 files beside each output carry the new commit and
+  config hashes.
+
 # v1.1.36 -- the tab tree: groups, collapse, tab-switch, drag re-parenting and subtree reopen
 
 This is `v1.1.36`.  Tabs and groups now form one tree in the core, the strip

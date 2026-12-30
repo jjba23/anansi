@@ -41,7 +41,7 @@
 core that owns the browser state and reloads from source while the window stays
 up, and a Rust host that owns the platform.
 
-The last tag is `v1.1.36`; the [release notes](docs/release-notes.md) say what
+The last tag is `v1.1.37`; the [release notes](docs/release-notes.md) say what
 each tag added and the [roadmap](docs/roadmap.md) says what is next.
 
 ### What works today

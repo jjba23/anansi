@@ -1,3 +1,13 @@
+anansi (1.1.37-1) unstable; urgency=medium
+
+  * tab.strip rows outside a group publish group-id as the wire's null instead
+    of false, which the host refused and answered by disconnecting the core;
+    a Veritas test asserts the encoding of a row inside and outside a group.
+  * The demo film and the manual's clips are re-recorded with ui-scale 140 and
+    the frosted glass on.
+
+ -- Josep Bigorra <jjbigorra@gmail.com>  Wed, 30 Dec 2026 21:00:00 +0100
+
 anansi (1.1.36-1) unstable; urgency=medium
 
   * The tab tree (ADR-107): named coloured groups, custom tab names, collapse,

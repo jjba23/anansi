@@ -188,6 +188,20 @@ across buffers; the manual, extensions chapter, core chapter, repository map
 and ADR index describe the path.  The tree's version stays `v1.1.35` until a
 release cuts it.
 
+## Settled in v1.1.37: the strip a tab outside a group sends
+
+`strip-row-message` wrote a row's absent `group-id` as `#f`, which the IPC
+encoder writes as the JSON boolean `false`; the schema's `group-id` is an
+integer or `null`, so the host refused the whole `tab.strip` ("invalid type:
+boolean `false`, expected u64") and disconnected the core on the first strip a
+page's title touched (M1-09, M2-08).  A row outside a group now carries the
+symbol `null` -- the wire's `null`, the shape `tree.append`'s absent parent
+already uses -- and a Veritas test asserts that a row outside a group encodes
+as `"group-id":null` and reads back as `null`, while a row inside a group names
+the group's integer id.  `resources/demo/config.scm` sets `ui-scale 140` with
+`frosted-glass #t`, and the film, the long video and the fifteen clips are
+re-recorded from it.
+
 ## Settled in v1.1.35: a friendlier start page and a mouse new-tab button
 
 A new zero-argument `new-tab` command opens a fresh tab on the configured start
@@ -693,6 +707,7 @@ control rather than a renderer; its first slice is `v1.1.9`'s).
 
 | Tag | What it is | Installable |
 | --- | --- | --- |
+| `1.1.37` | a patch for the strip a tab outside a group sends: `tab.strip` rows write an absent `group-id` as the wire's `null` instead of `#f`, which the host refused as "invalid type: boolean `false`, expected u64" and answered by disconnecting the core; a Veritas test asserts the encoding inside and outside a group, and the demo film and manual clips are re-recorded with `ui-scale 140` and the frosted glass on | yes |
 | `1.1.36` | the tab tree (M2-08, ADR-107): named coloured groups, custom tab names, collapse, `tab-switch`, keyboard `tab-reparent` and drag re-parenting in the strip, subtree `tab-close` with confirmation (`tab-close-subtree-confirm`) and full-shape `tab-reopen`, session datum version 2 with version 1 compatibility, new `tab.strip` group/collapse fields and `tab.click` collapse/move actions, GTK group rows/drag gestures, tree readers and six commands in `(anansi api)`, regenerated `docs/api.md` and `protocol/fixtures/policy.json` | yes |
 | `1.1.35` | a friendlier, customizable start page and mouse-friendly new tab: the four `start-page-*` config rows shape the heading, message, clickable quick links and keyboard list (ADR-104); `new-tab` opens a fresh tab on it, CUA binds `C-t`, and the GTK strip's `+` button sends a `new-tab` line that becomes the existing `command` event; the `tab-new` face styles the button, `protocol/fixtures/policy.json` is regenerated, and `docs/extensions.md` tells the Lisp extension story with adblock as the worked example | yes |
 | `1.1.34` | ad blocking from standard filter lists: the `adblock` mode and core compiler turn Adblock Plus/EasyList, hosts-file and bare-hostname lists into engine-neutral `block` intercept rules and a generic CSS element-hiding sheet, with compile-time exception subtraction, a named skip report and a per-buffer file-stamp cache (ADR-103); `adblock-lists` and `adblock-allow` rows, `adblock-toggle` on `C-c A`, `adblock-prompt` on `C-c L`, and eight compiler names join `(anansi api)`; `docs/api.md` is regenerated and the film is unchanged because the demo config does not enable `adblock` | yes |

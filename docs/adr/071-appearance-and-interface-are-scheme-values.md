@@ -125,6 +125,12 @@ compositor-side blur protocol.  The CSS the faces emit is the same on every
 port; drawing the blur behind a translucent window remains the platform's
 business.
 
+## Update (v1.1.37): the film's chrome at 140%
+
+- **The demo config's `ui-scale` is 140** (it was 125 since `v1.1.33`), with
+  `frosted-glass #t`, so the re-recorded film, the long video and the fifteen
+  clips show the chrome a little larger and the frosted surfaces over the page.
+
 ## Update (v1.1.33): a UI scale for the chrome
 
 - **`apply-appearance!` takes `#:scale`, a whole percentage from 50 through 300
@@ -137,7 +143,7 @@ business.
   `blur` row's radius and a transition's timings stay times; a scale of 100
   leaves the sheet byte for byte what it was.  The page keeps its own size:
   `zoom` is the page's, `ui-scale` is the chrome's, and the demo config sets
-  125 so the recorded film's chrome reads larger.
+  the scale so the recorded film's chrome reads larger.
 
 ## Update (v1.1.32): motion, depth and a saturated frost
 
