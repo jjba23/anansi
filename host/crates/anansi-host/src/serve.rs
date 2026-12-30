@@ -542,8 +542,13 @@ async fn pump(
                     WindowInput::PromptOutside => {
                         browser.prompt_outside();
                     }
-                    WindowInput::TabClick { id, action } => {
-                        browser.tab_click(id, action);
+                    WindowInput::TabClick {
+                        id,
+                        action,
+                        target,
+                        placement,
+                    } => {
+                        browser.tab_click(id, action, target, placement);
                     }
                     WindowInput::NewTab => {
                         browser.new_tab();

@@ -43,6 +43,8 @@
             ui-preset-ref
             ui-preset-list
             ui-preset-names
+            ui-preset-registry-snapshot
+            restore-ui-preset-registry!
             shipped-ui-preset-registry))
 
 ;; ====== Refusing, not guessing ======
@@ -209,6 +211,20 @@ preset.  This is what a mode file calls to offer a preset of its own, and what
 (define (ui-preset-names registry)
   "Return the names of the presets in @var{registry}, in definition order."
   (map ui-preset-name (ui-preset-list registry)))
+
+(define (ui-preset-registry-snapshot registry)
+  "Return a snapshot of @var{registry}'s presets for a failed-file rollback.
+
+This is internal machinery for loading a user mode file atomically; a caller does
+not edit the snapshot."
+  (check-registry 'ui-preset-registry-snapshot registry)
+  (append (%ui-preset-registry-presets registry) '()))
+
+(define (restore-ui-preset-registry! registry snapshot)
+  "Restore @var{registry}'s presets from @var{snapshot} and return it."
+  (check-registry 'restore-ui-preset-registry! registry)
+  (%set-ui-preset-registry-presets! registry (append snapshot '()))
+  registry)
 
 ;; ====== The presets the core ships ======
 ;;

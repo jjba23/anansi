@@ -59,7 +59,8 @@ fn the_cores_fixture_decodes_into_the_six_fields() {
     // reload and zoom, M1-07's restart, M1-08's `H` back, `L` forward and
     // `C-x h` visit-tree, M1-09's six tab commands plus M1-10's unload and
     // ADR-094's reopen under
-    // `C-x t`, M2-03's M-x palette, M2-04's page-search chords including `C-r`
+    // `C-x t`, the tab tree's reparent, group-rename, switch, collapse, group
+    // and rename chords (ADR-107), M2-03's M-x palette, M2-04's page-search chords including `C-r`
     // reverse search, M3-07's `C-x C-e` eval-expression, the later Emacs habits
     // (`C-x b` switch-buffer, `C-x C-s` save-page, and the `M-s` search prefix
     // with `M-s l` consult-open and `M-s r` consult-search), the independent-
@@ -101,11 +102,17 @@ fn the_cores_fixture_decodes_into_the_six_fields() {
             ("C-x o".to_owned(), "other-window".to_owned()),
             ("C-x t 0".to_owned(), "tab-close".to_owned()),
             ("C-x t 2".to_owned(), "tab-new".to_owned()),
+            ("C-x t M".to_owned(), "tab-reparent".to_owned()),
             ("C-x t O".to_owned(), "tab-previous".to_owned()),
+            ("C-x t R".to_owned(), "tab-group-rename".to_owned()),
+            ("C-x t RET".to_owned(), "tab-switch".to_owned()),
+            ("C-x t TAB".to_owned(), "tab-toggle-collapse".to_owned()),
             ("C-x t U".to_owned(), "tab-unload".to_owned()),
+            ("C-x t g".to_owned(), "tab-group".to_owned()),
             ("C-x t m".to_owned(), "tab-move".to_owned()),
             ("C-x t o".to_owned(), "tab-next".to_owned()),
             ("C-x t p".to_owned(), "tab-pin".to_owned()),
+            ("C-x t r".to_owned(), "tab-rename".to_owned()),
             ("C-x t u".to_owned(), "tab-reopen".to_owned()),
             ("END".to_owned(), "scroll-to-end".to_owned()),
             ("F5".to_owned(), "reload".to_owned()),
@@ -187,10 +194,14 @@ fn a_prefix_lists_the_next_chord_and_whether_it_is_another_prefix() {
         tabs.iter()
             .map(|choice| choice.key.as_str())
             .collect::<Vec<_>>(),
-        ["0", "2", "O", "U", "m", "o", "p", "u"],
-        "the tab prefix lists its eight next chords once each"
+        [
+            "0", "2", "M", "O", "R", "RET", "TAB", "U", "g", "m", "o", "p", "r", "u"
+        ],
+        "the tab prefix lists its fourteen next chords once each"
     );
-    assert_eq!(tabs[5].command, "tab-next");
+    assert_eq!(tabs[2].command, "tab-reparent");
+    assert_eq!(tabs[5].command, "tab-switch");
+    assert_eq!(tabs[10].command, "tab-next");
     assert!(
         snapshot.prefix_choices("g").is_empty(),
         "a command has nothing under it"

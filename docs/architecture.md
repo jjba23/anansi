@@ -418,7 +418,7 @@ a forge strips a raw `<video>` (ADR-089's update).
 | inject CSS | yes | yes | no: libservo 0.9 has no `document.adoptedStyleSheets`, which the host's content script needs |
 | find with match count | yes | yes: native (`WebKitFindController`) | negotiated: libservo 0.9 has no native find; the host's content-script find counts through `evaluate` |
 | zoom / viewport / device scale | yes | yes | yes: `set_page_zoom`, resize and hidpi scale |
-| request blocking / header rewrite | yes: request interception, all four actions | negotiated: content filters: block the host a rule names, subresources included, compiled once and stored by content; upgrade, redirect and header rewrite refused by name | no: no request interception rules |
+| request blocking / header rewrite | yes: request interception, all five actions with path, page-domain, party and resource-type matchers | negotiated: content filters apply block and allow rules with path, page-domain, party and resource-type triggers, compiled once and stored by content; upgrade, redirect, header rewrite and rules mixing included and excluded page domains refused by name | no: no request interception rules |
 | downloads | yes: a download handler | yes: native | no: no download delegate |
 | permissions | yes: a permission handler holds CEF's callback and resolves it through `apply_permission` | yes: a queued request resolved by `apply_permission` | no: no permission delegate |
 | cookies / clear storage / proxy | yes: request contexts, cookie manager, page stores | yes: data manager, per-view session with Intelligent Tracking Prevention on | no: no per-view store, proxy or clear |
@@ -528,13 +528,16 @@ headings to stay in their own exports
 (`host/crates/chrome/tests/native_engine.rs`, ADR-080).
 
 Request rules stay `negotiated` since `v0.47.0`, and for a measured reason
-(ADR-068): the adapter applies block rules through
-`WebKitUserContentManager`/`WebKitUserContentFilter` with the request's host in
-the `url-filter` -- a rule blocks the host it names, subresources included, and
-leaves another page's requests alone, which the probe proves with a listener and
-a control -- while the content blocker's `make-https` and `modify-headers`
-actions are parsed by WebKitGTK 2.50.3 and **not applied**, and the format has
-no redirect action, so upgrade, redirect and header rewrite are refused by name.
+(ADR-068, amended by issue #57): the adapter applies `block` and `allow` rules
+through `WebKitUserContentManager`/`WebKitUserContentFilter` with the request's
+host and literal path in the `url-filter`, page domains in `if-domain` or
+`unless-domain`, party in `load-type` and resource kinds in `resource-type`;
+`allow` compiles after every block as `ignore-previous-rules`, so an allow rule
+wins regardless of order.  A rule combining included and excluded page domains
+is refused by name because the format allows one top-document condition per
+trigger.  The content blocker's `make-https` and `modify-headers` actions are
+parsed by WebKitGTK 2.50.3 and **not applied**, and the format has no redirect
+action, so upgrade, redirect and header rewrite are refused by name.
 
 Permissions, cookies, clear-storage and the per-view proxy are `yes`, and since
 `v0.48.0` each view's session carries WebKit's Intelligent Tracking Prevention
@@ -557,14 +560,18 @@ The two rows that bundle a working half with a missing one name the missing half
 rather than hiding it: a `document-start` content rule on an engine that answers
 `Preload` `no` is refused with `capability-missing` and `content` as the reason
 (ADR-059, and ADR-065 for the engines that do answer it), and an intercept
-action outside `block`, `upgrade`, `redirect` and `headers` is refused at
-`intercept[0].action`.  Chromium's request row is `yes`: all four actions are
-applied in the resource handler, and the M6-01 check proves the block and the
-header rewrite against local listeners -- the header rule sets its pair on a
-navigation and replaces the value the page set exactly once.
+action outside `block`, `allow`, `upgrade`, `redirect` and `headers` is refused
+at `intercept[0].action`.  Chromium's request row is `yes`: all five actions are
+applied in the resource handler with the path, page-domain, party and
+resource-type matchers, and the M6-01 check proves the block, the allow rule and
+the matchers against local listeners as well as the header rewrite -- the header
+rule sets its pair on a navigation and replaces the value the page set exactly
+once.
 
-WebKit's is `negotiated` for the reason its row gives: block rules through a
-content filter, and the other three actions refused by name.
+WebKit's is `negotiated` for the reason its row gives: block and allow rules
+through a content filter with the supported trigger fields, while upgrade,
+redirect, header rewrite and rules mixing included and excluded page domains
+are refused by name.
 
 Chromium's permissions row is `yes` since `v1.1.7` (M6-01c): the adapter
 installs CEF's `PermissionHandler`, holds the prompt or media callback, sends

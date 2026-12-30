@@ -98,6 +98,16 @@
 ;;          without closing it.  The lifecycle writer stays internal for the same
 ;;          reason the other workspace mutators do: a crash, an unload and a
 ;;          resume are events the session records, not settings a mode changes.
+;;   M2-08  the tab tree a mode reads and runs: group and custom-name readers
+;;          (`tab-name', `tab-collapsed?', `tab-group?' and the group's id, parent,
+;;          name, colour and collapse), the tree views (`workspace-group-count',
+;;          `workspace-groups', `workspace-visible-tabs', `workspace-node-depth')
+;;          and the tree fields of a strip row (`strip-row-kind',
+;;          `strip-row-collapsed?', `strip-row-has-children?', `strip-row-color',
+;;          `strip-row-group-id', `strip-row-group-name', `strip-row-group-color').
+;;          The commands are `tab-switch', `tab-group', `tab-group-rename',
+;;          `tab-rename', `tab-toggle-collapse' and `tab-reparent'; the mutators
+;;          stay internal as before.
 ;;   M2-01  the prompt buffer: the prompt and its rows (`make-prompt',
 ;;          `make-prompt-row' and their readers), the input and selection a mode
 ;;          or key command edits (`prompt-set-input!', `prompt-select!',
@@ -377,6 +387,7 @@
                make-password-backend
                make-pass-backend
                make-keepassxc-backend
+               make-onepassword-backend
                pass-entry-path
                keepassxc-entry-path
                pass-list-output->names
@@ -488,6 +499,12 @@
                tab-pin
                tab-unload
                tab-reopen
+               tab-switch
+               tab-group
+               tab-group-rename
+               tab-rename
+               tab-toggle-collapse
+               tab-reparent
                tab?
                tab-id
                tab-parent
@@ -497,12 +514,24 @@
                tab-load-state
                tab-pinned?
                tab-lifecycle
+               tab-name
+               tab-collapsed?
+               tab-group?
+               tab-group-id
+               tab-group-parent
+               tab-group-name
+               tab-group-color
+               tab-group-collapsed?
                workspace?
                workspace-tab
                workspace-tab-count
+               workspace-group-count
+               workspace-groups
                workspace-tabs
+               workspace-visible-tabs
                workspace-active-tab
                workspace-tab-depth
+               workspace-node-depth
                workspace-tab-of-buffer
                workspace-strip
                workspace-strip-revision
@@ -513,6 +542,13 @@
                strip-row-pinned?
                strip-row-depth
                strip-row-lifecycle
+               strip-row-kind
+               strip-row-collapsed?
+               strip-row-has-children?
+               strip-row-color
+               strip-row-group-id
+               strip-row-group-name
+               strip-row-group-color
                make-prompt
                prompt?
                prompt-title
@@ -747,9 +783,9 @@
 ;;          decides whether it can give a view its own request context; the
 ;;          Chromium adapter reports the gap honestly instead of pretending.
 ;;   M5-03   the password manager's engine-neutral half: the credential and
-;;          backend records, the pass and KeePassXC adapters, the fill and
-;;          extraction scripts, and the session's three password commands.  The
-;;          CEF page run is not part of this surface yet.
+;;          backend records, the pass, KeePassXC and 1Password adapters, the
+;;          fill and extraction scripts, and the session's three password
+;;          commands.  The CEF page run is not part of this surface yet.
 ;;   M5-05   clearing one origin's site data: the command, the engine's four
 ;;          counts, and the sentence a person reads.  Download safety is a rule
 ;;          in `(anansi download)', not a new public name.
@@ -780,7 +816,7 @@
 ;;          the command and nothing else.
 
 (define %version
-  "1.1.35")
+  "1.1.36")
 
 (define (anansi-version)
   "Return the version of this checkout as a string.

@@ -10,7 +10,8 @@
 //!   reach, and it answers with a page no other route could produce;
 //! - a block rule stops a request before it leaves the view: the subresource
 //!   the page asks for is counted by a real listener, and after the rule is
-//!   installed the count does not move;
+//!   installed the count does not move; path, page-domain, party, resource-type
+//!   and allow matchers each change what that listener receives;
 //! - a download writes the page's bytes into the directory the browser chose,
 //!   with a safe name, and a second download of the same name does not overwrite
 //!   the first; a slow download is cancelled while it is still running and says
@@ -40,7 +41,7 @@ use std::time::{Duration, Instant};
 use anansi_engine_chromium_cef::{ChromiumEngine, bootstrap};
 use anansi_view::{
     DownloadStatus, DownloadUpdate, Engine, EngineCapability, LoadState, ProxyConfig, Rect,
-    RequestAction, RequestRule, Scale, Size, ViewEvent, ViewId,
+    RequestAction, RequestParty, RequestResource, RequestRule, Scale, Size, ViewEvent, ViewId,
 };
 
 /// How long a load or a proxied page gets to answer.
@@ -307,6 +308,151 @@ fn blocklist_check(engine: &mut ChromiumEngine) -> Result<(), String> {
         ));
     }
     println!("a block rule stopped the image before the listener saw it");
+    Ok(())
+}
+
+/// A page origin on `localhost` that embeds one image from `image_port` on
+/// `127.0.0.1`.  Every page response asks for a fresh image path under `/ads`,
+/// so a later phase cannot be served from a previous phase's cache.
+fn matcher_page_origin(image_port: u16) -> io::Result<u16> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    let loads = Arc::new(AtomicUsize::new(0));
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut request = [0u8; 1024];
+            let _ = stream.read(&mut request);
+            let load = loads.fetch_add(1, Ordering::SeqCst);
+            let body = format!(
+                "<title>matchers</title><p>page</p><img src='http://127.0.0.1:{image_port}/ads-{load}.gif'>"
+            );
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(response.as_bytes());
+        }
+    });
+    Ok(port)
+}
+
+/// Path, page-domain, party, resource-type and allow matchers each change what
+/// the image listener sees, against two local origins.
+fn matcher_check(engine: &mut ChromiumEngine) -> Result<(), String> {
+    engine
+        .set_intercept_rules(&[])
+        .map_err(|error| error.to_string())?;
+    let (image_port, hits) =
+        counted_origin().map_err(|error| format!("image listener: {error}"))?;
+    let page_port =
+        matcher_page_origin(image_port).map_err(|error| format!("page listener: {error}"))?;
+    let page = format!("http://localhost:{page_port}/");
+    let host = "127.0.0.1";
+    let block = || RequestRule::new(RequestAction::Block, host, None);
+    let cases: Vec<(&str, Vec<RequestRule>, bool)> = vec![
+        (
+            "a path rule for another path lets the image through",
+            vec![block().with_path("/other")],
+            false,
+        ),
+        (
+            "a path rule for the image stops it",
+            vec![block().with_path("/ads")],
+            true,
+        ),
+        (
+            "a page-domain rule for localhost stops it",
+            vec![block().with_domains(["localhost".to_owned()])],
+            true,
+        ),
+        (
+            "a page-domain rule for another site lets it through",
+            vec![block().with_domains(["other.example".to_owned()])],
+            false,
+        ),
+        (
+            "an excluded page domain lets the image through",
+            vec![block().with_exclude_domains(["localhost".to_owned()])],
+            false,
+        ),
+        (
+            "a rule excluding another page domain still stops it",
+            vec![block().with_exclude_domains(["other.example".to_owned()])],
+            true,
+        ),
+        (
+            "a third-party rule stops the cross-origin image",
+            vec![block().with_party(RequestParty::ThirdParty)],
+            true,
+        ),
+        (
+            "a first-party rule lets the cross-origin image through",
+            vec![block().with_party(RequestParty::FirstParty)],
+            false,
+        ),
+        (
+            "an image-type rule stops the image",
+            vec![block().with_types([RequestResource::Image])],
+            true,
+        ),
+        (
+            "a script-type rule lets the image through",
+            vec![block().with_types([RequestResource::Script])],
+            false,
+        ),
+        (
+            "an allow rule wins over a matching block",
+            vec![
+                block(),
+                RequestRule::new(RequestAction::Allow, host, None).with_path("/ads"),
+            ],
+            false,
+        ),
+        (
+            "an allow rule wins even when it comes before the block",
+            vec![
+                RequestRule::new(RequestAction::Allow, host, None).with_path("/ads"),
+                block(),
+            ],
+            false,
+        ),
+    ];
+    let mut view_number = 20_u64;
+    for (label, rules, blocked) in cases {
+        engine
+            .set_intercept_rules(&rules)
+            .map_err(|error| format!("{label}: installing rules failed: {error}"))?;
+        hits.store(0, Ordering::SeqCst);
+        let view = ViewId::new(view_number);
+        view_number += 1;
+        load(engine, view, &page)?;
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !blocked && hits.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(20));
+        }
+        if blocked {
+            thread::sleep(Duration::from_millis(500));
+        }
+        let reached = hits.load(Ordering::SeqCst);
+        engine
+            .destroy(view)
+            .map_err(|error| format!("{label}: destroying {view} failed: {error}"))?;
+        if blocked && reached != 0 {
+            return Err(format!("{label}: a blocked request reached the listener"));
+        }
+        if !blocked && reached == 0 {
+            return Err(format!(
+                "{label}: the request never reached the listener within 2s"
+            ));
+        }
+    }
+    engine
+        .set_intercept_rules(&[])
+        .map_err(|error| format!("clearing the matcher rules failed: {error}"))?;
+    println!(
+        "path, page-domain, party, resource-type and allow matchers changed what the listener saw"
+    );
     Ok(())
 }
 
@@ -1138,6 +1284,10 @@ fn main() {
         eprintln!("FAIL: {reason}");
         failed += 1;
     }
+    if let Err(reason) = matcher_check(&mut engine) {
+        eprintln!("FAIL: {reason}");
+        failed += 1;
+    }
     if let Err(reason) = header_check(&mut engine) {
         eprintln!("FAIL: {reason}");
         failed += 1;
@@ -1167,6 +1317,6 @@ fn main() {
         std::process::exit(1);
     }
     println!(
-        "the Chromium M6-01 proxy, blocklist, headers, storage, download, cancel, print, screenshot and permission checks passed"
+        "the Chromium M6-01 proxy, blocklist, matcher, headers, storage, download, cancel, print, screenshot and permission checks passed"
     );
 }

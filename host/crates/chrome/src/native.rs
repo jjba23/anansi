@@ -78,11 +78,13 @@ use gtk4 as gtk;
 
 use anansi_view::Support;
 
+use crate::window::TabPlacement;
+
 use crate::backend::{ChromeBackend, ChromeError};
 use crate::capabilities::{ChromeCapabilities, ChromeCapability};
 use crate::state::{
     ChromeLayout, ChromeState, Echo, EchoKind, Faces, Prompt, PromptAnchor, PromptRow, Span,
-    SpanRole, StripPosition, TabLifecycle, TabRow, TabStrip, Theme, WhichKey,
+    SpanRole, StripPosition, TabKind, TabLifecycle, TabRow, TabStrip, Theme, WhichKey,
 };
 
 /// The backend's name, as [`ChromeBackend::name`] and a report spell it.
@@ -125,6 +127,17 @@ const TAB: &str = "anansi-tab";
 
 /// The CSS class the active tab row carries.
 const TAB_ACTIVE: &str = "anansi-tab-active";
+
+/// The CSS class a group-header row carries.
+const TAB_GROUP: &str = "anansi-tab-group";
+
+/// The CSS class a collapsed row carries.
+const TAB_COLLAPSED: &str = "anansi-tab-collapsed";
+
+/// The group colour names the core can state, each with its CSS class.
+const TAB_COLORS: [&str; 8] = [
+    "blue", "green", "purple", "orange", "red", "teal", "yellow", "pink",
+];
 
 /// The CSS class a pinned tab row carries.
 const TAB_PINNED: &str = "anansi-tab-pinned";
@@ -335,6 +348,9 @@ fn tab_rows_fill(position: StripPosition) -> bool {
 /// depth, pin and activity; this only spells them.
 fn tab_row_text(row: &TabRow) -> String {
     let mut text = "  ".repeat(row.depth() as usize);
+    if row.has_children() {
+        text.push_str(if row.collapsed() { "▸ " } else { "▾ " });
+    }
     if row.pinned() {
         text.push_str("[p] ");
     }
@@ -346,8 +362,13 @@ fn tab_row_text(row: &TabRow) -> String {
     // The active row is marked in the text, not only by a CSS class: the chrome
     // crate ships no stylesheet, so a class alone would be an invisible decision
     // in the default theme.  `*` is also what a terminal strip uses, so it reads
-    // without colour.
-    text.push_str(if row.active() { "* " } else { "  " });
+    // without colour.  A group header names its kind instead of carrying the
+    // active marker, because a group is not a tab the core made current.
+    if row.kind() == TabKind::Group {
+        text.push_str("[group] ");
+    } else {
+        text.push_str(if row.active() { "* " } else { "  " });
+    }
     text.push_str(row.title());
     text
 }
@@ -416,23 +437,40 @@ fn name_tab_strip(tabs: &gtk::Box) {
 /// without is neither (the state is removed rather than set to false, because a
 /// leaf that claims to be expandable is a lie a reader acts on).  The `Tab` role
 /// itself is set when the label is created, before it joins the strip.
-fn describe_tab(label: &gtk::Label, row: &TabRow, index: usize, total: usize, has_children: bool) {
-    let mut facts: Vec<&str> = Vec::new();
+fn describe_tab(label: &gtk::Label, row: &TabRow, index: usize, total: usize) {
+    let mut facts: Vec<String> = Vec::new();
+    if row.kind() == TabKind::Group {
+        facts.push("group".to_owned());
+    }
     if row.active() {
-        facts.push("active");
+        facts.push("active".to_owned());
     }
     if row.pinned() {
-        facts.push("pinned");
+        facts.push("pinned".to_owned());
+    }
+    if row.collapsed() {
+        facts.push("collapsed".to_owned());
+    }
+    if !row.group_name().is_empty() && row.kind() != TabKind::Group {
+        facts.push(format!("in group {}", row.group_name()));
+    }
+    if !row.color().is_empty() {
+        facts.push(format!("colour {}", row.color()));
     }
     match row.lifecycle() {
         TabLifecycle::Live => {}
-        TabLifecycle::Unloaded => facts.push("unloaded"),
-        TabLifecycle::Crashed => facts.push("crashed"),
+        TabLifecycle::Unloaded => facts.push("unloaded".to_owned()),
+        TabLifecycle::Crashed => facts.push("crashed".to_owned()),
     }
-    let description = if facts.is_empty() {
-        "tab".to_owned()
+    let kind = if row.kind() == TabKind::Group {
+        "group"
     } else {
-        format!("tab: {}", facts.join(", "))
+        "tab"
+    };
+    let description = if facts.is_empty() {
+        kind.to_owned()
+    } else {
+        format!("{kind}: {}", facts.join(", "))
     };
     label.update_property(&[
         gtk::accessible::Property::Label(row.title()),
@@ -440,7 +478,11 @@ fn describe_tab(label: &gtk::Label, row: &TabRow, index: usize, total: usize, ha
     ]);
     label.update_state(&[
         gtk::accessible::State::Selected(if row.active() { Some(true) } else { None }),
-        gtk::accessible::State::Expanded(if has_children { Some(true) } else { None }),
+        gtk::accessible::State::Expanded(if row.has_children() {
+            Some(!row.collapsed())
+        } else {
+            None
+        }),
     ]);
     label.update_relation(&[
         gtk::accessible::Relation::PosInSet((index + 1) as i32),
@@ -564,10 +606,21 @@ type PromptClick = Rc<RefCell<Option<Rc<dyn Fn(PromptChoice)>>>>;
 /// owns tab order and which tab is active.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TabChoice {
-    /// A primary click: make this tab the active one.
+    /// A primary click: make this tab active, or toggle a group's collapse.
     Activate(u64),
-    /// A middle click: close this tab.
+    /// A middle click or close mark: close this row's whole branch.
     Close(u64),
+    /// Click the collapse marker: toggle this row's collapsed state.
+    Collapse(u64),
+    /// Drag this branch onto a target row with a placement.
+    Move {
+        /// The dragged row's id.
+        id: u64,
+        /// The row it landed on; `None` is the top-level end.
+        target: Option<u64>,
+        /// Where it landed relative to the target.
+        placement: TabPlacement,
+    },
     /// A primary click on the + button: open a new tab on the start page.
     New,
 }
@@ -590,6 +643,10 @@ struct TabWidget {
     close: gtk::Label,
     /// The core's id for the tab this row draws now, shared with both gestures.
     id: Rc<Cell<u64>>,
+    /// The row's current depth, so a click near the left can hit its collapse marker.
+    depth: Rc<Cell<u32>>,
+    /// Whether the row has children, so only a parent row has a collapse hit area.
+    has_children: Rc<Cell<bool>>,
 }
 
 /// A chrome backend that draws with GTK 4.
@@ -1098,23 +1155,33 @@ impl NativeChrome {
                     // The role is set before the label is added to the strip,
                     // while its accessible context is not yet realised.
                     label.set_accessible_role(gtk::AccessibleRole::Tab);
-                    // The row's own id, so a gesture reads the tab it is drawing now
-                    // rather than the one it was built for.
+                    // The row's own id, depth and child fact, so a gesture reads
+                    // the row it is drawing now rather than the one it was built for.
                     let id: Rc<Cell<u64>> = Rc::new(Cell::new(0));
+                    let depth: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+                    let has_children: Rc<Cell<bool>> = Rc::new(Cell::new(false));
                     let clicked = Rc::clone(&self.tab_click);
                     let clicked_id = Rc::clone(&id);
+                    let clicked_depth = Rc::clone(&depth);
+                    let clicked_children = Rc::clone(&has_children);
                     let click = gtk::GestureClick::new();
                     // `set_button(0)` receives every button, and the released signal
-                    // names which one it was: a primary click selects the tab, a
-                    // middle click closes it, and any other button is not a tab
-                    // action.  An id of 0 means no row has been drawn in this slot.
+                    // names which one it was: a primary click on the collapse marker
+                    // toggles collapse, a primary click elsewhere selects the tab (or
+                    // toggles a group), a middle click closes the branch, and any
+                    // other button is not a row action.  An id of 0 means no row has
+                    // been drawn in this slot.
                     click.set_button(0);
-                    click.connect_released(move |gesture, _presses, _x, _y| {
+                    click.connect_released(move |gesture, _presses, x, _y| {
                         let id = clicked_id.get();
                         if id == 0 {
                             return;
                         }
+                        let marker_end = 18.0 + f64::from(clicked_depth.get()) * 16.0;
                         let choice = match gesture.current_button() {
+                            1 if clicked_children.get() && x < marker_end => {
+                                TabChoice::Collapse(id)
+                            }
                             1 => TabChoice::Activate(id),
                             2 => TabChoice::Close(id),
                             _ => return,
@@ -1124,6 +1191,23 @@ impl NativeChrome {
                         }
                     });
                     label.add_controller(click);
+                    // Drag the row onto another row: the drag carries the row's id
+                    // as a string, and a row's drop target reads it and asks the
+                    // core to move the branch before, after or into the target.
+                    let drag_id = Rc::clone(&id);
+                    let drag = gtk::DragSource::new();
+                    drag.set_actions(gtk::gdk::DragAction::MOVE);
+                    drag.connect_prepare(move |_drag, _x, _y| {
+                        let id = drag_id.get();
+                        if id == 0 {
+                            None
+                        } else {
+                            Some(gtk::gdk::ContentProvider::for_value(
+                                &id.to_string().to_value(),
+                            ))
+                        }
+                    });
+                    label.add_controller(drag);
                     // The close mark: its own button, with its own gesture, so a
                     // primary click on the mark closes the tab while a primary click
                     // on the title still selects it.  The role is set here, before
@@ -1155,6 +1239,51 @@ impl NativeChrome {
                     row_box.set_hexpand(fill);
                     row_box.append(&label);
                     row_box.append(&close);
+                    // Drop target: a branch dropped on this row lands before, after
+                    // or into it depending on which third of the row the pointer is
+                    // in along the strip's direction.
+                    let drop =
+                        gtk::DropTarget::new(gtk::glib::Type::STRING, gtk::gdk::DragAction::MOVE);
+                    let drop_target_id = Rc::clone(&id);
+                    let drop_click = Rc::clone(&self.tab_click);
+                    let drop_widget = row_box.clone();
+                    drop.connect_drop(move |_drop, value, x, y| {
+                        let Ok(source) = value
+                            .get::<String>()
+                            .ok()
+                            .and_then(|text| text.parse::<u64>().ok())
+                            .ok_or(())
+                        else {
+                            return false;
+                        };
+                        let target = drop_target_id.get();
+                        if target == 0 {
+                            return false;
+                        }
+                        let width = f64::from(drop_widget.width().max(1));
+                        let height = f64::from(drop_widget.height().max(1));
+                        let fraction = if width >= height {
+                            x / width
+                        } else {
+                            y / height
+                        };
+                        let placement = if fraction < 0.34 {
+                            TabPlacement::Before
+                        } else if fraction > 0.67 {
+                            TabPlacement::After
+                        } else {
+                            TabPlacement::Into
+                        };
+                        if let Some(callback) = drop_click.borrow().as_ref() {
+                            callback(TabChoice::Move {
+                                id: source,
+                                target: Some(target),
+                                placement,
+                            });
+                        }
+                        true
+                    });
+                    row_box.add_controller(drop);
                     self.tabs.append(&row_box);
                     added_row = true;
                     let widget = TabWidget {
@@ -1162,12 +1291,16 @@ impl NativeChrome {
                         label,
                         close,
                         id,
+                        depth,
+                        has_children,
                     };
                     self.tab_labels.push(widget.clone());
                     widget
                 }
             };
             widget.id.set(row.id());
+            widget.depth.set(row.depth());
+            widget.has_children.set(row.has_children());
             widget.row.set_visible(true);
             widget.close.set_visible(true);
             // A layout change reparents the same rows; the strip's direction
@@ -1206,11 +1339,24 @@ impl NativeChrome {
             } else {
                 label.remove_css_class(TAB_CRASHED);
             }
-            let has_children = strip
-                .rows()
-                .get(index + 1)
-                .is_some_and(|next| next.depth() > row.depth());
-            describe_tab(label, row, index, strip.rows().len(), has_children);
+            if row.kind() == TabKind::Group {
+                label.add_css_class(TAB_GROUP);
+            } else {
+                label.remove_css_class(TAB_GROUP);
+            }
+            if row.collapsed() {
+                label.add_css_class(TAB_COLLAPSED);
+            } else {
+                label.remove_css_class(TAB_COLLAPSED);
+            }
+            for color in TAB_COLORS {
+                let class = format!("anansi-tab-color-{color}");
+                label.remove_css_class(&class);
+            }
+            if TAB_COLORS.contains(&row.color()) {
+                label.add_css_class(&format!("anansi-tab-color-{}", row.color()));
+            }
+            describe_tab(label, row, index, strip.rows().len());
         }
         for widget in self.tab_labels.iter().skip(strip.rows().len()) {
             widget.row.set_visible(false);
@@ -1239,11 +1385,12 @@ impl NativeChrome {
         *self.prompt_click.borrow_mut() = Some(Rc::new(callback));
     }
 
-    /// Run `callback` for a click on a tab: which tab, and whether it was asked to
-    /// activate or to close.
+    /// Run `callback` for a gesture on a tab row: which row, and whether it was asked
+    /// to activate, close, collapse or move.
     ///
-    /// The tab labels hit-test themselves, so no window coordinates and no strip
-    /// geometry cross the process boundary; the callback carries the core's tab id.
+    /// The tab rows hit-test themselves, so no window coordinates and no strip
+    /// geometry cross the process boundary; the callback carries the core's node id,
+    /// and a move carries the target id and placement.
     /// Every gesture reads the shared cell, so a label built after this call works the
     /// same as one built before it, and a bar without a callback simply ignores clicks.
     pub fn connect_tab_click(&mut self, callback: impl Fn(TabChoice) + 'static) {
@@ -1753,7 +1900,8 @@ mod tests {
         prompt_title_text, tab_row_text, tab_rows_fill, which_key_text,
     };
     use crate::state::{
-        Prompt, PromptAnchor, PromptRow, StripPosition, TabLifecycle, TabRow, WhichKey, WhichKeyRow,
+        Prompt, PromptAnchor, PromptRow, StripPosition, TabKind, TabLifecycle, TabRow, WhichKey,
+        WhichKeyRow,
     };
 
     #[test]
@@ -1826,6 +1974,28 @@ mod tests {
     fn an_ordinary_row_leaves_room_for_the_active_marker() {
         let row = TabRow::new(1, "Home", false, false, 0);
         assert_eq!(tab_row_text(&row), "  Home");
+    }
+
+    #[test]
+    fn a_parent_row_draws_its_collapse_marker() {
+        let open = TabRow::new(1, "Parent", false, false, 0).with_collapse(false, true);
+        assert_eq!(tab_row_text(&open), "▾   Parent");
+        let closed = open.with_collapse(true, true);
+        assert_eq!(tab_row_text(&closed), "▸   Parent");
+        let child = TabRow::new(2, "Child", false, false, 1).with_group(3, "Work", "blue");
+        assert_eq!(child.group_id(), Some(3));
+        assert_eq!(child.group_name(), "Work");
+        assert_eq!(child.color(), "blue");
+        assert_eq!(tab_row_text(&child), "    Child");
+    }
+
+    #[test]
+    fn a_group_row_draws_its_kind_and_markers() {
+        let group = TabRow::group(3, "Work", 0, true, true, "blue");
+        assert_eq!(group.kind(), TabKind::Group);
+        assert_eq!(group.group_id(), Some(3));
+        assert_eq!(group.color(), "blue");
+        assert_eq!(tab_row_text(&group), "▸ [group] Work");
     }
 
     #[test]

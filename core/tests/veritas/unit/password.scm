@@ -13,6 +13,7 @@
   #:use-module (veritas veritas)
   #:use-module (anansi password)
   #:use-module (ice-9 textual-ports)
+  #:use-module (json)
   #:use-module (srfi srfi-1)
   #:export (spec))
 
@@ -83,6 +84,113 @@
                   [else attributes]))]
          [else (cons 1 "")]))
      (lambda () (reverse (vector-ref calls 0))))))
+
+;; A fake `op' CLI process.  It records every (mode arguments stdin) call,
+;; answers a scripted 1Password vault and can fail with a status.  The item JSON
+;; shapes follow `op item get --format json': fields have a purpose, and the
+;; website is in the top-level `urls` array.
+(define* (op-login-item id origin username password
+                        #:key (title id) (note "keep me"))
+  (scm->json-string
+   (list (cons "id" id)
+         (cons "title" title)
+         (cons "category" "LOGIN")
+         (cons "urls"
+               (vector (list (cons "label" "website")
+                             (cons "primary" #t)
+                             (cons "href" origin))))
+         (cons "fields"
+               (vector
+                (list (cons "id" "username")
+                      (cons "type" "STRING")
+                      (cons "purpose" "USERNAME")
+                      (cons "label" "username")
+                      (cons "value" username))
+                (list (cons "id" "password")
+                      (cons "type" "CONCEALED")
+                      (cons "purpose" "PASSWORD")
+                      (cons "label" "password")
+                      (cons "value" password))
+                (list (cons "id" "notesPlain")
+                      (cons "type" "STRING")
+                      (cons "purpose" "NOTES")
+                      (cons "label" "notesPlain")
+                      (cons "value" note)))))))
+
+(define (op-item-list-json items)
+  (scm->json-string
+   (list->vector
+    (map (lambda (entry)
+           (let* ((id (car entry))
+                  (item (catch #t
+                               (lambda ()
+                                 (json->scm (open-input-string (cdr entry))))
+                               (lambda arguments #f))))
+             (if (and (list? item) (assoc-ref item "urls"))
+               (list (cons "id" id)
+                     (cons "title" (assoc-ref item "title"))
+                     (cons "urls" (assoc-ref item "urls")))
+               (list (cons "id" id) (cons "title" id)))))
+         items))))
+
+(define* (make-onepassword-script
+          #:key
+          (items (list
+                  (cons "item-alice"
+                        (op-login-item "item-alice"
+                                       "https://example.com/login"
+                                       "alice" "alicepass"
+                                       #:note "alice note"))
+                  (cons "item-bob"
+                        (op-login-item "item-bob"
+                                       "https://example.com/account"
+                                       "bob" "bobpass"))
+                  (cons "item-other"
+                        (op-login-item "item-other"
+                                       "https://other.example/"
+                                       "alice" "otherpass"))
+                  (cons "item-http"
+                        (op-login-item "item-http"
+                                       "http://example.com/"
+                                       "alice" "httppass"))))
+          (list-status 0)
+          (list-json #f)
+          (get-status 0)
+          (save-status 0)
+          (save-output "{\"id\":\"item-new\"}"))
+  (let ((calls (vector '())))
+    (cons
+     (lambda (mode arguments stdin)
+       (vector-set! calls 0 (cons (list mode arguments stdin)
+                                  (vector-ref calls 0)))
+       (if (not (and (pair? arguments) (equal? (first arguments) "item")))
+         (cons 1 "")
+         (let ((verb (and (pair? (cdr arguments)) (second arguments))))
+           (cond
+             [(equal? verb "list")
+              (cons list-status (or list-json (op-item-list-json items)))]
+             [(equal? verb "get")
+              (let ((id (third arguments)))
+                (cons get-status (or (and id (assoc-ref items id)) "")))]
+             [(equal? verb "create") (cons save-status save-output)]
+             [(equal? verb "edit") (cons save-status "")]
+             [else (cons 1 "")]))))
+     (lambda () (reverse (vector-ref calls 0))))))
+
+(define (op-call script verb)
+  (find (lambda (call)
+          (and (equal? (first (cadr call)) "item")
+            (equal? (second (cadr call)) verb)))
+        (script-calls script)))
+
+(define (op-field-value-in text id)
+  (let* ((object (json->scm (open-input-string text)))
+         (fields (assoc-ref object "fields"))
+         (field (find (lambda (candidate)
+                        (and (pair? candidate)
+                          (equal? (assoc-ref candidate "id") id)))
+                      (vector->list fields))))
+    (and field (assoc-ref field "value"))))
 
 ;; The sentence a `password-error' names, or #f when THUNK raised none.
 (define (password-refusal-message thunk)
@@ -490,6 +598,216 @@
                                                   "/tmp/passwords.kdbx"
                                                   #:key-file 3)))
         #:name "the key file is a path"))
+
+    (test "the 1Password backend lists matching logins and sorts by user name"
+      (let* ((script (make-onepassword-script))
+             (backend (make-onepassword-backend (script-runner script)
+                                                #:vault "Private"))
+             (credentials ((password-backend-list backend)
+                           "https://Example.COM/account?next=1")))
+        (assert-equal #:expect '("alice" "bob")
+          #:got (map credential-username credentials)
+          #:name "items for the origin are sorted by user name")
+        (assert-equal #:expect '("item-alice" "item-bob")
+          #:got (map credential-name credentials)
+          #:name "each credential carries its 1Password item ID")
+        (assert-equal #:expect '("alicepass" "bobpass")
+          #:got (map credential-secret credentials)
+          #:name "the password field is read for each item")
+        (assert-equal #:expect '("https://example.com" "https://example.com")
+          #:got (map credential-origin credentials)
+          #:name "every credential carries the canonical origin")
+        (assert-equal #:expect 3 #:got (length (script-calls script))
+          #:name "the list and one get per matching login summary were run")
+        (let ((call (car (script-calls script))))
+          (assert-equal #:expect 'read #:got (car call)
+            #:name "the listing is a read")
+          (assert-equal #:expect '("item" "list" "--categories" "login"
+                                  "--format" "json" "--vault" "Private")
+            #:got (cadr call)
+            #:name "the adapter passes the op subcommand and vault")
+          (assert-equal #:expect #f #:got (caddr call)
+            #:name "a read has no standard input"))
+        (let ((call (cadr (script-calls script))))
+          (assert-equal #:expect '("item" "get" "item-alice" "--format" "json"
+                                  "--vault" "Private")
+            #:got (cadr call)
+            #:name "each item is read by its ID in the selected vault"))
+        (assert-false (any (lambda (call) (member "alicepass" (cadr call)))
+                           (script-calls script))
+          #:name "no secret appears in an argument list")))
+
+    (test "the 1Password backend omits --vault when no vault is named"
+      (let* ((script (make-onepassword-script #:items '()))
+             (backend (make-onepassword-backend (script-runner script))))
+        (assert-equal #:expect '()
+          #:got ((password-backend-list backend) "https://example.com/")
+          #:name "an empty item list is no credentials")
+        (assert-equal #:expect '("item" "list" "--categories" "login"
+                                "--format" "json")
+          #:got (cadr (car (script-calls script)))
+          #:name "no vault option is passed, so op uses its default")))
+
+    (test "saving a new 1Password login sends a JSON template on stdin"
+      (let* ((script (make-onepassword-script #:items '()))
+             (backend (make-onepassword-backend (script-runner script)
+                                                #:vault "Private"))
+             (credential (make-credential #:origin "https://Example.com/login?q=1"
+                                          #:username "alice" #:secret "s3cret"))
+             (saved ((password-backend-save backend) credential))
+             (call (op-call script "create"))
+             (args (cadr call))
+             (stdin (caddr call)))
+        (assert-equal #:expect 'write-read #:got (car call)
+          #:name "the create writes stdin and reads the JSON answer")
+        (assert-equal #:expect '("item" "create" "--format" "json"
+                                "--url" "https://example.com" "--vault" "Private"
+                                "-")
+          #:got args
+          #:name "create names the website and asks for JSON from stdin")
+        (assert-false (string-contains (string-join args " ") "s3cret")
+          #:name "the secret is absent from the argument list")
+        (assert-false (string-contains (string-join args " ") "alice")
+          #:name "the user name is absent from the argument list too")
+        (assert-equal #:expect "https://example.com (alice)"
+          #:got (assoc-ref (json->scm (open-input-string stdin)) "title")
+          #:name "the new item's title names its origin and user")
+        (assert-equal #:expect "LOGIN"
+          #:got (assoc-ref (json->scm (open-input-string stdin)) "category")
+          #:name "the template is a Login item")
+        (assert-equal #:expect "alice" #:got (op-field-value-in stdin "username")
+          #:name "the template carries the user name in its field")
+        (assert-equal #:expect "s3cret" #:got (op-field-value-in stdin "password")
+          #:name "the template carries the secret on stdin")
+        (assert-equal #:expect "item-new" #:got (credential-name saved)
+          #:name "the saved credential takes the new item's ID")))
+
+    (test "saving an existing 1Password login edits the item and preserves fields"
+      (let* ((script (make-onepassword-script))
+             (backend (make-onepassword-backend (script-runner script)
+                                                #:vault "Private"))
+             (credential (make-credential #:origin "https://example.com/other"
+                                          #:username "alice" #:secret "new-secret"))
+             (saved ((password-backend-save backend) credential))
+             (call (op-call script "edit"))
+             (args (cadr call))
+             (stdin (caddr call))
+             (item (json->scm (open-input-string stdin))))
+        (assert-equal #:expect 'write-read #:got (car call)
+          #:name "the edit writes stdin and reads the command's answer")
+        (assert-false (op-call script "create")
+          #:name "an existing login is not created a second time")
+        (assert-equal #:expect '("item" "edit" "item-alice" "--vault" "Private")
+          #:got args
+          #:name "edit names the existing item and vault")
+        (assert-false (string-contains (string-join args " ") "new-secret")
+          #:name "the secret is absent from the argument list")
+        (assert-equal #:expect "alice" #:got (op-field-value-in stdin "username")
+          #:name "the item JSON keeps the user name")
+        (assert-equal #:expect "new-secret" #:got (op-field-value-in stdin "password")
+          #:name "the item JSON updates the password")
+        (assert-equal #:expect "alice note"
+          #:got (op-field-value-in stdin "notesPlain")
+          #:name "the item JSON preserves other fields")
+        (assert-equal #:expect "item-alice" #:got (assoc-ref item "id")
+          #:name "the edit keeps the same item ID")
+        (assert-equal #:expect "item-alice" #:got (credential-name saved)
+          #:name "the saved credential names the edited item")))
+
+    (test "saving a 1Password login for another user creates a new item"
+      (let* ((script (make-onepassword-script))
+             (backend (make-onepassword-backend (script-runner script)
+                                                #:vault "Private"))
+             (saved ((password-backend-save backend)
+                     (make-credential #:origin "https://example.com/"
+                                      #:username "carol" #:secret "carolpass"))))
+        (assert-true (and (op-call script "create") #t)
+          #:name "no existing item matches the origin and user name")
+        (assert-false (op-call script "edit")
+          #:name "another user's item is not overwritten")
+        (assert-equal #:expect "item-new" #:got (credential-name saved)
+          #:name "the new item's ID names the credential")))
+
+    (test "a 1Password login item without a password is not a credential"
+      (let* ((script (make-onepassword-script
+                      #:items (list
+                               (cons "item-empty"
+                                     (op-login-item "item-empty"
+                                                    "https://example.com/"
+                                                    "alice" "")))))
+             (backend (make-onepassword-backend (script-runner script))))
+        (assert-equal #:expect '()
+          #:got ((password-backend-list backend) "https://example.com/")
+          #:name "an item without a usable password is skipped")))
+
+    (test "a locked or missing 1Password CLI is a named refusal"
+      (let* ((script (make-onepassword-script #:list-status 2))
+             (backend (make-onepassword-backend (script-runner script)
+                                                #:vault "Private")))
+        (assert-matches #:pattern (make-regexp "1Password CLI could not read .*status 2")
+          #:got (password-refusal-message
+                 (lambda () ((password-backend-list backend) "https://example.com/")))
+          #:name "the status is in the sentence"))
+      (let* ((script (make-onepassword-script #:list-status 127))
+             (backend (make-onepassword-backend (script-runner script)
+                                                #:vault "Private")))
+        (assert-matches #:pattern (make-regexp "op executable was not found")
+          #:got (password-refusal-message
+                 (lambda () ((password-backend-list backend) "https://example.com/")))
+          #:name "a missing op is its own sentence"))
+      (let* ((script (make-onepassword-script #:save-status 3 #:items '()))
+             (backend (make-onepassword-backend (script-runner script)
+                                                #:vault "Private")))
+        (assert-matches #:pattern (make-regexp "refused to save .*status 3")
+          #:got (password-refusal-message
+                 (lambda () ((password-backend-save backend)
+                             (make-credential #:origin "https://example.com/"
+                                              #:username "alice" #:secret "s"))))
+          #:name "a refused save keeps its status"))
+      (let* ((script (make-onepassword-script #:get-status 2))
+             (backend (make-onepassword-backend (script-runner script)
+                                                #:vault "Private")))
+        (assert-matches
+         #:pattern (make-regexp "could not read item item-alice \\(status 2\\)")
+         #:got (password-refusal-message
+                (lambda () ((password-backend-list backend) "https://example.com/")))
+         #:name "a refused item read names the item and status"))
+      (let* ((script (make-onepassword-script #:items '() #:save-output "{}"))
+             (backend (make-onepassword-backend (script-runner script)
+                                                #:vault "Private")))
+        (assert-matches #:pattern (make-regexp "did not answer the new item's id")
+          #:got (password-refusal-message
+                 (lambda () ((password-backend-save backend)
+                             (make-credential #:origin "https://example.com/"
+                                              #:username "alice" #:secret "s"))))
+          #:name "a create answer without an item ID is refused")))
+
+    (test "a malformed 1Password answer is a named refusal"
+      (let* ((script (make-onepassword-script #:list-json "not json"))
+             (backend (make-onepassword-backend (script-runner script))))
+        (assert-matches #:pattern (make-regexp "item list with invalid JSON")
+          #:got (password-refusal-message
+                 (lambda () ((password-backend-list backend) "https://example.com/")))
+          #:name "a malformed item list is refused"))
+      (let* ((script (make-onepassword-script
+                      #:items (list (cons "item-bad" "not json"))))
+             (backend (make-onepassword-backend (script-runner script))))
+        (assert-matches #:pattern (make-regexp "item item-bad with invalid JSON")
+          #:got (password-refusal-message
+                 (lambda () ((password-backend-list backend) "https://example.com/")))
+          #:name "a malformed item is refused by ID")))
+
+    (test "the 1Password backend refuses a bad runner and vault"
+      (assert-matches #:pattern (make-regexp "runner is a procedure")
+        #:got (password-refusal-message
+               (lambda () (make-onepassword-backend #f)))
+        #:name "the runner is a procedure")
+      (assert-matches #:pattern (make-regexp "vault is a non-empty string or #f")
+        #:got (password-refusal-message
+               (lambda () (make-onepassword-backend
+                           (script-runner (make-onepassword-script))
+                           #:vault "")))
+        #:name "the vault is a non-empty string when named"))
 
     (test "the fill script embeds the two values as JSON literals"
       (let* ((credential (make-credential #:origin "https://example.com/"

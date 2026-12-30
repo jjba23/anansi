@@ -24,6 +24,7 @@
 //! | `ANANSI_GUILE` | launcher | `guile` | the interpreter that runs the core |
 //! | `ANANSI_CORE_DIR` | launcher | `core` | the directory the interpreter adds with `-L` |
 //! | `ANANSI_CONFIG` | launcher and core | the platform file | the configuration file this run reads (M3-04) |
+//! | `ANANSI_CONFIG_DIR` | launcher and core | the file's directory, else the platform directory | the directory whose `modes/` child holds user mode files (ADR-106) |
 //! | `ANANSI_IPC_SOCKET` | host and core | — | the absolute socket path this launcher *sets* for both children |
 //! | `ANANSI_IPC_TOKEN` | host and core | — | the 64 lowercase hex characters this launcher *sets* for both children |
 //!
@@ -90,7 +91,7 @@ use std::time::Duration;
 
 use crate::config_cli::{
     self, Action, CHECK_FILE_VARIABLE, CHECK_RESULTS_VARIABLE, CONFIG_ACTION_VARIABLE,
-    CONFIG_VARIABLE, HISTORY_VARIABLE,
+    CONFIG_DIR_VARIABLE, CONFIG_VARIABLE, HISTORY_VARIABLE,
 };
 use crate::platform::platform;
 use anansi_ipc::transport::{SOCKET_VARIABLE, TOKEN_VARIABLE};
@@ -359,6 +360,23 @@ fn resolved_config_with(
         .or_else(|| config_cli::default_path().filter(|path| path.is_file()))
 }
 
+/// The directory whose `modes/` child holds user mode files (ADR-106).
+///
+/// A configuration file's own directory is the answer when the run has a file;
+/// a run without one still has the platform's configuration directory.  A bare
+/// relative file name like `mine.scm` has the current directory as its parent.
+/// `None` only when there is neither a file nor a platform config directory.
+fn resolved_config_dir(config: Option<&Path>) -> Option<PathBuf> {
+    match config {
+        Some(path) => Some(
+            path.parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                .map_or_else(|| PathBuf::from("."), Path::to_path_buf),
+        ),
+        None => config_cli::default_dir(),
+    }
+}
+
 /// Run one of the host's reports, in the host, and return its status (M6-03).
 ///
 /// The report belongs to the host: it is the process that knows the platform and
@@ -468,8 +486,12 @@ fn core_command(action: &str, config: Option<PathBuf>) -> std::process::Command 
         .arg("-c")
         .arg(CORE_INVOCATION)
         .env(CONFIG_ACTION_VARIABLE, action);
+    let config_dir = resolved_config_dir(config.as_deref());
     if let Some(path) = config {
         command.env(CONFIG_VARIABLE, path);
+    }
+    if let Some(directory) = config_dir {
+        command.env(CONFIG_DIR_VARIABLE, directory);
     }
     command
 }
@@ -825,6 +847,9 @@ impl Plan {
             .arg(CORE_INVOCATION);
         if let Some(config) = &self.config {
             command.env(CONFIG_VARIABLE, config);
+        }
+        if let Some(directory) = resolved_config_dir(self.config.as_deref()) {
+            command.env(CONFIG_DIR_VARIABLE, directory);
         }
         command
     }
@@ -1236,6 +1261,19 @@ mod tests {
     }
 
     #[test]
+    fn a_config_file_directory_is_the_mode_directory_parent() {
+        assert_eq!(
+            resolved_config_dir(Some(Path::new("/tmp/anansi/mine.scm"))),
+            Some(PathBuf::from("/tmp/anansi"))
+        );
+        assert_eq!(
+            resolved_config_dir(Some(Path::new("mine.scm"))),
+            Some(PathBuf::from("."))
+        );
+        assert_eq!(resolved_config_dir(None), config_cli::default_dir());
+    }
+
+    #[test]
     fn the_core_command_carries_the_config_file_to_the_child() {
         let runtime_dir = RuntimeDir {
             path: std::env::temp_dir().join(format!(
@@ -1260,16 +1298,21 @@ mod tests {
             config: Some(config.clone()),
         };
         let command = plan.core_command();
-        let carried = command
+        let carried_config = command
             .as_std()
             .get_envs()
             .find(|(name, _)| *name == std::ffi::OsStr::new(CONFIG_VARIABLE))
             .and_then(|(_, value)| value)
             .map(PathBuf::from);
         assert_eq!(
-            carried,
+            carried_config,
             Some(config),
             "the core must receive the file the plan resolved"
+        );
+        assert_eq!(
+            carried(command.as_std(), CONFIG_DIR_VARIABLE).as_deref(),
+            Some("/tmp"),
+            "the core must receive the config directory whose modes/ holds user modes"
         );
     }
 

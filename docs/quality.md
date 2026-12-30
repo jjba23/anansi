@@ -80,9 +80,9 @@ on load, mode change and reload.
 | `keys` | `define-key`, mode keymaps | per-key lookup, prefix state |
 | `events` | `define-hook`, mode event declarations | which events to forward, coalescing |
 | `prompt` | prompt sources and filters | source descriptors, Rust ranking, top-N |
-| `intercept` | blocklist/header/HTTPS rules | request interception, no per-request Lisp |
+| `intercept` | blocklist/adblock/header/HTTPS rules | request interception, no per-request Lisp |
 | `chrome` | mode line, prompt and hint producers | rows and spans to draw |
-| `content` | user scripts/styles, reader mode | preload scripts and CSS injection |
+| `content` | user scripts/styles, reader mode, adblock sheets | preload scripts and CSS injection |
 | `capabilities` | mode declarations | what the mode may ask the platform for |
 
 The host never evaluates Scheme.  Only events with a handler in `events`

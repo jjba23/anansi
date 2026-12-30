@@ -16,8 +16,10 @@
 //! screenshot writes a BMP; a `target=_blank` click asks for a new tab; a stopped
 //! load still ends in a terminal state; clearing one origin's site data answers
 //! counts and a second clear answers zero; a proxy context is set and cleared; a
-//! block rule keeps a request to its host from reaching a local listener, and the
-//! actions WebKitGTK cannot apply are refused by name.
+//! block rule keeps a request to its host from reaching a local listener, path,
+//! page-domain, party, resource-type and allow rules change what a local listener
+//! receives, and the actions and mixed-domain shape WebKitGTK cannot apply are
+//! refused by name.
 
 use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
@@ -32,7 +34,8 @@ use anansi_engine_webkit::{
 use anansi_view::{
     Bitmap, DownloadStatus, Engine, EngineCapabilities, EngineCapability, FindRequest, FrameSerial,
     ImeEvent, LoadState, Point, PointerButton, PointerEvent, ProxyConfig, Rect, RequestAction,
-    RequestRule, Scale, ScrollEvent, Size, ViewEvent, ViewId, device_size,
+    RequestParty, RequestResource, RequestRule, Scale, ScrollEvent, Size, ViewEvent, ViewId,
+    device_size,
 };
 
 /// How long a check waits for the engine.
@@ -1749,6 +1752,121 @@ fn main() {
     );
 
     check(
+        "path, page-domain, party, resource-type and allow rules each change what reaches a local listener",
+        (|| {
+            let settle = |engine: &mut WebKitEngine| {
+                let deadline = Instant::now() + Duration::from_secs(3);
+                let mut discard = Vec::new();
+                while Instant::now() < deadline {
+                    engine.drain_events(&mut discard);
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            };
+            let (page, seen) = blocking_pair()?;
+            // blocking_pair serves a page on localhost with one image from
+            // 127.0.0.1; the listener's entries are the image requests.
+            let run =
+                |engine: &mut WebKitEngine, rules: &[RequestRule]| -> Result<Vec<String>, String> {
+                    engine
+                        .set_intercept_rules(rules)
+                        .map_err(|error| format!("installing the rules failed: {error}"))?;
+                    seen.lock().unwrap().clear();
+                    engine
+                        .navigate(id, &page)
+                        .map_err(|error| format!("navigate failed: {error}"))?;
+                    settle(engine);
+                    let reached = seen
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .map(|entry| entry.lines().next().unwrap_or("").to_owned())
+                        .collect::<Vec<_>>();
+                    Ok(reached)
+                };
+            let host = "127.0.0.1";
+            let cases: [(&str, RequestRule); 8] = [
+                (
+                    "a path rule for another path lets the image through",
+                    RequestRule::new(RequestAction::Block, host, None).with_path("/other"),
+                ),
+                (
+                    "a path rule for the image stops it",
+                    RequestRule::new(RequestAction::Block, host, None).with_path("/pixel-"),
+                ),
+                (
+                    "a page-domain rule for localhost stops it",
+                    RequestRule::new(RequestAction::Block, host, None)
+                        .with_domains(["localhost".to_owned()]),
+                ),
+                (
+                    "a page-domain rule for another site lets it through",
+                    RequestRule::new(RequestAction::Block, host, None)
+                        .with_domains(["example.com".to_owned()]),
+                ),
+                (
+                    "a third-party rule stops the cross-origin image",
+                    RequestRule::new(RequestAction::Block, host, None)
+                        .with_party(RequestParty::ThirdParty),
+                ),
+                (
+                    "a first-party rule lets the cross-origin image through",
+                    RequestRule::new(RequestAction::Block, host, None)
+                        .with_party(RequestParty::FirstParty),
+                ),
+                (
+                    "an image-type rule stops it",
+                    RequestRule::new(RequestAction::Block, host, None)
+                        .with_types([RequestResource::Image]),
+                ),
+                (
+                    "a script-type rule lets the image through",
+                    RequestRule::new(RequestAction::Block, host, None)
+                        .with_types([RequestResource::Script]),
+                ),
+            ];
+            for (label, rule) in cases {
+                let reached = run(&mut engine, std::slice::from_ref(&rule))?;
+                let blocked = reached.is_empty();
+                let expected_block = label.contains(" stops ");
+                if blocked != expected_block {
+                    return Err(format!(
+                        "{label}: reached {reached:?}, expected blocked={expected_block}"
+                    ));
+                }
+            }
+            let excluded = RequestRule::new(RequestAction::Block, host, None)
+                .with_exclude_domains(["localhost".to_owned()]);
+            if !run(&mut engine, std::slice::from_ref(&excluded))?.is_empty() {
+                return Err("an excluded page domain did not stop the rule matching".to_owned());
+            }
+            let not_excluded = RequestRule::new(RequestAction::Block, host, None)
+                .with_exclude_domains(["other.example".to_owned()]);
+            if !run(&mut engine, std::slice::from_ref(&not_excluded))?.is_empty() {
+                return Err("a rule excluding another page domain did not block".to_owned());
+            }
+            // An allow rule wins over a matching block rule regardless of order.
+            let allow = RequestRule::new(RequestAction::Allow, host, None).with_path("/pixel-");
+            let block = RequestRule::new(RequestAction::Block, host, None);
+            let reached = run(&mut engine, &[block.clone(), allow.clone()])?;
+            if reached.is_empty() {
+                return Err(format!(
+                    "an allow rule after a block did not let the request through: {reached:?}"
+                ));
+            }
+            let reached = run(&mut engine, &[allow, block])?;
+            if reached.is_empty() {
+                return Err(format!(
+                    "an allow rule before a block did not win: {reached:?}"
+                ));
+            }
+            engine
+                .set_intercept_rules(&[])
+                .map_err(|error| format!("clearing rules failed: {error}"))?;
+            Ok(())
+        })(),
+    );
+
+    check(
         "an upgrade, redirect or headers rule is refused by its action's name",
         (|| {
             let cases = [
@@ -1782,6 +1900,18 @@ fn main() {
                     }
                     Ok(()) => return Err(format!("a {name} rule was accepted")),
                 }
+            }
+            let mixed = RequestRule::new(RequestAction::Block, "ads.example", None)
+                .with_domains(["site.example".to_owned()])
+                .with_exclude_domains(["skip.example".to_owned()]);
+            match engine.set_intercept_rules(&[mixed]) {
+                Err(error) if error.to_string().contains("included and excluded") => {}
+                Err(error) => {
+                    return Err(format!(
+                        "the mixed-domain refusal did not name both conditions: {error}"
+                    ));
+                }
+                Ok(()) => return Err("a mixed-domain rule was accepted".to_owned()),
             }
             engine
                 .set_intercept_rules(&[])

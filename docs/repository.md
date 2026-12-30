@@ -35,8 +35,10 @@ core/                       Guile 3 (anansi-core)
   anansi/
     api.scm                 the only stable import
     adblock.scm             the filter-list compiler: standard lists to
-                            engine-neutral block and CSS rules (ADR-103)
+                            engine-neutral block, allow and CSS rules (ADR-103)
     buffer.scm window.scm frame.scm mode.scm modes.scm command.scm keys.scm
+    mode-directory.scm      the user mode drop-in loader: scan `modes/`, fresh
+                            module per file, findings (ADR-106)
     hook.scm prompt.scm session.scm session-file.scm download.scm privacy.scm
     ipc.scm config.scm repl.scm find.scm orderless.scm marginalia.scm
     tree.scm                the generic node tree: ids, parents, ordering,
@@ -50,7 +52,7 @@ core/                       Guile 3 (anansi-core)
     face.scm preset.scm policy.scm   faces and UI presets as values, and the
                             policy bundle the host executes
     engine*.scm engines.scm the engine vocabulary the core speaks
-    password.scm proxy.scm  KeePassXC-backed fill and per-view proxy contexts
+    password.scm proxy.scm  pass, KeePassXC and 1Password fill and proxy contexts
     preset.scm              UI presets: a name, a docstring and a checked alist of rows
     crawl.scm               the job-side crawl commands
     checks.scm              the checks the configuration and the tree answer

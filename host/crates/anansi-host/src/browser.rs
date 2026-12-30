@@ -83,8 +83,8 @@ use serde_json::{Value, json};
 
 use anansi_chrome::{
     ChromeLayout, ChromeState, ChromeWindow, DisplayInfo, Echo, Faces, KeyClaims, ModeLine,
-    PageEvent, PageFrame, PageInput, PageSurface, Pane, Prompt, TabAction, TabStrip, WhichKey,
-    WhichKeyRow, WindowState,
+    PageEvent, PageFrame, PageInput, PageSurface, Pane, Prompt, TabAction, TabPlacement, TabStrip,
+    WhichKey, WhichKeyRow, WindowState,
 };
 use anansi_engine_mock::{MockEngine, Script};
 use anansi_input::{Chord, Focus, Key, Route, Router, Snapshot};
@@ -1599,19 +1599,43 @@ impl Browser {
         let rules: Vec<RequestRule> = bundle
             .intercept()
             .iter()
-            .map(|rule| match rule.action() {
-                PolicyAction::Block => RequestRule::new(RequestAction::Block, rule.pattern(), None),
-                PolicyAction::Upgrade => {
-                    RequestRule::new(RequestAction::Upgrade, rule.pattern(), None)
+            .map(|rule| {
+                let mut request = match rule.action() {
+                    PolicyAction::Block => {
+                        RequestRule::new(RequestAction::Block, rule.pattern(), None)
+                    }
+                    PolicyAction::Allow => {
+                        RequestRule::new(RequestAction::Allow, rule.pattern(), None)
+                    }
+                    PolicyAction::Upgrade => {
+                        RequestRule::new(RequestAction::Upgrade, rule.pattern(), None)
+                    }
+                    PolicyAction::Redirect => RequestRule::new(
+                        RequestAction::Redirect,
+                        rule.pattern(),
+                        rule.to().map(str::to_owned),
+                    ),
+                    PolicyAction::Headers => RequestRule::rewriting_headers(
+                        rule.pattern(),
+                        rule.headers().iter().cloned(),
+                    ),
+                };
+                if let Some(path) = rule.path() {
+                    request = request.with_path(path);
                 }
-                PolicyAction::Redirect => RequestRule::new(
-                    RequestAction::Redirect,
-                    rule.pattern(),
-                    rule.to().map(str::to_owned),
-                ),
-                PolicyAction::Headers => {
-                    RequestRule::rewriting_headers(rule.pattern(), rule.headers().iter().cloned())
+                if !rule.domains().is_empty() {
+                    request = request.with_domains(rule.domains().iter().cloned());
                 }
+                if !rule.exclude_domains().is_empty() {
+                    request = request.with_exclude_domains(rule.exclude_domains().iter().cloned());
+                }
+                if let Some(party) = rule.party() {
+                    request = request.with_party(party);
+                }
+                if !rule.types().is_empty() {
+                    request = request.with_types(rule.types().iter().copied());
+                }
+                request
             })
             .collect();
         self.engine.set_intercept_rules(&rules).map_err(|error| {
@@ -3365,16 +3389,22 @@ impl Browser {
         ));
     }
 
-    /// Forward a click on a tab in the strip to the core, and answer whether one was.
+    /// Forward a gesture on a tab-strip row to the core, and answer whether one was.
     ///
-    /// The window hit-tests its own tab labels and names the tab by the core's id and
-    /// the action the click asked for.  The core owns tab order and which tab is
-    /// active, so this host only checks the strip it last drew still offers that id and
-    /// sends one reliable @code{tab.click}, which the core applies through the same
-    /// switch and close paths its keyboard commands use.  An id the strip no longer
-    /// offers does nothing: a click can race a strip that changed, and acting on a
-    /// stale id would switch to or close a tab the person is not pointing at.
-    pub fn tab_click(&mut self, id: u64, action: TabAction) -> bool {
+    /// The window hit-tests its own rows and names the row by the core's id and the
+    /// action the gesture asked for.  The core owns the tree and which tab is active,
+    /// so this host only checks the strip it last drew still offers that id (and the
+    /// move target, when one is named) and sends one reliable @code{tab.click}, which
+    /// the core applies through the same rules its keyboard commands use.  An id the
+    /// strip no longer offers does nothing: a gesture can race a strip that changed,
+    /// and acting on a stale id would act on a row the person is not pointing at.
+    pub fn tab_click(
+        &mut self,
+        id: u64,
+        action: TabAction,
+        target: Option<u64>,
+        placement: Option<TabPlacement>,
+    ) -> bool {
         if !self.strip.rows().iter().any(|row| row.id() == id) {
             return false;
         }
@@ -3384,6 +3414,28 @@ impl Browser {
         let action = match action {
             TabAction::Activate => "activate",
             TabAction::Close => "close",
+            TabAction::Collapse => "collapse",
+            TabAction::Move => {
+                let Some(placement) = placement else {
+                    return false;
+                };
+                if placement == TabPlacement::Into && target.is_none() {
+                    return false;
+                }
+                if let Some(target) = target {
+                    if !self.strip.rows().iter().any(|row| row.id() == target) {
+                        return false;
+                    }
+                }
+                let mut payload = json!({
+                    "tab": id,
+                    "action": "move",
+                    "target": target,
+                    "placement": placement.name(),
+                });
+                let _ = commands.send(Outgoing::new(EventName::TabClick, payload.take()));
+                return true;
+            }
         };
         let _ = commands.send(Outgoing::new(
             EventName::TabClick,
@@ -4611,12 +4663,13 @@ fn context_target_text(value: Option<&Value>) -> Option<String> {
 /// wrapped in a function because the engine's `evaluate` takes one expression, so its
 /// statements are valid.  Both run after the document has finished (M6-05).
 pub fn content_script(rule: &ContentRule, position: usize, text: &str) -> String {
+    let guard = content_guard(rule);
     match rule.kind() {
         ContentKind::Css => {
             let id = json!(format!("anansi-content-{}-{position}", rule.mode())).to_string();
             let text = json!(text).to_string();
             format!(
-                "(function(){{const id={id};const css={text};\
+                "(function(){{{guard}const id={id};const css={text};\
                  const key='__anansiContentSheets';\
                  const sheets=window[key]||(window[key]={{}});\
                  let sheet=sheets[id];\
@@ -4627,8 +4680,36 @@ pub fn content_script(rule: &ContentRule, position: usize, text: &str) -> String
                  }}return 'ok';}})()"
             )
         }
-        ContentKind::Script => format!("(function(){{{text}\n}})()"),
+        ContentKind::Script => format!("(function(){{{guard}{text}\n}})()"),
     }
+}
+
+/// The page-host guard a scoped content rule runs before its sheet or script.
+///
+/// A site matches the page when the hostname is the site or a subdomain of it;
+/// an excluded site always wins.  `sites` empty means every page, and
+/// `exclude-sites` empty removes nothing.  The guard is empty for a generic rule,
+/// so an unscoped rule's script is the script it always was.
+fn content_guard(rule: &ContentRule) -> String {
+    if rule.sites().is_empty() && rule.exclude_sites().is_empty() {
+        return String::new();
+    }
+    let normalize = |domains: &[String]| -> Vec<String> {
+        domains
+            .iter()
+            .map(|domain| domain.trim().to_ascii_lowercase())
+            .collect()
+    };
+    let sites = json!(normalize(rule.sites())).to_string();
+    let excludes = json!(normalize(rule.exclude_sites())).to_string();
+    format!(
+        "const host=location.hostname.toLowerCase();\
+         const matchSite=function(domain){{return host===domain||host.endsWith('.'+domain);}};\
+         const sites={sites};const excludes={excludes};\
+         if((sites.length&&!sites.some(matchSite))||excludes.some(matchSite)){{\
+           return 'skipped';\
+         }}\n"
+    )
 }
 
 #[cfg(test)]
@@ -4655,7 +4736,7 @@ mod tests {
         assert!(line.ends_with("characters)"));
     }
 
-    use anansi_chrome::{PageEvent, PageInput, TabAction};
+    use anansi_chrome::{PageEvent, PageInput, TabAction, TabPlacement};
     use anansi_engine_mock::{Input, MockEngine, Received, Script};
     use anansi_ipc::{ErrorKind, EventName};
     use anansi_view::{
@@ -4665,7 +4746,7 @@ mod tests {
 
     use super::{
         Browser, CONTEXT_TARGET_LIMIT, ENGINE_NAMES, Engines, MODE_LINE_SPANS_MAX, chord_of,
-        context_target_script, parse_context_target, set_engine_url, window_rect,
+        content_script, context_target_script, parse_context_target, set_engine_url, window_rect,
     };
 
     /// The double this host drives, as a handle a test can read beside the browser.
@@ -4753,6 +4834,106 @@ mod tests {
             ["runme".to_owned()],
             "and a refused bundle leaves the installed list in force"
         );
+    }
+
+    #[test]
+    fn an_allow_rule_and_its_matchers_reach_the_engine() {
+        let engine = double();
+        let mut browser = Browser::with_sink(Engines::Mock(engine.clone()), None, None);
+        let mut bundle: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../protocol/fixtures/policy.json"))
+                .expect("the fixture is the bundle --dump-policy prints");
+        bundle["intercept"] = json!([
+            {
+                "mode": "adblock",
+                "action": "block",
+                "pattern": "example.com",
+                "path": "/ads/",
+                "domains": ["example.com", "news.example.com"],
+                "exclude-domains": ["skip.example.com"],
+                "party": "third-party",
+                "types": ["script", "image"]
+            },
+            {
+                "mode": "adblock",
+                "action": "allow",
+                "pattern": "example.com",
+                "path": "/ok",
+                "types": ["script"]
+            }
+        ]);
+        browser
+            .set_policy(&bundle)
+            .expect("an allow rule and matchers are a bundle this host reads");
+        assert_eq!(browser.intercept.len(), 2);
+        let rules = engine.intercept_rules();
+        assert_eq!(rules.len(), 2, "both rules reach the engine");
+        assert_eq!(rules[0].action(), anansi_view::RequestAction::Block);
+        assert_eq!(rules[0].path(), Some("/ads/"));
+        assert_eq!(
+            rules[0].domains(),
+            ["example.com".to_owned(), "news.example.com".to_owned()]
+        );
+        assert_eq!(rules[0].exclude_domains(), ["skip.example.com".to_owned()]);
+        assert_eq!(
+            rules[0].party().map(|party| party.name()),
+            Some("third-party")
+        );
+        assert_eq!(
+            rules[0]
+                .types()
+                .iter()
+                .map(|kind| kind.name())
+                .collect::<Vec<_>>(),
+            ["script", "image"]
+        );
+        assert_eq!(rules[1].action(), anansi_view::RequestAction::Allow);
+        assert_eq!(rules[1].path(), Some("/ok"));
+        assert_eq!(rules[1].to(), None);
+    }
+
+    #[test]
+    fn a_scoped_content_rule_guards_its_hostname_and_a_generic_one_does_not() {
+        let mut value: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../protocol/fixtures/policy.json"))
+                .expect("the fixture is the bundle --dump-policy prints");
+        value["content"] = json!([
+            {
+                "mode": "adblock",
+                "kind": "css",
+                "text": ".scoped { display: none !important; }",
+                "sites": ["Example.COM"],
+                "exclude-sites": ["Skip.Example.com"]
+            },
+            {
+                "mode": "adblock",
+                "kind": "css",
+                "text": ".generic { display: none !important; }"
+            }
+        ]);
+        let bundle = crate::policy::Bundle::decode(&value.to_string())
+            .expect("scoped and generic sheets decode");
+        let scoped = content_script(
+            &bundle.content()[0],
+            0,
+            ".scoped { display: none !important; }",
+        );
+        assert!(scoped.contains("location.hostname"), "{scoped}");
+        assert!(scoped.contains("\"sites\":[]") == false);
+        assert!(scoped.contains("const sites=[\"example.com\"]"), "{scoped}");
+        assert!(
+            scoped.contains("const excludes=[\"skip.example.com\"]"),
+            "{scoped}"
+        );
+        assert!(scoped.contains("matchSite"), "{scoped}");
+        assert!(!scoped.contains("Example.COM"), "{scoped}");
+        let generic = content_script(
+            &bundle.content()[1],
+            0,
+            ".generic { display: none !important; }",
+        );
+        assert!(!generic.contains("location.hostname"), "{generic}");
+        assert!(!generic.contains("matchSite"), "{generic}");
     }
 
     #[test]
@@ -6208,7 +6389,7 @@ mod tests {
             .expect("a two-tab strip is accepted");
 
         assert!(
-            browser.tab_click(2, TabAction::Activate),
+            browser.tab_click(2, TabAction::Activate, None, None),
             "a click on a tab the strip offers is sent"
         );
         let clicked = routed.try_recv().expect("the tab click reached the core");
@@ -6216,7 +6397,7 @@ mod tests {
         assert_eq!(clicked.payload, json!({ "tab": 2, "action": "activate" }));
 
         assert!(
-            browser.tab_click(1, TabAction::Close),
+            browser.tab_click(1, TabAction::Close, None, None),
             "a middle click closes a tab the strip offers"
         );
         let closed = routed.try_recv().expect("the tab close reached the core");
@@ -6224,13 +6405,56 @@ mod tests {
         assert_eq!(closed.payload, json!({ "tab": 1, "action": "close" }));
 
         assert!(
-            !browser.tab_click(9, TabAction::Activate),
+            !browser.tab_click(9, TabAction::Activate, None, None),
             "a tab the strip no longer offers is not sent"
         );
         assert!(
             routed.try_recv().is_err(),
             "a stale tab click sends nothing"
         );
+
+        assert!(
+            browser.tab_click(2, TabAction::Collapse, None, None),
+            "a collapse gesture on a row the strip offers is sent"
+        );
+        let collapsed = routed.try_recv().expect("the collapse reached the core");
+        assert_eq!(collapsed.name, EventName::TabClick);
+        assert_eq!(collapsed.payload, json!({ "tab": 2, "action": "collapse" }));
+
+        assert!(
+            browser.tab_click(2, TabAction::Move, Some(1), Some(TabPlacement::Before)),
+            "a drag onto a row the strip offers is sent"
+        );
+        let moved = routed.try_recv().expect("the move reached the core");
+        assert_eq!(moved.name, EventName::TabClick);
+        assert_eq!(
+            moved.payload,
+            json!({ "tab": 2, "action": "move", "target": 1, "placement": "before" })
+        );
+
+        assert!(
+            browser.tab_click(2, TabAction::Move, None, Some(TabPlacement::After)),
+            "a drag to the root end is sent with a null target"
+        );
+        let root_moved = routed.try_recv().expect("the root move reached the core");
+        assert_eq!(
+            root_moved.payload,
+            json!({ "tab": 2, "action": "move", "target": null, "placement": "after" })
+        );
+
+        assert!(
+            !browser.tab_click(2, TabAction::Move, Some(9), Some(TabPlacement::Into)),
+            "a drop on a row the strip does not offer is refused"
+        );
+        assert!(
+            !browser.tab_click(2, TabAction::Move, Some(1), None),
+            "a move without a placement is refused"
+        );
+        assert!(
+            !browser.tab_click(2, TabAction::Move, None, Some(TabPlacement::Into)),
+            "a move into no target is refused"
+        );
+        assert!(routed.try_recv().is_err(), "refused moves send nothing");
     }
 
     #[test]

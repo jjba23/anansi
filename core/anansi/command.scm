@@ -78,6 +78,8 @@
             command-registry-ref
             command-registry-commands
             command-registry-completions
+            command-registry-snapshot
+            restore-command-registry!
             command-documentation-findings
             command-documentation-summary
             describe-command
@@ -392,6 +394,20 @@ name.  The result is a fresh list, so a caller may sort or filter it without
 changing the registry."
   (check-registry 'command-registry-commands registry)
   (reverse (map cdr (%command-registry-entries registry))))
+
+(define (command-registry-snapshot registry)
+  "Return a snapshot of @var{registry}'s entries for a failed-file rollback.
+
+This is internal machinery for loading a user mode file atomically; a caller does
+not edit the snapshot."
+  (check-registry 'command-registry-snapshot registry)
+  (append (%command-registry-entries registry) '()))
+
+(define (restore-command-registry! registry snapshot)
+  "Restore @var{registry}'s entries from @var{snapshot} and return it."
+  (check-registry 'restore-command-registry! registry)
+  (%set-command-registry-entries! registry (append snapshot '()))
+  registry)
 
 (define (command-registry-completions registry prefix)
   "Return the commands of @var{registry} whose name starts with @var{prefix}.

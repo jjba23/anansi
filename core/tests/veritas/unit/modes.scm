@@ -32,6 +32,7 @@
                           session-policy
                           session-messages
                           session-keymap-snapshot))
+  #:use-module (ice-9 ftw)
   #:use-module (ice-9 regex)
   #:use-module (srfi srfi-1)
   ;; `dynamic-wind*': Veritas runs a suite's tests as fibers, and a plain
@@ -81,10 +82,61 @@
      (lambda () (thunk path))
      (lambda () (when (file-exists? path) (delete-file path))))))
 
+;; Write TEXT to PATH.
+(define (write-text path text)
+  (call-with-output-file path (lambda (port) (display text port))))
+
+;; Remove PATH and everything under it when it is a directory.
+(define (remove-tree path)
+  (when (file-exists? path)
+    (if (file-is-directory? path)
+      (begin
+        (for-each (lambda (name)
+                    (unless (member name '("." ".."))
+                      (remove-tree (in-vicinity path name))))
+                  (scandir path))
+        (rmdir path))
+      (delete-file path))))
+
+;; Run THUNK with a real configuration directory holding configuration TEXT in
+;; `config.scm' and an empty `modes/' drop-in directory, and remove both after.
+;; The directory layout is the point: the session resolves neither path itself,
+;; and a test that faked the files would prove only that the fake agrees.
+(define (call-with-config-directory text thunk)
+  (set! %config-files (+ %config-files 1))
+  (let* ((now (gettimeofday))
+         (nanoseconds (+ (* (car now) 1000000) (cdr now)))
+         (root (format #f "~a/anansi-mode-directory-~a-~a-~a"
+                       (temporary-directory) (getpid) nanoseconds %config-files))
+         (modes (in-vicinity root "modes"))
+         (config (in-vicinity root "config.scm")))
+    (mkdir root)
+    (mkdir modes)
+    (write-text config text)
+    (dynamic-wind*
+     (lambda () #t)
+     (lambda () (thunk config modes))
+     (lambda () (remove-tree root)))))
+
+;; A user mode file that defines one mode with one key.  It has no
+;; `define-module': the loader gives it `(anansi api)' and `session'.
+(define %user-probe-source
+  (string-append
+   "(define keys (make-keymap 'user-probe))\n"
+   "(define-key keys \"C-c u\" 'user-probe-show)\n"
+   "(define-command (session-registry session) 'user-probe-show '()\n"
+   "  \"Show the user probe.\"\n"
+   "  (lambda (session) '()) #:interactive '())\n"
+   "(define-mode (session-modes session) 'user-probe-mode\n"
+   "  \"A mode defined in the user's config directory.\"\n"
+   "  #:keymap keys\n"
+   "  #:priority 30)\n"))
+
 ;; The host side of these tests: it mints one view per `view.create' and records
 ;; the requests, so a property can assert what a mode made the browser ask for.
 ;; It answers nothing else, because no mode here asks for anything else.
-(define* (mode-session #:key (config #f) (recorded #f))
+(define* (mode-session #:key (config #f) (config-file #f) (mode-directory #f)
+                       (recorded #f))
   (let ((views 0))
     (make-session
      #:request (lambda (method parameters)
@@ -103,7 +155,8 @@
                                              (cons message (vector-ref recorded 1)))
                                 #t))
      #:config config
-     #:config-file #f
+     #:config-file config-file
+     #:mode-directory mode-directory
      #:install-modes install-shipped-modes!)))
 
 ;; A recorder for the requests and the events of one session.
@@ -190,6 +243,304 @@
           #:got (snapshot-binding session "C-c +")
           #:name "and so does the other mode's")))
 
+    (test "a user mode file in the config directory loads and the modes row enables it"
+      (call-with-config-directory
+       "(anansi! 'modes '(\"user-probe-mode\"))\n"
+       (lambda (config-file modes-directory)
+         (write-text (in-vicinity modes-directory "10-probe.scm")
+                     %user-probe-source)
+         ;; Hidden files and files that are not Scheme are not mode files.
+         (write-text (in-vicinity modes-directory ".10-hidden.scm")
+                     "(error \"a hidden file must not load\")\n")
+         (write-text (in-vicinity modes-directory "notes.txt")
+                     "(error \"a non-Scheme file must not load\")\n")
+         (let* ((config (load-config-file config-file))
+                (session (mode-session
+                          #:config config
+                          #:config-file config-file
+                          #:mode-directory modes-directory)))
+           (assert-equal #:expect '(user-probe-mode)
+             #:got (buffer-modes (session-buffer session))
+             #:name "the row enabled the mode the user file defined")
+           (assert-equal #:expect "user-probe-show"
+             #:got (snapshot-binding session "C-c u")
+             #:name "the first keymap already carries the user mode's key")
+           (assert-equal #:expect '()
+             #:got (session-messages session)
+             #:name "a good directory and a good row leave no finding")))))
+
+    (test "a file that defines then raises leaves no partial definition behind"
+      (call-with-config-directory
+       "(anansi! 'modes '())\n"
+       (lambda (config-file modes-directory)
+         (write-text (in-vicinity modes-directory "10-partial.scm")
+                     (string-append
+                      "(define-command (session-registry session) 'partial-command '()\n"
+                      "  \"Say nothing.\"\n"
+                      "  (lambda (session) '()) #:interactive '())\n"
+                      "(define-hook (session-hooks session) 'view.load-changed\n"
+                      "  \"Watch loads.\")\n"
+                      "(define-mode (session-modes session) 'partial-mode\n"
+                      "  \"Defined before the failure.\")\n"
+                      "(error \"boom after define\")\n"))
+         (let* ((config (load-config-file config-file))
+                (session (mode-session
+                          #:config config
+                          #:config-file config-file
+                          #:mode-directory modes-directory)))
+           (assert-equal #:expect '()
+             #:got (buffer-modes (session-buffer session))
+             #:name "the partial mode is not enabled")
+           (assert-equal #:expect #f
+             #:got (mode-registry-ref (session-modes session) 'partial-mode)
+             #:name "the partial mode is not in the registry")
+           (assert-equal #:expect #f
+             #:got (command-registry-ref (session-registry session) 'partial-command)
+             #:name "the partial command is not in the registry")
+           (assert-equal #:expect #f
+             #:got (hook-registry-ref (session-hooks session) 'view.load-changed)
+             #:name "the partial hook is not in the registry")
+           (assert-equal #:expect 1
+             #:got (length (session-messages session))
+             #:name "the failure is one finding")
+           ;; Fix the file and ask for a reload through the routed command; the
+           ;; definitions that were rolled back can now be made for the first time.
+           (write-text (in-vicinity modes-directory "10-partial.scm")
+                       (string-append
+                        "(define-command (session-registry session) 'partial-command '()\n"
+                        "  \"Say nothing.\"\n"
+                        "  (lambda (session) '()) #:interactive '())\n"
+                        "(define-hook (session-hooks session) 'view.load-changed\n"
+                        "  \"Watch loads.\")\n"
+                        "(define-mode (session-modes session) 'partial-mode\n"
+                        "  \"A fixed mode.\")\n"))
+           (write-text config-file "(anansi! 'modes '(\"partial-mode\"))\n")
+           (assert-true (session-dispatch session 'reload-config '())
+             #:name "the reload command accepts the fixed file")
+           (assert-true (and (memq 'partial-mode
+                                   (buffer-modes (session-buffer session)))
+                             #t)
+             #:name "the fixed file defined its mode and the row enabled it")))))
+
+    (test "a missing mode directory is silent and a file path is one finding"
+      (call-with-config-directory
+       "(anansi! 'modes '())\n"
+       (lambda (config-file modes-directory)
+         (let* ((config (load-config-file config-file))
+                (missing (mode-session
+                          #:config config
+                          #:config-file config-file
+                          #:mode-directory (string-append modes-directory "/absent"))))
+           (assert-equal #:expect '()
+             #:got (session-messages missing)
+             #:name "a missing modes directory is not a finding"))
+         (let* ((config (load-config-file config-file))
+                (not-directory (mode-session
+                                #:config config
+                                #:config-file config-file
+                                #:mode-directory config-file))
+                (messages (session-messages not-directory)))
+           (assert-equal #:expect 1
+             #:got (length messages)
+             #:name "a mode path that is a file is one finding")
+           (assert-matches #:pattern (make-regexp "is not a directory")
+             #:got (car messages)
+             #:name "and the finding says what is wrong")))))
+
+    (test "reload scans the mode directory even when no config file is named"
+      (call-with-config-directory
+       "(anansi! 'modes '())\n"
+       (lambda (config-file modes-directory)
+         (let ((session (mode-session
+                         #:config #f
+                         #:config-file #f
+                         #:mode-directory modes-directory)))
+           (write-text (in-vicinity modes-directory "10-later.scm")
+                       (string-append
+                        "(define-mode (session-modes session) 'later-mode\n"
+                        "  \"A mode added after start-up.\")\n"
+                        "(enable-mode session 'later-mode #:grant #t)\n"))
+           (assert-equal #:expect #f
+             #:got (session-dispatch session 'reload-config '())
+             #:name "there is still no configuration file to apply")
+           (assert-true (and (memq 'later-mode
+                                   (buffer-modes (session-buffer session)))
+                             #t)
+             #:name "but the new mode file loaded and enabled its mode")
+           (assert-equal #:expect 1
+             #:got (length (session-messages session))
+             #:name "the log has the no-file row and no mode finding")
+           (assert-matches #:pattern (make-regexp "there is no configuration file")
+             #:got (car (session-messages session))
+             #:name "and the row says there was no file")))))
+
+    (test "a broken user mode file is one finding and the rest still load"
+      (call-with-config-directory
+       "(anansi! 'modes '(\"user-probe-mode\"))\n"
+       (lambda (config-file modes-directory)
+         (write-text (in-vicinity modes-directory "10-broken.scm")
+                     "(error \"the user mode is broken\")\n")
+         (write-text (in-vicinity modes-directory "20-probe.scm")
+                     %user-probe-source)
+         (let* ((config (load-config-file config-file))
+                (session (mode-session
+                          #:config config
+                          #:config-file config-file
+                          #:mode-directory modes-directory))
+                (messages (session-messages session)))
+           (assert-equal #:expect '(user-probe-mode)
+             #:got (buffer-modes (session-buffer session))
+             #:name "the good file still loaded and its mode is on")
+           (assert-equal #:expect 1
+             #:got (length messages)
+             #:name "the broken file is one finding")
+           (assert-matches #:pattern (make-regexp "10-broken[.]scm could not be loaded")
+             #:got (car messages)
+             #:name "the finding names the file that failed")
+           (assert-matches #:pattern (make-regexp "the user mode is broken")
+             #:got (car messages)
+             #:name "and the sentence the file raised")
+           ;; The failed file was not marked loaded: fix it, name the new mode in
+           ;; the row and reload, and it loads and enables on the reload.
+           (write-text (in-vicinity modes-directory "10-broken.scm")
+                       (string-append
+                        "(define-mode (session-modes session) 'recovered-mode\n"
+                        "  \"A user mode that loads after it is fixed.\")\n"))
+           (write-text config-file
+                       "(anansi! 'modes '(\"user-probe-mode\" \"recovered-mode\"))\n")
+           (assert-true (session-dispatch session 'reload-config '())
+             #:name "the reload applies after the broken file is fixed")
+           (assert-true (and (memq 'recovered-mode
+                                   (buffer-modes (session-buffer session)))
+                             #t)
+             #:name "the retried file loaded and its mode was enabled")
+           (assert-equal #:expect 2
+             #:got (length (session-messages session))
+             #:name "the reload added only its reloaded row, with no finding")
+           (assert-equal #:expect (format #f "reloaded ~a" config-file)
+             #:got (car (last-pair (session-messages session)))
+             #:name "and that row names the configuration file")))))
+
+    (test "reload applies the modes row to every open buffer and keeps manual modes"
+      (call-with-config-directory
+       "(anansi! 'modes '(\"user-probe-mode\" \"zoom\"))\n"
+       (lambda (config-file modes-directory)
+         (write-text (in-vicinity modes-directory "10-probe.scm")
+                     %user-probe-source)
+         (let* ((config (load-config-file config-file))
+                (session (mode-session
+                          #:config config
+                          #:config-file config-file
+                          #:mode-directory modes-directory))
+                (first-buffer (session-buffer session)))
+           (enable-mode session 'dark #:buffer first-buffer #:grant #t)
+           ;; Give the first window a view, then put a second buffer in a second
+           ;; pane so two buffers are open.
+           (open-url session "https://example.org/")
+           (session-dispatch session 'split-window-below '())
+           (session-dispatch session 'new-buffer '())
+           (let ((second-buffer (session-buffer session)))
+             (assert-equal #:expect 2
+               #:got (length (session-buffers session))
+               #:name "two buffers are open")
+             (assert-equal #:expect '()
+               #:got (buffer-modes second-buffer)
+               #:name "the new buffer started with no configured mode")
+             ;; A new user mode file appears, and the row gains it while dropping
+             ;; zoom; dark was enabled by hand and is not in the row at all.
+             (write-text (in-vicinity modes-directory "20-shout.scm")
+                         (string-append
+                          "(define keys (make-keymap 'shout))\n"
+                          "(define-key keys \"C-c s\" 'shout-show)\n"
+                          "(define-command (session-registry session) 'shout-show '()\n"
+                          "  \"Show the shout.\"\n"
+                          "  (lambda (session) '()) #:interactive '())\n"
+                          "(define-mode (session-modes session) 'shout-mode\n"
+                          "  \"A second user mode.\"\n"
+                          "  #:keymap keys)\n"))
+             (write-text config-file
+                         "(anansi! 'modes '(\"shout-mode\" \"user-probe-mode\"))\n")
+             (assert-true (session-dispatch session 'reload-config '())
+               #:name "the reload applied the new file and row")
+             (assert-equal #:expect 1
+               #:got (length (session-messages session))
+               #:name "the reload said only that it reloaded the file")
+             (assert-true (and (memq 'user-probe-mode (buffer-modes first-buffer))
+                            (memq 'shout-mode (buffer-modes first-buffer))
+                            (memq 'dark (buffer-modes first-buffer))
+                            (not (memq 'zoom (buffer-modes first-buffer)))
+                            #t)
+               #:name "the first buffer gained the new mode, kept dark and lost zoom")
+             (assert-true (and (memq 'user-probe-mode (buffer-modes second-buffer))
+                            (memq 'shout-mode (buffer-modes second-buffer))
+                            (not (memq 'dark (buffer-modes second-buffer)))
+                            (not (memq 'zoom (buffer-modes second-buffer)))
+                            #t)
+               #:name "the second buffer got exactly the configured modes")
+             (assert-equal #:expect "shout-show"
+               #:got (snapshot-binding session "C-c s")
+               #:name "the new mode's key is in the keymap of the focused buffer")
+             ;; A second reload of the unchanged directory must not re-evaluate
+             ;; the files: defining a mode twice would be a finding.
+             (assert-true (session-dispatch session 'reload-config '())
+               #:name "a reload with no change still applies")
+             (assert-equal #:expect 2
+               #:got (length (session-messages session))
+               #:name "and adds only its reloaded row: the mode files loaded once")
+             (assert-true (and (memq 'shout-mode (buffer-modes first-buffer))
+                            (memq 'shout-mode (buffer-modes second-buffer))
+                            #t)
+               #:name "the modes stay on every buffer"))))))
+
+    (test "reload reports an unknown mode and a failing callback without stopping"
+      (call-with-config-directory
+       "(anansi! 'modes '(\"user-probe-mode\"))\n"
+       (lambda (config-file modes-directory)
+         (write-text (in-vicinity modes-directory "10-probe.scm")
+                     %user-probe-source)
+         (write-text (in-vicinity modes-directory "30-fragile.scm")
+                     (string-append
+                      "(define-mode (session-modes session) 'fragile-mode\n"
+                      "  \"A user mode whose enable callback fails.\"\n"
+                      "  #:enable (lambda (session buffer mode)\n"
+                      "             (enable-mode session 'nonesuch-mode)))\n"))
+         (let* ((config (load-config-file config-file))
+                (session (mode-session
+                          #:config config
+                          #:config-file config-file
+                          #:mode-directory modes-directory)))
+           (write-text config-file
+                       (string-append
+                        "(anansi! 'modes '(\"user-probe-mode\" "
+                        "\"nonesuch\" \"fragile-mode\"))\n"))
+           (assert-true (session-dispatch session 'reload-config '())
+             #:name "the reload still applies")
+           (let ((messages (session-messages session)))
+             (assert-true (and (find (lambda (row)
+                                       (string-contains row "enables the mode nonesuch"))
+                                     messages)
+                             #t)
+               #:name "the unknown name is reported")
+             (assert-true
+              (and (find (lambda (row)
+                           (string-contains row
+                                            "could not enable the mode fragile-mode"))
+                         messages)
+                #t)
+              #:name "the failing callback is reported against its mode")
+             (assert-true (and (find (lambda (row)
+                                       (string-contains row
+                                                        "there is no mode named nonesuch-mode"))
+                                     messages)
+                             #t)
+               #:name "and the refusal reads as its sentence, not raw data"))
+           (assert-true (and (memq 'user-probe-mode
+                                   (buffer-modes (session-buffer session)))
+                             (not (memq 'fragile-mode
+                                        (buffer-modes (session-buffer session))))
+                             #t)
+             #:name "the good mode stays on and the failed mode stays off")))))
+
     (test "a mode the configuration names but the core lacks is a message, not a refusal"
       (let* ((config (config-with "(anansi! 'modes '(\"nonesuch\"))\n"))
              (session (mode-session #:config config)))
@@ -258,7 +609,9 @@
         "@@||allowed.example.com^\n"
         "||allowed.example.com^\n"
         "||metrics.example.com^$third-party\n"
-        "##.ad-banner\n")
+        "||cdn.example.net/ads.js\n"
+        "##.ad-banner\n"
+        "example.com##.scoped\n")
        (lambda (filter-path)
          (let* ((config (config-with
                          (string-append
@@ -272,18 +625,27 @@
            (assert-equal #:expect '(adblock)
              #:got (buffer-modes (session-buffer session))
              #:name "the mode is enabled by the modes row")
-           (assert-equal #:expect '("ads.example.com" "tracker.example.org")
+           (assert-equal #:expect '("allowed.example.com" "ads.example.com"
+                                    "allowed.example.com" "cdn.example.net"
+                                    "metrics.example.com" "tracker.example.org")
              #:got (map (lambda (rule) (assoc-ref rule "pattern")) rules)
-             #:name "one block rule per host, with the exception applied")
-           (assert-equal #:expect '("block" "block")
+             #:name "the bundle sorts rules by text, allow first")
+           (assert-equal #:expect '("allow" "block" "block" "block" "block" "block")
              #:got (map (lambda (rule) (assoc-ref rule "action")) rules)
-             #:name "both are block rules")
-           (assert-equal #:expect '("adblock" "adblock")
+             #:name "the exception is an allow rule, and allow wins regardless of order")
+           (assert-equal #:expect '("adblock" "adblock" "adblock" "adblock"
+                                    "adblock" "adblock")
              #:got (map (lambda (rule) (assoc-ref rule "mode")) rules)
              #:name "each rule names the adblock mode")
-           (assert-equal #:expect 1
+           (assert-equal #:expect "/ads.js"
+             #:got (assoc-ref (list-ref rules 3) "path")
+             #:name "the path rule carries its literal path")
+           (assert-equal #:expect "third-party"
+             #:got (assoc-ref (list-ref rules 4) "party")
+             #:name "the option rule carries its party")
+           (assert-equal #:expect 2
              #:got (length content)
-             #:name "the generic selector compiles to one content rule")
+             #:name "the generic and scoped selectors compile to two sheets")
            (assert-equal #:expect "css"
              #:got (assoc-ref (car content) "kind")
              #:name "a stylesheet")
@@ -294,24 +656,35 @@
              (and (string-contains (assoc-ref (car content) "text")
                                    ".ad-banner { display: none !important; }")
                #t)
-             #:name "whose text hides the selector")
+             #:name "the generic sheet hides its selector")
+           (assert-true
+             (equal? (vector "example.com")
+                     (assoc-ref (cadr content) "sites"))
+             #:name "the scoped sheet names the site it applies to")
            (assert-true (and (string-contains json "\"mode\":\"adblock\"") #t)
              #:name "the rules survive the policy bundle's JSON encoding")
            (let ((prompt (session-dispatch session 'adblock-prompt '())))
              (assert-true
                (any (lambda (row)
                       (and (string-contains (prompt-row-title row)
-                                            "Blocked hosts: 2")
+                                            "Blocked hosts: 5")
                         #t))
                     (prompt-rows prompt))
                #:name "the prompt reports the compiled block count")
              (assert-true
                (any (lambda (row)
                       (and (string-contains (prompt-row-title row)
-                                            "Skipped option rules: 1")
+                                            "Exceptions: 1 allow rule")
                         #t))
                     (prompt-rows prompt))
-               #:name "and counts the rules the contract cannot apply"))))))
+               #:name "and counts the compiled allow rules")
+             (assert-true
+               (any (lambda (row)
+                      (and (string-contains (prompt-row-title row)
+                                            "Hidden elements: 2 selectors")
+                        #t))
+                    (prompt-rows prompt))
+               #:name "and the selectors hidden by scoped sheets"))))))
 
     (test "the adblock allow row wins, and an unreadable list compiles nothing"
       (call-with-filter-list
@@ -328,10 +701,15 @@
                           "(anansi! 'adblock-allow '(\"sub.example.com\"))\n"
                           "(anansi! 'modes '(\"adblock\"))\n")))
                 (session (mode-session #:config config)))
-           (assert-equal #:expect '("ads.example.com" "keep.example.net")
+           (assert-equal #:expect '("sub.example.com" "example.com"
+                                    "keep.example.net")
              #:got (map (lambda (rule) (assoc-ref rule "pattern"))
                         (intercept-rules session))
-             #:name "the exception removes the parent block and keeps the siblings")
+             #:name "the parent block stays and both allow rules carve the child")
+           (assert-equal #:expect '("allow" "block" "block")
+             #:got (map (lambda (rule) (assoc-ref rule "action"))
+                        (intercept-rules session))
+             #:name "the allow row and the list exception become allow rules")
            (assert-equal #:expect '()
              #:got (content-rules session)
              #:name "no generic selector means no empty sheet"))))

@@ -166,12 +166,16 @@ pub enum WindowInput {
         /// The page area's height in logical points.
         height: u32,
     },
-    /// The person clicked a tab in the strip: activate it or close it, by the core's id.
+    /// The person acted on a tab-strip row: activate, close, collapse or move it.
     TabClick {
-        /// The core's tab id, the same id the tab strip row carried.
+        /// The core's tab or group id, the same id the tab strip row carried.
         id: u64,
-        /// What the click asked for.
+        /// What the gesture asked for.
         action: TabAction,
+        /// The destination row for a move; `None` is the top-level end.
+        target: Option<u64>,
+        /// Where a move places the branch relative to the target.
+        placement: Option<TabPlacement>,
     },
     /// The person clicked the + button at the end of the tab strip.
     NewTab,
@@ -181,17 +185,49 @@ pub enum WindowInput {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum TabAction {
-    /// A primary click: make the tab the active one.
+    /// A primary click: make the tab active, or toggle a group's collapse.
     Activate,
-    /// A middle click: close the tab.
+    /// A middle click or close mark: close the row's whole branch.
     Close,
+    /// Click the collapse marker: toggle the row's collapsed state.
+    Collapse,
+    /// Drag the branch onto a target row with a placement.
+    Move,
 }
 
-/// One tab-strip click as it crosses the window's output pipe.
+/// Where a dragged tab branch lands relative to the target row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TabPlacement {
+    /// Make the branch the target's previous sibling.
+    Before,
+    /// Make the branch the target's next sibling.
+    After,
+    /// Make the branch a child of the target, for example inside a group.
+    Into,
+}
+
+impl TabPlacement {
+    /// The placement as the wire and the core spell it.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Before => "before",
+            Self::After => "after",
+            Self::Into => "into",
+        }
+    }
+}
+
+/// One tab-strip gesture as it crosses the window's output pipe.
 #[derive(Debug, Deserialize, Serialize)]
 struct TabLine {
     tab: u64,
     action: TabAction,
+    #[serde(default)]
+    target: Option<u64>,
+    #[serde(default)]
+    placement: Option<TabPlacement>,
 }
 
 /// The page area's size as it crosses the window's output pipe.
@@ -885,6 +921,8 @@ fn parse_line(line: &str) -> Option<WindowLine> {
                             WindowLine::Input(WindowInput::TabClick {
                                 id: click.tab,
                                 action: click.action,
+                                target: click.target,
+                                placement: click.placement,
                             })
                         })
                         .unwrap_or_else(|error| {
@@ -1390,6 +1428,12 @@ fn build(
     bar.connect_tab_click(move |choice| match choice {
         TabChoice::Activate(id) => tab_outbox.tab_click(id, "activate"),
         TabChoice::Close(id) => tab_outbox.tab_click(id, "close"),
+        TabChoice::Collapse(id) => tab_outbox.tab_click(id, "collapse"),
+        TabChoice::Move {
+            id,
+            target,
+            placement,
+        } => tab_outbox.tab_move(id, target, placement.name()),
         TabChoice::New => tab_outbox.new_tab(),
     });
 
@@ -1573,9 +1617,9 @@ mod tests {
     use anansi_view::{FrameSerial, LoadState, Rect, Size, ViewId};
 
     use super::{
-        PAGE_HEIGHT, PAGE_WIDTH, Pane, Placement, ReportGone, TabAction, WINDOW_STATE_VERSION,
-        WindowInput, WindowLine, WindowState, WireState, not_hostable, page_directory,
-        page_needs_redraw, parse_line, read_states, which_key_margins,
+        PAGE_HEIGHT, PAGE_WIDTH, Pane, Placement, ReportGone, TabAction, TabPlacement,
+        WINDOW_STATE_VERSION, WindowInput, WindowLine, WindowState, WireState, not_hostable,
+        page_directory, page_needs_redraw, parse_line, read_states, which_key_margins,
     };
     use crate::inbox::{Inbox, Message};
     use crate::page::PageFrame;
@@ -2005,7 +2049,7 @@ mod tests {
             "the strip's + button is its own chrome input word"
         );
         match parse_line("tab {\"tab\":3,\"action\":\"activate\"}") {
-            Some(WindowLine::Input(WindowInput::TabClick { id, action })) => {
+            Some(WindowLine::Input(WindowInput::TabClick { id, action, .. })) => {
                 assert_eq!(id, 3, "a tab click names the core's tab id");
                 assert_eq!(
                     action,
@@ -2016,18 +2060,58 @@ mod tests {
             other => panic!("the tab line was read as {other:?}"),
         }
         match parse_line("tab {\"tab\":2,\"action\":\"close\"}") {
-            Some(WindowLine::Input(WindowInput::TabClick { id, action })) => {
+            Some(WindowLine::Input(WindowInput::TabClick { id, action, .. })) => {
                 assert_eq!(id, 2);
                 assert_eq!(action, TabAction::Close, "a middle click closes the tab");
             }
             other => panic!("the tab line was read as {other:?}"),
         }
+        match parse_line("tab {\"tab\":4,\"action\":\"move\",\"target\":3,\"placement\":\"into\"}")
+        {
+            Some(WindowLine::Input(WindowInput::TabClick {
+                id,
+                action,
+                target,
+                placement,
+            })) => {
+                assert_eq!(id, 4);
+                assert_eq!(action, TabAction::Move);
+                assert_eq!(target, Some(3));
+                assert_eq!(placement, Some(TabPlacement::Into));
+            }
+            other => panic!("the tab move line was read as {other:?}"),
+        }
+        match parse_line(
+            "tab {\"tab\":4,\"action\":\"move\",\"target\":null,\"placement\":\"after\"}",
+        ) {
+            Some(WindowLine::Input(WindowInput::TabClick {
+                action,
+                target,
+                placement,
+                ..
+            })) => {
+                assert_eq!(action, TabAction::Move);
+                assert_eq!(target, None, "a null target is the top-level end");
+                assert_eq!(placement, Some(TabPlacement::After));
+            }
+            other => panic!("the root move line was read as {other:?}"),
+        }
+        assert!(
+            matches!(
+                parse_line("tab {\"tab\":3,\"action\":\"collapse\"}"),
+                Some(WindowLine::Input(WindowInput::TabClick {
+                    action: TabAction::Collapse,
+                    ..
+                }))
+            ),
+            "a collapse gesture is read"
+        );
         assert!(
             matches!(
                 parse_line("tab {\"tab\":2,\"action\":\"launch\"}"),
                 Some(WindowLine::Malformed(_))
             ),
-            "a tab action outside activate/close is reported, not dropped"
+            "a tab action outside the gesture vocabulary is reported, not dropped"
         );
         assert!(
             matches!(

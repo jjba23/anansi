@@ -118,3 +118,10 @@ argument.
 - `core/tests/veritas/unit/password.scm`
 - ADR-053: permissions and certificate exceptions are one core store keyed by
   canonical origin.
+
+## Update (2026-12-30)
+
+ADR-105 adds a 1Password CLI adapter behind the same injected backend and
+canonical origin key.  It takes an optional vault, lists Login items by website
+origin, edits the matching item or creates a new one, and keeps the password in
+an item JSON template on standard input rather than in an argument list.

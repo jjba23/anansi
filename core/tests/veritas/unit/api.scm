@@ -127,19 +127,27 @@ the set, not the walk."
     hint hint-new-tab jump-heading describe-bindings
     reload stop restart back
     forward visit-tree tab-new new-tab tab-close tab-next tab-previous tab-move tab-pin
-    tab-unload tab-reopen zoom scroll-page-down scroll-page-up scroll-to-top scroll-to-end
+    tab-unload tab-reopen tab-switch tab-group tab-group-rename tab-rename
+    tab-toggle-collapse tab-reparent
+    zoom scroll-page-down scroll-page-up scroll-to-top scroll-to-end
     switch-engine
     quit-session show-start-page
     ;; M1-09: the tab forest as a mode reads it -- the tab, the workspace, the
     ;; strip rows and the seven commands above.  M1-10 adds the lifecycle a mode
-    ;; reads; the mutators stay internal, because a tab is changed by a command.
+    ;; reads; M2-08 adds the tree readers, the group fields of a strip row and the
+    ;; six tree commands; the mutators stay internal, because a tab is changed by
+    ;; a command.
     tab? tab-id tab-parent tab-frame tab-buffer tab-title tab-load-state tab-pinned?
-    tab-lifecycle
-    workspace? workspace-tab workspace-tab-count workspace-tabs workspace-active-tab
-    workspace-tab-depth workspace-tab-of-buffer workspace-strip
+    tab-lifecycle tab-name tab-collapsed? tab-group? tab-group-id tab-group-parent
+    tab-group-name tab-group-color tab-group-collapsed?
+    workspace? workspace-tab workspace-tab-count workspace-group-count workspace-groups
+    workspace-tabs workspace-visible-tabs workspace-active-tab workspace-tab-depth
+    workspace-node-depth workspace-tab-of-buffer workspace-strip
     workspace-strip-revision
     strip-row? strip-row-tab-id strip-row-title strip-row-active? strip-row-pinned?
-    strip-row-depth strip-row-lifecycle
+    strip-row-depth strip-row-lifecycle strip-row-kind strip-row-collapsed?
+    strip-row-has-children? strip-row-color strip-row-group-id strip-row-group-name
+    strip-row-group-color
     ;; M2-01: the prompt buffer a mode fills and a command edits -- its rows,
     ;; input, selection, marks, previews, named sources and action runner.  A
     ;; session keeps at most one open and publishes it; opening one from a
@@ -244,13 +252,15 @@ the set, not the walk."
     certificate-exceptions certificate-exception-add
     certificate-exception-remove
     ;; M5-03: the password manager's model and its three commands.  A mode gets
-    ;; the credential record, the backend protocol, the pass adapter and the two
-    ;; page scripts, so autofill is not a private session trick.
+    ;; the credential record, the backend protocol, the pass, KeePassXC and
+    ;; 1Password adapters, and the two page scripts, so autofill is not a private
+    ;; session trick.
     credential? credential-origin credential-username credential-secret
     credential-name make-credential credential-default-name
     credential-same-origin? password-backend? password-backend-name
     password-backend-list password-backend-save make-password-backend
-    make-pass-backend make-keepassxc-backend pass-entry-path keepassxc-entry-path
+    make-pass-backend make-keepassxc-backend make-onepassword-backend
+    pass-entry-path keepassxc-entry-path
     pass-list-output->names parse-pass-output
     credential-fill-script credential-extract-script parse-form-extraction
     session-password-backend session-password-fill! session-password-save!

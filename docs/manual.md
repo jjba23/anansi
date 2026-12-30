@@ -277,8 +277,8 @@ writer of the same state.
 A `no` that names a rule is a refusal you can read: on an engine whose `preload`
 capability answers `no` -- Chromium, since `v0.44.0` -- a `document-start`
 content rule fails with `capability-missing` and `content` as the reason, and an
-intercept action outside `block`, `upgrade`, `redirect` and `headers` fails at
-`intercept[0].action`.
+intercept action outside `block`, `allow`, `upgrade`, `redirect` and `headers`
+fails at `intercept[0].action`.
 
 The `cef` object names `pinned` (the release the bindings were generated for),
 `chromium` (the Chromium release inside it), `minimum` (the oldest release this
@@ -504,14 +504,15 @@ Each view's network session carries WebKit's Intelligent Tracking Prevention, on
 by default, and a saved blocklist is stored by content so the same rules are
 loaded rather than compiled (ADR-069).
 
-`maak webkit-probe` passes 29 checks against real WebKitGTK 6.0, the newest
-being tracking prevention on a view's session and a cookie one view sets that a
-second view does not see.
+`maak webkit-probe` passes 36 checks against real WebKitGTK 6.0, the newest
+proving path, page-domain, party, resource-type and allow rules against a local
+listener and a mixed included/excluded page-domain refusal.
 
 What the adapter still does not do is refused by name rather than ignored: no
-upgrade, redirect or header rewrite — request rules are block only (see
-**Inspector and accessibility tree** and **Saving a page as a PDF or a screenshot**
-below).
+upgrade, redirect or header rewrite, and no rule mixing included and excluded
+page domains; request rules are block and allow rules with the supported
+matchers (see **Inspector and accessibility tree** and **Saving a page as a PDF
+or a screenshot** below).
 
 ## `maak bench-webkit` — the WebKit budgets
 
@@ -1263,14 +1264,26 @@ whole extensions story, from adblock to writing and loading your own mode, read
 the content path; it **states rules** and the host applies them.
 
 `#:intercept` takes request rules -- `("action" . "block")` with a
-`("pattern" . "ads.example.com")` to refuse a request, `("action" . "upgrade")`
-with a pattern to send it as HTTPS, or `("action" . "headers")` with a pattern
-and a `("headers" . (("X-Content-Type-Options" . "nosniff")))` alist to set (and
-replace) request headers -- and `#:content` takes sheets and scripts:
-`("kind" . "css")` with either `("text" . "…")` or
-`("url" . "/home/me/style.css")`.  An action or a kind the host does not
-implement is refused where the mode is defined, because a rule the engine would
-ignore is a policy that silently does nothing.
+`("pattern" . "ads.example.com")` to refuse a request, `("action" . "allow")`
+with a pattern to carve a hole in a matching block regardless of order,
+`("action" . "upgrade")` with a pattern to send it as HTTPS, or
+`("action" . "headers")` with a pattern and a
+`("headers" . (("X-Content-Type-Options" . "nosniff")))` alist to set (and
+replace) request headers.  A request rule also accepts optional matchers that
+must all match: `("path" . "/ads")` for a literal path and query prefix,
+`("domains" . #("example.com"))` or
+`("exclude-domains" . #("example.com"))` for page hosts and their subdomains,
+`("party" . "first-party")` or `("party" . "third-party")`, and
+`("types" . #("image" "script"))` over `script`, `image`, `stylesheet`, `font`,
+`media`, `subdocument`, `xmlhttprequest` and `ping`.  `#:content` takes sheets
+and scripts: `("kind" . "css")` with either `("text" . "…")` or
+`("url" . "/home/me/style.css")`, plus optional
+`("sites" . #("example.com"))` or
+`("exclude-sites" . #("example.com"))` page hosts; an exclusion wins over an
+inclusion and neither applies to every page.
+An action or a kind the host does not implement is refused where the mode is
+defined, because a rule the engine would ignore is a policy that silently does
+nothing.
 
 Either slot may also be a **producer**, a procedure called with
 `(session buffer mode)` when the policy bundle is compiled -- that is how the
@@ -1400,16 +1413,27 @@ resolved; the report opens in the `*Mode*` buffer (`anansi:mode`).  **The modes
 that ship.**
 
 `adblock` reads the filter-list files named in `adblock-lists`, compiles them in
-the core to host-pattern `block` rules and at most one generic CSS sheet
-(`##selector`), and subtracts `@@||host^` exceptions and every host pattern in
-`adblock-allow` from overlapping blocks before the bundle is compiled (ADR-103).
-It reads the standard Adblock Plus/EasyList network and generic element-hiding
-rules, hosts-file lines and bare hostnames; it runs no scriptlet and no remote
-code.  `C-c A` runs `adblock-toggle` and `C-c L` runs `adblock-prompt`, which
-shows the list files, the compiled host and selector counts, each rule class the
-engine-neutral contract cannot apply (`option`, `path`, `pattern`,
-`cosmetic-scoped`, `cosmetic-exception`, `cosmetic-extended`, `scriptlet`,
-`invalid`) with its count, and any list file that cannot be read.  The
+the core to engine-neutral rules, and adds every host pattern in
+`adblock-allow` as an `allow` rule (ADR-103).  It reads Adblock Plus/EasyList
+network rules (`||host^`, `@@...`, literal `||host/path` rules), hosts-file lines
+and bare hostnames.  A block becomes a `block` intercept rule and an exception
+becomes an `allow` intercept rule that wins over a matching block regardless of
+order; a subdomain of a blocked parent still collapses into the parent.  The
+compiler carries `$domain=` and negated `$domain=~` as page-domain includes or
+excludes, `$third-party`/`$first-party` (also `$3p`, `$1p`, `~third-party`) and
+the eight resource types `script`, `image`, `stylesheet`, `font`, `media`,
+`subdocument`, `xmlhttprequest` and `ping`.  It reads generic `##selector` and
+site-scoped `host##selector` element-hiding rules, with site exceptions `#@#` as
+excluded site scopes, and compiles them to generic or host-guarded CSS content
+rules.  It runs no scriptlet and no remote code.  `C-c A` runs `adblock-toggle`
+and `C-c L` runs `adblock-prompt`, which shows the list files, the compiled host,
+allow and selector counts, each rule class the engine-neutral contract cannot
+apply (`option`, `path`, `pattern`, `cosmetic-extended`, `scriptlet`, `invalid`)
+with its count, and any list file that cannot be read.  Options outside the
+supported set, negated types and a rule mixing `$domain=` includes with an
+exclude inside an include are counted under `option` (a disjoint exclude is
+dropped); wildcard, regex and non-prefix paths under `pattern` or `path`;
+site-only rules with an unsupported selector under `cosmetic-extended`.  The
 compilation is cached per buffer by each file's modification time and size and
 by `adblock-allow`, so an unchanged list costs only a stat on the next policy
 compile, while a changed list, a changed row or `M-x reload-config` recompiles.
@@ -1447,9 +1471,29 @@ The program installs these with `(anansi modes)` in `core/anansi/modes.scm`; the
 session starts with an empty registry, so a test's registry holds exactly what
 the test put in it.
 
-To add a mode of your own, write the file and pass its installer to
-`make-session`'s `#:install-modes` beside the shipped one -- no core change is
-needed, and `(veritas unit modes)` proves it with a mode defined in the test.
+To add a mode of your own, put a `.scm` file in the `modes/` directory beside
+the configuration file (`~/.config/anansi/modes/` for the default file; a run
+with no file uses the platform configuration directory, or `ANANSI_CONFIG_DIR`
+when set).  The file is a plain Scheme script, not a module: it is evaluated at
+start-up in a fresh module with `(guile)`, `(anansi api)` and the session bound
+as `session`, so it calls `define-mode`, `define-command` and `define-key`
+directly and defines its mode without enabling it.  Files load in filename
+order; hidden files and non-`.scm` files are skipped.  A missing `modes/`
+directory is silent; a file that cannot be read or raises is a finding in
+`*Messages*` and the rest still load.  A failed file's definitions are rolled
+back, so fixing it and reloading can define the same names again.  Enable the
+mode by name in the `modes` row or with its own toggle.
+
+`M-x reload-config` loads new mode files from `modes/` and applies the `modes`
+row to every open buffer: modes added to the row are enabled, configured modes
+removed from the row are disabled, and modes enabled by hand stay on.  A loaded
+mode file is not re-read on reload; restart to replace one.  A mode name the
+registry lacks or a mode callback that fails becomes a row in `*Messages*` and
+does not stop the reload.  Mode files are trusted Scheme in the core's process,
+not configuration: the configuration language's sandbox does not apply to them.
+A custom launcher can pass `make-session`'s `#:mode-directory` to choose the
+directory, or `#f` for none.  `(veritas unit modes)` proves a user file and
+the reload with tests.
 
 `describe-mode` is the command; `enable-mode` and `disable-mode` are the API a
 mode file uses.  Closing a tab does not run its buffers' `disable` callbacks
@@ -2034,19 +2078,44 @@ pages and scroll positions, and the tab you enter puts its own back.
 | `C-x t 0` | `tab-close` | close the active tab |
 | `C-x t o` | `tab-next` | make the next tab active, wrapping |
 | `C-x t O` | `tab-previous` | make the previous tab active, wrapping |
+| `C-x t RET` | `tab-switch` | choose a tab from a prompt that shows its group path |
+| `C-x t g` | `tab-group` | put the active tab in a new named group |
+| `C-x t r` | `tab-rename` | give the active tab a custom name |
+| `C-x t R` | `tab-group-rename` | rename the group around the active tab |
+| `C-x t M` | `tab-reparent` | choose a new parent for the active tab |
+| `C-x t TAB` | `tab-toggle-collapse` | collapse or expand the active tab's branch or group |
 | `C-x t m` | `tab-move` | move the active tab by an offset |
 | `C-x t p` | `tab-pin` | pin or unpin the active tab |
 | `C-x t U` | `tab-unload` | release the active tab's views, keeping its page |
-| `C-x t u` | `tab-reopen` | reopen the tab closed most recently, under the tab it hung from |
+| `C-x t u` | `tab-reopen` | reopen the closed branch (groups, names and collapse included) |
 
 Every one of them appears in `M-x` with its docstring.  `new-tab`, `tab-close`,
-`tab-next`, `tab-previous`, `tab-pin`, `tab-unload` and `tab-reopen` take no
-argument and work from a key or `M-x`.  `tab-new` and `tab-move` take an
-argument: give it on the `M-x` line (`M-x tab-new example.org`,
-`M-x tab-move -1`), or pass the URL or offset directly from Scheme.  A key
-binding alone supplies no argument, so `C-x t 2` and `C-x t m` refuse by name;
-use `M-x` for those two.  A pinned root stays at the front of the strip; it
-does not move to a group, because groups do not exist yet.
+`tab-next`, `tab-previous`, `tab-pin`, `tab-unload`, `tab-reopen`, `tab-switch`,
+`tab-group`, `tab-group-rename`, `tab-rename`, `tab-toggle-collapse` and
+`tab-reparent` take no argument and work from a key or `M-x`.  `tab-new` and
+`tab-move` take an argument: give it on the `M-x` line (`M-x tab-new
+example.org`, `M-x tab-move -1`), or pass the URL or offset directly from
+Scheme.  A key binding alone supplies no argument, so `C-x t 2` and `C-x t m`
+refuse by name; use `M-x` for those two.  A pinned root stays at the front of
+the strip and cannot be grouped or moved under another node.
+
+A group is a named, coloured interior node of the tab tree with no frame or view
+of its own, so grouping, ungrouping and re-parenting never reload a page.  The
+group header is a row of the strip with a collapse triangle; a collapsed group
+or parent hides its descendants from the strip and from `tab-next` and
+`tab-previous`, while `tab-switch` still lists every tab and reveals its
+ancestors when chosen.  `tab-close` closes a node and its whole subtree: the
+branch goes onto a twenty-deep reopen stack with its groups, names, colours,
+pins, collapse state and active tab, and `tab-reopen` restores it lazily.  When
+`tab-close-subtree-confirm` is `#t`, closing a branch with descendants asks for
+confirmation first.
+
+In the strip, a primary click activates a tab or toggles a group, a middle click
+or the close mark closes the branch, a click on the collapse triangle toggles
+collapse, and dragging a row before, after or into another row re-parents and
+reorders the branch.  The host sends those gestures as `tab.click` actions
+(`activate`, `close`, `collapse` or `move` with `target` and `placement`), so
+the mouse uses the same core rules as the keyboard commands.
 
 The strip's `+` button and CUA's `C-t` send `new-tab`, which opens a fresh tab
 whose first buffer is the configured start page.
@@ -2114,26 +2183,30 @@ refused.
 
 Closing is undoable.
 
-`tab-close` (`C-x t 0`) and the strip's close mark push what the tab was -- the
-address it showed, the id of the tab it hung from and whether it was pinned --
-onto the session's reopen stack, twenty deep, and `tab-reopen` (`C-x t u`) pops
-the newest entry and opens it again: a new tab, buffer and view under the tab it
-hung from (a root when it was one, or when that tab has been closed since),
-pinned again when it was, and the page loaded fresh, so what it shows is what
-the page is now.
+`tab-close` (`C-x t 0`), the strip's close mark and a middle click close the
+node and every descendant; the subtree goes onto the session's twenty-deep
+reopen stack.  The snapshot holds every node and group with its parent, order,
+name, colour, pin, collapse state, the active tab, and the parent and next
+sibling outside the branch.  A subtree that holds every tab in the workspace is
+refused by name, and closing an empty group directly is allowed.
+
+Empty group ancestors are pruned when their last child leaves by close or
+re-parenting; when a close empties an ancestor group, that group is part of the
+snapshot and comes back on reopen.
+
+`tab-reopen` (`C-x t u`) pops the newest entry and rebuilds fresh nodes, frames
+and buffers under the remembered parent (a root when it had none, or when that
+parent has been closed since), before the remembered next sibling when that
+sibling is still a child of the parent, or at the end otherwise.  Only the
+active tab creates views and loads its page; every other tab comes back
+unloaded and resumes when first activated.  Pins, names, colours, collapse
+state and groups are restored as they were.
 
 A session whose stack is empty refuses by name rather than opening the start
 page.
 
-Two v0 limits are deliberate.
-
-Closing a tab with children is refused by name, because discarding a subtree
-before a subtree close exists would lose pages silently -- the reopen stack
-holds whole tabs only; closing the last tab is refused too, because a workspace
-with no layout has nowhere to put the next page.
-
-And `tab-move` moves among siblings by a number rather than re-parenting a tab
-into a group; groups and re-parenting are M2-08 and M2-10.
+`tab-move` still reorders siblings by number; use `tab-reparent` (`C-x t M`) or
+a drag to change a tab's parent.
 
 # Configuration
 
@@ -2147,6 +2220,13 @@ The default path is `$XDG_CONFIG_HOME/anansi/config.scm`, or
 `$HOME/.config/anansi/config.scm` when `XDG_CONFIG_HOME` is unset.  Give
 `--config FILE` (or set `ANANSI_CONFIG`) to read another file; set
 `ANANSI_CONFIG_DIR` to move the directory the default lives in.
+
+The configuration directory -- the directory holding the file this run reads,
+or the platform configuration directory when no file is named -- is also where
+user modes live, in a `modes/` drop-in directory.  `--config FILE` moves the
+modes directory to the file's own directory; a run with no `config.scm` still
+loads `<config dir>/modes/*.scm`, so user modes work without a configuration
+file.
 
 The file is plain Scheme: it gets `anansi!` and `anansi-include` on top of the
 language, but no browser or session bindings, so it is configuration, not
@@ -2213,6 +2293,7 @@ never hang on a config.  docs/security.md records what the sandbox still is not
 | `which-key-max-rows` | integer 1-64 | `12` | the most choices the which-key panel draws before it says how many it left out |
 | `which-key-max-lines` | integer 1-64 | `14` | the most lines the which-key panel may draw, wrapped rows included |
 | `tab-unload-idle` | whole seconds or `off` | `1800` | idle time before a hidden tab is unloaded |
+| `tab-close-subtree-confirm` | `#t` or `#f` | `#f` | ask before closing a branch with descendants |
 | `open-new-tab-policy` | `child`, `sibling`, `window` | `child` | where a page's new-tab request puts the tab |
 | `split-buffer` | `same`, `independent` | `same` | what a split gives its new pane: the same buffer or an independent copy |
 | `search-engine` | `duckduckgo`, `startpage`, `wikipedia`, `google` | `duckduckgo` | the engine `open` sends plain text to |
@@ -2233,16 +2314,17 @@ never hang on a config.  docs/security.md records what the sandbox still is not
 | `chrome-opacity` | integer 20-100 | `85` | the translucent surfaces' opacity percentage |
 | `accent-color` | a CSS colour string | `""` | the accent colour; empty keeps the built-in accent |
 | `ui-scale` | integer 50-300 | `100` | the chrome's UI scale as a percentage: text, spacing, borders, radii and shadows scale together |
-| `modes` | a list of names | `()` | modes to enable at start-up |
+| `modes` | a list of names | `()` | modes to enable at start-up; a reload applies the row to every open buffer |
 | `blocklist` | a list of host patterns | `()` | what the blocklist mode refuses |
 | `adblock-lists` | a list of file paths | `()` | the filter-list files the adblock mode reads and compiles |
-| `adblock-allow` | a list of host patterns | `()` | hosts the adblock mode always allows, with their subdomains |
+| `adblock-allow` | a list of host patterns | `()` | hosts the adblock mode always allows as allow rules, with their subdomains |
 | `user-css` | a string (a file path) | `""` | the sheet the user CSS mode injects |
 | `repl` | `off`, `on` | `off` | whether the core listens for `anansi repl` |
 | `client` | `off`, `on` | `off` | whether the core listens for an editor client on its own socket |
 | `keepassxc-database` | a string (a file path) | `""` | the KeePassXC `.kdbx` the password adapter reads; empty keeps `pass` |
 | `keepassxc-key-file` | a string (a file path) | `""` | the optional key file that unlocks the database |
 | `keepassxc-password-command` | a string (a program and its arguments) | `""` | an executable whose first output line is the database's password |
+| `onepassword-vault` | a string (a vault name or ID) | `""` | the 1Password vault the adapter uses; empty leaves the password backend unset |
 
 A list is written either way: `(anansi! 'modes '("dark" zoom))` and
 `(anansi! 'modes '(dark zoom))` name the same two modes, and a value in a list
@@ -2254,8 +2336,9 @@ stylesheet the window installs (see **Faces and the theme** below), and a reload
 republishes the keymap with the new which-key setting.
 
 The blocklist, adblock and user CSS rows are read by the modes that own them
-(see **Modes**), and `modes` is what a session enables before its first keymap.
-`repl` is read at
+(see **Modes**), and `modes` is what a session enables before its first keymap;
+a reload applies the row to every open buffer, including buffers opened since
+start-up.  `repl` is read at
 start-up only: the socket is bound once, and a reload cannot move it.
 
 `client` is the same: the editor client socket is bound at start-up only, and a
@@ -2316,6 +2399,16 @@ Buffers, tabs, the visit tree, scroll positions and an open prompt stay exactly
 as they were, so a key scheme can be tried without losing the page you were
 reading.
 
+A successful reload also scans the `modes/` directory for new user mode files
+and applies the `modes` row to every open buffer.  Modes the row added are
+enabled on every buffer, configured modes the row dropped are disabled, and
+modes you turned on by hand stay on.  A new user mode file loads before the row
+applies, so the same reload can define and enable it.  A loaded mode file is not
+evaluated again; restart the browser to replace one.  A mode file that fails to
+load, a mode name the core lacks, or a mode callback that fails is one row in
+`*Messages*` and the reload continues; a failed configuration reload loads no
+new mode file and changes no modes.
+
 ![The config file, the settings it resolves to in a child tab, and a reload that flips the theme, moves the strip and rebuilds the chrome.](../resources/docs/config.gif)
 
 *The config file, the settings it resolves to in a child tab, and a reload that flips the theme, moves the strip and rebuilds the chrome.*
@@ -2334,7 +2427,8 @@ the table's default: while a file exists, the file is the whole truth about the
 settings it can name.  Every reload leaves what it said in `*Messages*`, and
 `M-x messages` shows the newest rows in the echo area.
 
-A session started with no file has nothing to reload and says so.
+A session started with no file has no settings to reload and says so, but
+`M-x reload-config` still scans the `modes/` directory for new user mode files.
 
 ## Faces and the theme
 
@@ -2599,7 +2693,7 @@ enabled modes declared; and `downloads`, the extension list the host never opens
 a finished download with (the core's `(anansi download)` rule, so the host keeps
 no copy of its own; ADR-095).
 
-A version number travels with the sections -- version 2 today -- so a core and a
+A version number travels with the sections -- version 3 today -- so a core and a
 host can name a disagreement.
 
 `M-x describe-policy` shows the bundle as one line per section in the `*Policy*`
@@ -2828,8 +2922,9 @@ tab missing.
 
 A restart puts the tabs and layouts back and loads **one** page: the active tab's.
 Every other tab comes back unloaded with its page, layout and cursor, and is
-resumed when it is first activated.  Groups and collapse are not part of a
-session because the browser does not have them yet.
+resumed when it is first activated.  Groups, custom names and collapse state are
+part of the session datum (version 2); version 1 files still restore with
+defaults.
 
 ## The REPL
 
@@ -3096,7 +3191,7 @@ The record lives in the privacy file above, so a decision survives a restart and
 is shared by every engine and view.
 
 The blocklist mode's rules reach the policy bundle and its prompt lists the
-configured patterns; the adblock mode's compiled host rules and CSS sheet reach
+configured patterns; the adblock mode's compiled block, allow and CSS rules reach
 the same bundle, and its prompt lists the configured filter files and what they
 compiled; the core sends that decoded bundle to the host after the handshake,
 and again when a config reload, mode change or focus move changes the request
@@ -3139,6 +3234,34 @@ secret go to standard input, never to an argument list.
 missing entry are named refusals.  The adapter does not use the KeePassXC
 browser daemon, so KeePassXC does not need to be running; it also does not read
 TOTP codes or attachments.
+
+1Password is the third backend.  Set
+`(anansi! 'onepassword-vault "Private")` to select it; a non-empty vault
+selects the adapter, and a KeePassXC database set at the same time still wins.
+An empty vault keeps the default backend.
+
+The adapter uses the 1Password CLI, `op`, with the same canonical origin key: a
+login is a Login item whose website URL matches the page's origin.  Listing
+shows every user name saved for that origin; saving updates the item with the
+same origin and user name, or creates a new one.  The item ID is the entry name
+in the password prompt.
+
+`op` handles sign-in itself -- the 1Password desktop app integration, a service
+account token in the environment or an existing `op signin` session -- so
+anansi does not read or store a 1Password account password.  The adapter lists
+login items with `op item list`, reads each with `op item get`, creates a new
+Login item when no item matches the origin and user name, and edits the
+matching item otherwise.
+
+The username and password travel in an item JSON template on standard input,
+never in an argument list.  A new item's title is `ORIGIN (USERNAME)` and its
+website is the canonical origin.  A save for the same origin and user name
+updates that item and preserves its other fields.  Because the CLI's item JSON
+template edit path does not support passkeys, editing an item that has a
+passkey can replace it.
+
+A missing `op` executable, a locked or signed-out CLI and malformed JSON are
+named refusals; a login item without a usable password is skipped.
 
 `M-x password-fill` fills the focused page.  With one saved login it fills it at
 once; with several it opens a prompt over their user names.  `M-x password-save`
@@ -3345,6 +3468,7 @@ explicit row wins.
 | Variable | Meaning | Default |
 | --- | --- | --- |
 | `ANANSI_CONFIG` | configuration file when `--config` is absent | the platform path above |
+| `ANANSI_CONFIG_DIR` | configuration directory whose `modes/` child holds user mode files when no file names its own directory; moves the default configuration directory too | the file's directory, else the platform configuration directory |
 | `ANANSI_ENGINE` | the engine the host drives: `chromium`, `webkit`, `servo` (experimental, ADR-082) or `mock`; also the engine `maak browse` and `maak window` run (an unknown name is refused by name) | `chromium` |
 | `ANANSI_OPEN_URL` | the page the core opens once it is connected | unset: no page |
 | `ANANSI_CEF` | cache root holding the pinned CEF distribution | unset: `~/.cache/anansi/cef`, else no Chromium |

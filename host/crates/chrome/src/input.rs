@@ -70,10 +70,11 @@ pub(crate) const PROMPT_HOVER_PREFIX: &str = "prompt.hover ";
 
 /// The prefix that makes a line a click on a tab in the strip.
 ///
-/// The tab labels do the hit test, so the line carries the core's tab id and the
-/// action the click asked for (`activate` or `close`), not window coordinates.  It is
-/// not a page input: there is no view under a tab, and the host routes it to the
-/// core's tab switch and close paths.
+/// The tab rows do the hit test, so the line carries the core's node id and the
+/// gesture the person made (`activate`, `close`, `collapse` or `move`), not window
+/// coordinates.  A move also carries the target id and placement.  It is not a
+/// page input: there is no view under a tab, and the host routes it to the core's
+/// tab tree paths.
 pub(crate) const TAB_PREFIX: &str = "tab ";
 
 /// The whole line the tab strip's + button writes.
@@ -150,13 +151,26 @@ impl Outbox {
         let _ = self.line(&format!("{PROMPT_HOVER_PREFIX}{id}"));
     }
 
-    /// Write a tab-strip click the person made, as the line the host reads.
+    /// Write a tab-strip gesture the person made, as the line the host reads.
     ///
-    /// The id is the core's tab id and `action` is `activate` or `close`; the line is
-    /// one JSON object so the host reads it the same way it reads a prompt row's id.
+    /// The id is the core's node id and `action` is `activate`, `close` or
+    /// `collapse`; the line is one JSON object so the host reads it the same way it
+    /// reads a prompt row's id.
     pub(crate) fn tab_click(&self, id: u64, action: &str) {
         let _ = self.line(&format!(
             "{TAB_PREFIX}{{\"tab\":{id},\"action\":\"{action}\"}}"
+        ));
+    }
+
+    /// Write a tab drag that landed on `target` with `placement`, as the line the
+    /// host reads.
+    ///
+    /// A null target is the top-level end of the root run; `placement` is
+    /// `before`, `after` or `into`.
+    pub(crate) fn tab_move(&self, id: u64, target: Option<u64>, placement: &str) {
+        let target = target.map_or_else(|| "null".to_owned(), |target| target.to_string());
+        let _ = self.line(&format!(
+            "{TAB_PREFIX}{{\"tab\":{id},\"action\":\"move\",\"target\":{target},\"placement\":\"{placement}\"}}"
         ));
     }
 

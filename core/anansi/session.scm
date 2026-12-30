@@ -143,7 +143,8 @@
                 #:select (ipc-error?
                           ipc-error-kind
                           ipc-error-message
-                          ipc-error-reason))
+                          ipc-error-reason
+                          exception-sentence))
   #:use-module (anansi window)
   #:use-module (anansi frame)
   #:use-module (anansi tab)
@@ -151,9 +152,12 @@
   #:use-module (anansi characters)
   #:use-module (anansi find)
   #:use-module (anansi mode)
+  #:use-module ((anansi mode-directory) #:select (load-mode-directory))
   #:use-module (anansi preset)
   #:use-module ((anansi hook)
-                #:select (make-hook-registry dispatch-hook!))
+                #:select (make-hook-registry dispatch-hook!
+                                             hook-registry-snapshot
+                                             restore-hook-registry!))
   #:use-module ((anansi keys)
                 #:select (key-scheme key-schemes keymap-bindings keymap-name
                                      keymap-snapshot describe-key))
@@ -423,6 +427,12 @@
             tab-move
             tab-pin
             tab-unload
+            tab-switch
+            tab-group
+            tab-group-rename
+            tab-rename
+            tab-toggle-collapse
+            tab-reparent
             session->sexp
             session-restore!
             session-resume!
@@ -664,7 +674,10 @@
                  ;; The hint prompt that painted labels in the page, or `#f`,
                  ;; and the stack of tabs a close took out of the workspace, as
                  ;; the values `tab-reopen' brings back (ADR-094).
-                 hint-prompt closed-tabs)
+                 hint-prompt closed-tabs
+                 ;; ADR-106: the user mode directory, the files already loaded and
+                 ;; the mode names the configuration's row last managed.
+                 mode-directory mode-files configured-modes)
   %session?
   (request %session-request)
   (close %session-close)
@@ -812,7 +825,17 @@
   ;; back: the address the tab showed, the id of the tab it hung from and whether
   ;; it was pinned.  Closing is undoable because this stack exists: without it a
   ;; closed tab's page was gone the moment its views were destroyed.
-  (closed-tabs %session-closed-tabs %set-session-closed-tabs!))
+  (closed-tabs %session-closed-tabs %set-session-closed-tabs!)
+  ;; The drop-in directory user mode files are read from (ADR-106), or `#f` when
+  ;; the session has none.  It is a value the caller gave, never a path the
+  ;; session resolves.
+  (mode-directory %session-mode-directory)
+  ;; Canonical paths of the user mode files already loaded, so a reload scans
+  ;; the directory and loads only files that are new.
+  (mode-files %session-mode-files %set-session-mode-files!)
+  ;; The mode names the configuration's `modes` row last managed, so a reload
+  ;; turns off the configured modes the row dropped and leaves manual modes on.
+  (configured-modes %session-configured-modes %set-session-configured-modes!))
 
 ;; What each capability of a session is called with, in the words of the refusal
 ;; a caller that handed over something that is not a procedure reads.  A table
@@ -915,6 +938,7 @@ none of it."
                        (privacy (make-privacy-store)) (privacy-file #f)
                        (password-backend #f)
                        (install-modes #f)
+                       (mode-directory #f)
                        (ui-presets (shipped-ui-preset-registry))
                        (theme (key-spec-default (key-spec-ref 'theme)))
                        (open-new-tab-policy
@@ -973,11 +997,20 @@ commands and its hooks where the session will find them.  The default -- no
 installer -- leaves the registry empty, which is what a test wants: a registry
 holds exactly what its caller put in it.
 
-The `modes' row of @var{config} names modes to enable on the focused buffer at
-start-up.  A name the registry does not have is appended to *Messages* as a
-finding and the start-up continues; a name it has is enabled through
-`enable-mode', so its callback runs and its keys are in the first keymap the host
-is sent.
+@var{mode-directory} is the drop-in directory user mode files are read from
+(ADR-106), or @code{#f} for none.  Each `.scm` file there is evaluated in
+filename order in a fresh module with `(anansi api)` available and the session
+bound as `session`, after the program's installer has run and before the
+configuration's `ui-preset` and `modes` rows apply.  A missing directory is not
+a finding; a file that cannot be read or raises is left in *Messages* and the
+rest still load.  The files are trusted Scheme, not configuration; the config
+language's sandbox does not apply to them.
+
+The `modes' row of @var{config} names modes to enable at start-up; a reload
+applies the row to every open buffer.  A name the registry does not have is
+appended to *Messages* as a finding and the start-up continues; a name it has is
+enabled through `enable-mode', so its callback runs and its keys are in the first
+keymap the host is sent.
 
 @var{bookmarks} is the bookmark tree the session owns (M4-05), and the default --
 an empty tree with no file -- is what a test wants and what a session that has not
@@ -1060,6 +1093,10 @@ is reachable through `session-workspace' and the policy through
       (refuse-session 'make-session
                       "the session's password backend is a password backend or #f, not ~s"
                       password-backend)))
+  (unless (or (not mode-directory) (string? mode-directory))
+    (refuse-session 'make-session
+                    "the session's mode directory is a path or #f, not ~s"
+                    mode-directory))
   (unless (ui-preset-registry? ui-presets)
     (refuse-session 'make-session
                     "the session's ui-presets are a preset registry, not ~s"
@@ -1107,7 +1144,10 @@ is reachable through `session-workspace' and the policy through
                                  ;; No hint prompt is open and no tab has been
                                  ;; closed: the label alphabet and the reopen
                                  ;; stack both start empty.
-                                 #f '())))
+                                 #f '()
+                                 ;; No user mode directory, no mode file loaded
+                                 ;; yet and no configured modes applied yet.
+                                 mode-directory '() '())))
     (set-buffer-page! buffer 'start (session-start-page-url session))
     (register-built-in-commands! session)
     ;; A program installs the modes it ships here (M3-08): the installer is
@@ -1119,18 +1159,25 @@ is reachable through `session-workspace' and the policy through
     (when install-modes
       (check-procedure 'make-session 'install-modes install-modes)
       (install-modes session))
+    ;; User mode files in the configuration directory are loaded next (ADR-106),
+    ;; after the program's installer and before the configuration's rows are
+    ;; applied, so a user file can define a mode the `modes` row names and a `ui`
+    ;; preset the `ui-preset` row names.  A bad file is a finding in *Messages*
+    ;; and the start-up continues.
+    (append-messages! session (session-load-mode-directory! session))
     ;; The configuration's `ui-preset' row, applied as a base layer under the
     ;; rows the file wrote itself: a row the file named wins, and the preset fills
     ;; in the rest.  It runs after the modes are installed because a mode file can
     ;; define a preset of its own, and before anything is published because the
     ;; keymap, the faces and the layout are seeded from the settings below.
     (apply-configured-ui-preset! session)
-    ;; The modes the configuration names are enabled on the focused buffer now,
-    ;; before the keymap the host is first sent, so a session starts routing the
-    ;; keys the file asked for instead of publishing a second snapshot a moment
-    ;; later.  A name the core does not have is left in *Messages* and does not
-    ;; stop the start-up: a mode file that is missing is a finding, not a crash.
-    (enable-configured-modes! session)
+    ;; The modes the configuration names are enabled now, before the keymap the
+    ;; host is first sent, so a session starts routing the keys the file asked
+    ;; for instead of publishing a second snapshot a moment later.  A name the
+    ;; core does not have is left in *Messages* and does not stop the start-up: a
+    ;; mode file that is missing is a finding, not a crash.
+    (append-messages! session
+                      (apply-configured-modes! session (%session-config session)))
     ;; The host is handed the compiled keymap once, right after the handshake;
     ;; the session records that value so a later focus or mode change only sends
     ;; when the map really differs.  A session with no `#:send' still records the
@@ -1150,42 +1197,139 @@ is reachable through `session-workspace' and the policy through
     (%set-session-mode-line-sent! session (session-mode-line-message session))
     session))
 
-;; ====== What the configuration asks to be enabled (M3-08) ======
+;; ====== What the configuration asks to be enabled (M3-08, ADR-106) ======
 
-;; Enable every mode the configuration's `modes' row names on the focused buffer.
+;; The mode names the configuration's `modes' row names, in row order, with
+;; repeats dropped.  The reader stores a string-list as strings; a symbol written
+;; by a caller of this module is accepted too, as `enable-mode' accepts either.
+(define (configured-mode-names config)
+  (delete-duplicates
+   (filter-map (lambda (name)
+                 (cond
+                   [(symbol? name) name]
+                   [(string? name) (string->symbol name)]
+                   [else #f]))
+               (or (config-value config 'modes) '()))))
+
+;; A snapshot of the registries a user mode file can define into: modes,
+;; commands, hooks (with their handler lists), UI presets and faces.  A file
+;; that raises is rolled back to this state so a partial definition does not
+;; block the fixed file on the next reload.
+(define (snapshot-mode-registries session)
+  (list (mode-registry-snapshot (session-modes session))
+        (command-registry-snapshot (session-registry session))
+        (hook-registry-snapshot (session-hooks session))
+        (ui-preset-registry-snapshot (session-ui-presets session))
+        (face-registry-snapshot (session-faces session))))
+
+(define (restore-mode-registries! session snapshot)
+  (restore-mode-registry! (session-modes session) (list-ref snapshot 0))
+  (restore-command-registry! (session-registry session) (list-ref snapshot 1))
+  (restore-hook-registry! (session-hooks session) (list-ref snapshot 2))
+  (restore-ui-preset-registry! (session-ui-presets session) (list-ref snapshot 3))
+  (restore-face-registry! (session-faces session) (list-ref snapshot 4))
+  session)
+
+;; Load any new user mode files from the session's mode directory.  The loader
+;; answers the canonical paths it has loaded and its findings; the session keeps
+;; the paths for the next reload and the caller writes the findings where they
+;; belong (*Messages* at start-up, the reload's report on a reload).
+(define (session-load-mode-directory! session)
+  (let ((directory (%session-mode-directory session)))
+    (if (not (string? directory))
+      '()
+      (call-with-values
+       (lambda ()
+         (load-mode-directory
+          session directory (%session-mode-files session)
+          #:snapshot (lambda () (snapshot-mode-registries session))
+          #:restore! (lambda (snapshot)
+                       (restore-mode-registries! session snapshot))))
+       (lambda (loaded findings)
+         (%set-session-mode-files! session loaded)
+         findings)))))
+
+;; Apply the configuration's `modes' row to every open buffer.  At start-up
+;; this is the start buffer alone; on a reload it is all of them (ADR-106).
 ;;
-;; It runs during `make-session', before the first keymap is published, so a
-;; session starts with the grammar its file asked for.  A name the registry does
-;; not have is a message and not a refusal: the row is data a user typed, and a
-;; browser that refused to start because one mode file was not installed would be
-;; worse than one that says which name it did not find.  A mode that is already on
-;; the buffer is left alone for the same reason `enable-mode' refuses it: the row
-;; is a request, and the answer to a request already met is nothing.
-(define (enable-configured-modes! session)
-  (let ((buffer (session-buffer session))
-        (config (%session-config session)))
-    ;; One row entry: a name, looked up, enabled, or reported.
-    (define (enable-one name)
-      (let* ((symbol (and (or (symbol? name) (string? name))
-                       (if (symbol? name) name (string->symbol name))))
-             (mode (and symbol
-                     (mode-registry-ref (%session-modes session) symbol))))
-        (cond
-          [(not mode)
-           (append-messages!
-            session
-            (list (format #f
+;; A mode the row names and the registry lacks is one message, not a refusal.
+;; A mode the row stopped naming is disabled on the buffers that still have it,
+;; while a mode the user turned on by hand -- one the row never managed -- stays
+;; on.  Enabling through the row is the person's instruction, so capabilities are
+;; granted without a question (M7-06, R-3).  A callback that fails is reported as
+;; one row and does not stop the other modes or the rest of the reload.
+;;
+;; Answers the finding and failure rows, in the order they happened; the caller
+;; appends them to *Messages* or to the reload's report.
+(define (apply-configured-modes! session config)
+  (let* ((registry (%session-modes session))
+         (desired (configured-mode-names config))
+         (previous (%session-configured-modes session))
+         (buffers (or (session-buffers session) '()))
+         (rows '())
+         (managed '())
+         (kept '()))
+    (define (note! row)
+      (set! rows (append rows (list row))))
+    (define (change-mode! buffer name action thunk)
+      (catch #t
+             (lambda () (thunk) #t)
+             (lambda (key . arguments)
+               (if (eq? key 'ipc-error)
+                 (apply throw key arguments)
+                 (begin
+                   (note! (format #f
+                                  "could not ~a the mode ~a on ~a: ~a"
+                                  action
+                                  name
+                                  (buffer-id buffer)
+                                  (exception-sentence key arguments)))
+                   #f)))))
+    ;; Turn off configured modes the row no longer names, where the buffer still
+    ;; has them.  Manual modes are not in `previous`, so they stay on.  A disable
+    ;; whose callback failed keeps its name managed, so the next reload tries
+    ;; again instead of forgetting a mode that is still on.
+    (for-each
+     (lambda (name)
+       (unless (memq name desired)
+         (when (mode-registry-ref registry name)
+           (for-each
+            (lambda (buffer)
+              (when (memq name (buffer-modes buffer))
+                (unless (change-mode! buffer name "disable"
+                                      (lambda ()
+                                        (disable-mode session name #:buffer buffer)))
+                  (unless (memq name kept)
+                    (set! kept (append kept (list name)))))))
+            buffers))))
+     previous)
+    ;; Enable every desired mode that a buffer does not already have.  Validate
+    ;; the name once, so an unknown mode is one finding and not one per buffer.
+    (for-each
+     (lambda (name)
+       (let ((mode (mode-registry-ref registry name)))
+         (if (not mode)
+           (note! (format #f
                           "the configuration enables the mode ~a, and this core has ~s"
                           name
-                          (map mode-name
-                               (mode-registry-modes (%session-modes session))))))]
-          [(memq (mode-name mode) (buffer-modes buffer)) #t]
-          ;; The configuration is the person's own instruction, so its mode rows
-          ;; are granted without a question (M7-06, R-3).
-          [else (enable-mode session (mode-name mode) #:buffer buffer #:grant #t)])))
-    (when config
-      (for-each enable-one (or (config-value config 'modes) '()))))
-  session)
+                          (map mode-name (mode-registry-modes registry))))
+           (begin
+             (set! managed (append managed (list name)))
+             (for-each
+              (lambda (buffer)
+                (unless (memq name (buffer-modes buffer))
+                  ;; The configuration is the person's own instruction, so its
+                  ;; mode rows are granted without a question (M7-06, R-3).
+                  (change-mode! buffer name "enable"
+                                (lambda ()
+                                  (enable-mode session name
+                                               #:buffer buffer
+                                               #:grant #t)))))
+              buffers)))))
+     desired)
+    (%set-session-configured-modes! session
+                                    (delete-duplicates (append managed kept)))
+    rows))
 
 ;; ====== Installing a configuration, and the UI presets that bundle one ======
 
@@ -1880,7 +2024,7 @@ walk it without a display.
               (list 'pinned (tab-pinned? tab))
               (list 'lifecycle (tab-lifecycle tab))
               (list 'depth (workspace-tab-depth workspace tab))
-              (list 'expanded (and parent (memv parent ids) #t))
+              (list 'expanded (and parent #t))
               (cons 'panes
                     (map pane-datum (frame-windows (tab-frame tab)))))))
     (list 'anansi-page-tree
@@ -4734,21 +4878,45 @@ area; a page with no focused editable field refuses by name."
                     new-tab
                     #:interactive '())
     (define-command registry 'tab-close '()
-                    "Close the active tab, keeping a tab to show."
+                    "Close the active tab's branch, keeping a tab to show."
                     tab-close
                     #:interactive '())
     (define-command registry 'tab-next '()
-                    "Make the next tab in strip order active."
+                    "Make the next visible tab in strip order active."
                     tab-next
                     #:interactive '())
     (define-command registry 'tab-previous '()
-                    "Make the previous tab in strip order active."
+                    "Make the previous visible tab in strip order active."
                     tab-previous
                     #:interactive '())
     (define-command registry 'tab-move '(offset)
                     "Move the active tab a whole number of places among its siblings."
                     tab-move
                     #:interactive '(number))
+    (define-command registry 'tab-reparent '()
+                    "Choose a new parent for the active tab in the tree."
+                    tab-reparent
+                    #:interactive '())
+    (define-command registry 'tab-switch '()
+                    "Choose a tab from the whole tree and make it active."
+                    tab-switch
+                    #:interactive '())
+    (define-command registry 'tab-group '()
+                    "Put the active tab in a new named group."
+                    tab-group
+                    #:interactive '())
+    (define-command registry 'tab-group-rename '()
+                    "Rename the group around the active tab."
+                    tab-group-rename
+                    #:interactive '())
+    (define-command registry 'tab-rename '()
+                    "Give the active tab a custom name."
+                    tab-rename
+                    #:interactive '())
+    (define-command registry 'tab-toggle-collapse '()
+                    "Collapse or expand the active tab's branch or group."
+                    tab-toggle-collapse
+                    #:interactive '())
     (define-command registry 'tab-pin '()
                     "Pin or unpin the active tab."
                     tab-pin
@@ -4758,7 +4926,7 @@ area; a page with no focused editable field refuses by name."
                     tab-unload
                     #:interactive '())
     (define-command registry 'tab-reopen '()
-                    "Reopen the tab closed most recently and make it the active tab."
+                    "Reopen the branch closed most recently and make its tab active."
                     tab-reopen
                     #:interactive '())
     (define-command registry 'zoom '(factor)
@@ -5301,24 +5469,36 @@ newest of it, because an echo area is a message and not a log."
 This is the `reload-config' command (M3-05), and it is the whole of a reload: the
 same reader a start-up load uses -- a fresh module per file, the two configuration
 forms, no browser bindings -- reads the file again, and a file whose forms all
-read and evaluate replaces the key scheme, the idle policy and the new-tab policy
-in one step.  Everything else the session has stays: its buffers, its tabs, its
-visit tree, its scroll positions and the prompt that is open.  A file that cannot
-be read whole, or a form that raises, changes nothing at all -- the settings in
-force stay, because a half-applied file is one the user cannot predict from the
-text they saved -- and the finding names the line and the form that failed.
+read and evaluate replaces its settings in one step.  Everything else the session
+has stays: its buffers, its tabs, its visit tree, its scroll positions and the
+prompt that is open.  A file that cannot be read whole, or a form that raises,
+changes nothing at all -- the settings in force stay, because a half-applied file
+is one the user cannot predict from the text they saved -- and the finding names
+the line and the form that failed.
+
+A successful reload also scans the session's mode directory for new user mode
+files (ADR-106) and applies the `modes' row to every open buffer.  Modes the row
+added are enabled with their capabilities granted; modes the row dropped that it
+had managed are disabled; modes the user turned on by hand stay on.  A mode name
+the registry lacks or a mode callback that fails is a row in *Messages* and does
+not stop the reload.
 
 Every attempt leaves what it said in the *Messages* log and in the echo area, and
 the host is sent a new compiled keymap only when the scheme really changed: the
 publication compares snapshots.  Answers @code{#t} when the file was applied.
 
-A session that started without a file has nothing to reload and says so rather
-than guessing a path: no file is a session on the table's defaults, and re-reading
-nothing would be a report about nothing."
+A session that started without a file has no settings to reload and says so
+rather than guessing a path: no file is a session on the table's defaults, and
+re-reading nothing would be a report about nothing.  It still scans the mode
+directory for new user mode files, so adding a file under `modes/` and running
+`M-x reload-config` works without a `config.scm`."
   (let ((file (%session-config-file session)))
     (cond
       [(not (string? file))
-       (let ((rows (list "there is no configuration file to reload")))
+       (let* ((mode-findings (session-load-mode-directory! session))
+              (rows (append
+                     (list "there is no configuration file to reload")
+                     mode-findings)))
          (append-messages! session rows)
          (%set-session-echo! session (append (%session-echo session) rows))
          #f)]
@@ -5346,8 +5526,12 @@ nothing would be a report about nothing."
               ;; reload applies it as a base layer under the file's own rows
               ;; exactly as start-up does: a reload of an unchanged file is then
               ;; the same shape and reports nothing.
-              (let* ((applied (apply-ui-preset-underlay session config))
+              ;; New user mode files load before the config rows apply, so a
+              ;; file can define a mode or preset the reloaded file names.
+              (let* ((mode-findings (session-load-mode-directory! session))
+                     (applied (apply-ui-preset-underlay session config))
                      (changed (session-install-config! session applied))
+                     (mode-rows (apply-configured-modes! session applied))
                      (report (if (null? changed)
                                '()
                                (list
@@ -5357,7 +5541,9 @@ nothing would be a report about nothing."
                                          ", ")))))
                      (rows (append (list (format #f "reloaded ~a" file))
                                    report
-                                   diagnostics)))
+                                   diagnostics
+                                   mode-findings
+                                   mode-rows)))
                 (append-messages! session rows)
                 (%set-session-echo! session
                                     (append (%session-echo session) rows))
@@ -5751,9 +5937,15 @@ stylesheet at once, and @code{system} leaves the choice to the window."
 ;; that sort the same are the same rule, which is what makes the bundle's
 ;; sections comparable byte for byte.
 (define (rule-text rule)
-  (string-join (map (lambda (entry) (string-append (car entry) "=" (cdr entry)))
-                    rule)
-               " "))
+  (string-join
+   (map (lambda (entry)
+          (let ((value (cdr entry)))
+            (string-append (car entry) "="
+                           (if (string? value)
+                             value
+                             (format #f "~s" value)))))
+        rule)
+   " "))
 
 ;; The rules one SLOT of the focused buffer's enabled modes compiles, as a
 ;; sorted, duplicate-free list of alists with string keys (M3-08).
@@ -6308,13 +6500,15 @@ machine is the host's answer, not the core's.
                         (buffer->session-datum (window-buffer window))))))
 
 (define (session->sexp session)
-  "Return @var{session}'s tabs and layouts as a datum a session file can write.
+  "Return @var{session}'s tabs, groups and layouts as a datum a session file can write.
 
-The shape is one @code{anansi-session} with a version, the active tab's id and
-one entry per tab in strip order: its id, parent, pin, lifecycle, and its frame
-(the split tree with each pane's scroll, focus and buffer).  The order is the
-strip's, so a restore draws the same forest; the ids are the ones buffers'
-visit cursors and views were written under.
+The shape is one @code{anansi-session} with version 2, the active tab's id and
+one entry per tab and group in tree pre-order.  A group entry carries its id,
+parent, name, colour and collapse flag; a tab entry carries its id, parent,
+pin, lifecycle, custom name, collapse flag and its frame (the split tree with
+each pane's scroll, focus and buffer).  The order is the tree's, so a restore
+draws the same forest and groups; the ids are the ones buffers' visit cursors
+and views were written under.
 
 @example
 (car (session->sexp session))
@@ -6322,19 +6516,30 @@ visit cursors and views were written under.
 @end example"
   (let ((workspace (%session-workspace session)))
     (cons 'anansi-session
-          (cons (list 'version 1)
+          (cons (list 'version 2)
                 (cons (list 'active-tab (tab-id (workspace-active-tab workspace)))
-                      (map (lambda (tab)
-                             (list 'tab
-                                   (list 'id (tab-id tab))
-                                   (list 'parent (tab-parent tab))
-                                   (list 'pinned (tab-pinned? tab))
-                                   (list 'lifecycle (tab-lifecycle tab))
-                                   (list 'frame
-                                         (frame->sexp
-                                          (tab-frame tab)
-                                          #:window->datum window->session-datum))))
-                           (workspace-tabs workspace)))))))
+                      (map (lambda (node)
+                             (if (tab? node)
+                               (list 'tab
+                                     (list 'id (tab-id node))
+                                     (list 'parent (tab-parent node))
+                                     (list 'pinned (and (tab-pinned? node) #t))
+                                     (list 'lifecycle (tab-lifecycle node))
+                                     (list 'name (tab-name node))
+                                     (list 'collapsed
+                                           (and (tab-collapsed? node) #t))
+                                     (list 'frame
+                                           (frame->sexp
+                                            (tab-frame node)
+                                            #:window->datum window->session-datum)))
+                               (list 'group
+                                     (list 'id (tab-group-id node))
+                                     (list 'parent (tab-group-parent node))
+                                     (list 'name (tab-group-name node))
+                                     (list 'color (tab-group-color node))
+                                     (list 'collapsed
+                                           (and (tab-group-collapsed? node) #t)))))
+                           (workspace-nodes workspace)))))))
 
 ;; One `(name VALUE)' clause of the session datum.
 (define (session-clause procedure clause)
@@ -6412,57 +6617,100 @@ visit cursors and views were written under.
           (and (clause-value clauses 'pinned) #t)
           (or (clause-value clauses 'lifecycle) 'live))))
 
+;; One group's spec from a version 2 session datum: its id, parent, name,
+;; colour and collapse flag.
+(define (restored-group procedure entry)
+  (unless (and (pair? entry) (eq? (car entry) 'group))
+    (refuse-session procedure "a group entry starts with group, not ~s" entry))
+  (let* ((clauses (entry-clauses procedure (cdr entry)))
+         (id (cadr (or (assq 'id clauses)
+                     (refuse-session procedure "a group entry names no id: ~s"
+                                     entry))))
+         (name (or (clause-value clauses 'name)
+                   (refuse-session procedure "the group ~s names no name" id)))
+         (color (or (clause-value clauses 'color) "blue")))
+    (list 'group id
+          (clause-value clauses 'parent)
+          name
+          color
+          (and (clause-value clauses 'collapsed) #t))))
+
+;; One tab's version 2 spec: the version 1 clauses plus its custom name and
+;; collapse flag.
+(define (restored-tab-v2 procedure entry buffers)
+  (let* ((base (restored-tab procedure entry buffers))
+         (clauses (entry-clauses procedure (cdr entry))))
+    (append (list 'tab)
+            base
+            (list (clause-value clauses 'name)
+                  (and (clause-value clauses 'collapsed) #t)))))
+
 (define (session-restore! session datum)
   "Apply the saved @var{datum} to @var{session} and return it.
 
-The tabs, their frames and panes, the buffers each shows, their visit cursors,
-the active tab and the pins come back exactly as the datum states.  Every buffer
-id is shared across tabs, so one page shown twice is one buffer; every tab's
-lifecycle is the saved one, so a tab written `unloaded` comes back without a
-view.  A malformed datum is refused by name and the session is left as it was:
-a session restored half way is a forest nobody arranged.
+The tabs and groups, their tree shape, names, colours, collapse flags, frames
+and panes, the buffers each shows, their visit cursors, the active tab and the
+pins come back exactly as the datum states.  Version 2 datums carry groups and
+collapse state; version 1 datums from older sessions are still read, as tabs
+only.  Every buffer id is shared across tabs, so one page shown twice is one
+buffer; every tab's lifecycle is the saved one, so a tab written `unloaded`
+comes back without a view.  A malformed datum is refused by name and the session
+is left as it was: a session restored half way is a forest nobody arranged.
 
 Calling this on a session that was never saved -- the first run -- is a no-op
 the core does not make: it reads the file and calls this only when there is one.
 
 @example
 (session-restore! session (session->sexp saved))
-@result{} the session, with the saved tabs
+@result{} the session, with the saved tabs and groups
 @end example"
   (unless (and (pair? datum) (eq? (car datum) 'anansi-session))
     (refuse-session 'session-restore!
                     "a session datum starts with anansi-session, not ~s" datum))
-  (unless (and (list? (cdr datum))
-            (pair? (cdr datum))
-            (equal? (assq 'version (cdr datum)) (list 'version 1)))
-    (refuse-session 'session-restore!
-                    "this build reads session version 1, and the datum says ~s"
-                    (and (pair? (cdr datum)) (cadr datum))))
-  (let* ((clauses (cddr datum))
-         (active (or (let ((entry (assq 'active-tab clauses)))
-                       (and entry (pair? (cdr entry)) (cadr entry)))
-                   (refuse-session 'session-restore!
-                                   "the session datum names no active tab")))
-         (entries (filter (lambda (clause)
-                            (and (pair? clause) (eq? (car clause) 'tab)))
-                          clauses))
-         (buffers (make-hash-table))
-         (tabs (map (lambda (entry)
-                      (restored-tab 'session-restore! entry buffers))
-                    entries))
-         (workspace (workspace-rebuild tabs active))
-         (largest (apply max
-                         (cons 0
-                               (map (lambda (id)
-                                      (or (and (string? id)
-                                            (string-prefix? "b" id)
-                                            (string->number
-                                             (substring id 1 (string-length id))))
-                                        0))
-                                    (hash-map->list (lambda (key value) key) buffers))))))
-    (%set-session-workspace! session workspace)
-    (%set-session-next-id! session (+ largest 1))
-    session))
+  (let* ((version-clause (and (pair? (cdr datum)) (assq 'version (cdr datum))))
+         (version (and version-clause (cadr version-clause))))
+    (unless (memv version '(1 2))
+      (refuse-session 'session-restore!
+                      "this build reads session version 1 or 2, and the datum says ~s"
+                      version))
+    (let* ((clauses (cddr datum))
+           (active (or (let ((entry (assq 'active-tab clauses)))
+                         (and entry (pair? (cdr entry)) (cadr entry)))
+                       (refuse-session 'session-restore!
+                                       "the session datum names no active tab")))
+           (entries (filter (lambda (clause)
+                              (and (pair? clause)
+                                   (if (= version 1)
+                                     (eq? (car clause) 'tab)
+                                     (memq (car clause) '(tab group)))))
+                            clauses))
+           (buffers (make-hash-table))
+           (specs
+            (if (= version 1)
+              (map (lambda (entry)
+                     (append (list 'tab)
+                             (restored-tab 'session-restore! entry buffers)
+                             (list #f #f)))
+                   entries)
+              (map (lambda (entry)
+                     (if (eq? (car entry) 'group)
+                       (restored-group 'session-restore! entry)
+                       (restored-tab-v2 'session-restore! entry buffers)))
+                   entries)))
+           (workspace (workspace-rebuild-nodes specs active))
+           (largest (apply max
+                           (cons 0
+                                 (map (lambda (id)
+                                        (or (and (string? id)
+                                              (string-prefix? "b" id)
+                                              (string->number
+                                               (substring id 1 (string-length id))))
+                                            0))
+                                      (hash-map->list (lambda (key value) key)
+                                                      buffers))))))
+      (%set-session-workspace! session workspace)
+      (%set-session-next-id! session (+ largest 1))
+      session)))
 
 ;; The first page a restored session loads, and the only one: the active tab's
 ;; focused pane.  A navigation is sent without recording a visit -- the visit the
@@ -9749,7 +9997,14 @@ the transport failure it is and ends the session."
         (cons "active" (strip-row-active? row))
         (cons "pinned" (strip-row-pinned? row))
         (cons "depth" (strip-row-depth row))
-        (cons "lifecycle" (symbol->string (strip-row-lifecycle row)))))
+        (cons "lifecycle" (symbol->string (strip-row-lifecycle row)))
+        (cons "kind" (symbol->string (strip-row-kind row)))
+        (cons "collapsed" (strip-row-collapsed? row))
+        (cons "has-children" (strip-row-has-children? row))
+        (cons "color" (strip-row-color row))
+        (cons "group-id" (strip-row-group-id row))
+        (cons "group-name" (strip-row-group-name row))
+        (cons "group-color" (strip-row-group-color row))))
 
 ;; Send the strip when a row differs from the last snapshot sent, and answer the
 ;; session.  This is what makes "the strip redraws only on a state change" true
@@ -10166,9 +10421,17 @@ policy answers @code{'()} and reads nothing."
 ;; show stale rectangles.  An unloaded tab is resumed before it is shown: its
 ;; stored page comes back on new views, which is what makes `tab-unload' a memory
 ;; policy rather than a close.
-(define* (activate-tab! session tab #:key (command 'tab-switch) (publish? #t))
+(define* (activate-tab! session tab #:key (command 'tab-switch) (publish? #t)
+                         (reveal? #t))
   (let* ((workspace (%session-workspace session))
          (old (workspace-active-tab workspace)))
+    ;; Choosing the already-active tab is normally a no-op, but when it is hidden
+    ;; under a collapsed group or parent a switch still reveals its ancestors.
+    (when (and reveal? (eqv? (tab-id old) (tab-id tab)))
+      (let ((before (workspace-strip-revision workspace)))
+        (workspace-reveal! workspace (tab-id tab))
+        (when (and publish? (> (workspace-strip-revision workspace) before))
+          (publish-strip! session))))
     (unless (eqv? (tab-id old) (tab-id tab))
       (require-send session 'command-error command %view-hide)
       ;; Commit the state, then tell the host.  A host that refuses a show can be
@@ -10178,6 +10441,9 @@ policy answers @code{'()} and reads nothing."
       ;; than a failed command.
       (let ((size (frame-size (tab-frame old))))
         (set-frame-size! (tab-frame tab) (car size) (cdr size)))
+      ;; A tab hidden under a collapsed group or parent is revealed before it
+      ;; becomes active, so every switch puts the chosen row back in the strip.
+      (when reveal? (workspace-reveal! workspace (tab-id tab)))
       (workspace-activate! workspace (tab-id tab))
       ;; Leaving a tab is a use of it: otherwise a page read for an hour before
       ;; a switch would carry its last activation stamp and be evicted on the
@@ -10220,7 +10486,7 @@ policy answers @code{'()} and reads nothing."
       [(child) from]
       [(sibling) (and from
                    (let ((parent-id (tab-parent from)))
-                     (and parent-id (workspace-tab workspace parent-id))))]
+                     (and parent-id (workspace-node workspace parent-id))))]
       [(window) (refuse-command
                  command
                  (string-append "open-new-tab-policy is window, and this core has "
@@ -10241,7 +10507,7 @@ policy answers @code{'()} and reads nothing."
 ;; with no new tab, and a navigation that is refused removes the tab and destroys
 ;; its view rather than leaving an empty slot nobody asked for.
 (define* (open-new-tab! session from url #:key (foreground? #t) (command 'tab-new)
-                        (parent 'policy))
+                        (parent 'policy) (publish? #t))
   (unless (and (string? url) (> (string-length url) 0))
     (refuse-command command "~a needs a URL to open, not ~s" command url))
   ;; Resolve the policy before the capability and before minting anything: a
@@ -10269,7 +10535,10 @@ policy answers @code{'()} and reads nothing."
       (set-frame-size! frame (car size) (cdr size))
       (set-window-view! window view)
       (let ((tab (workspace-add! workspace
-                                 (and chosen (tab-id chosen))
+                                 (and chosen
+                                      (if (tab? chosen)
+                                        (tab-id chosen)
+                                        (tab-group-id chosen)))
                                  frame)))
         (catch #t
                (lambda ()
@@ -10288,7 +10557,7 @@ policy answers @code{'()} and reads nothing."
                  (note-tab-used! session tab)
                  (if foreground?
                    (activate-tab! session tab #:command command)
-                   (publish-strip! session))
+                   (when publish? (publish-strip! session)))
                  tab)
                (lambda (key . arguments)
                  ;; The tab is not on screen and has no page: activation rolled
@@ -10356,133 +10625,363 @@ it becomes the active tab.  The tab is returned."
       (apply throw (car cleanup-failure) (cdr cleanup-failure)))
     (values)))
 
+;; Add a tab for URL under PARENT without creating a view or navigating.  The
+;; tab starts unloaded with its frame, buffer and address, and activation runs
+;; `resume-tab!', which creates its views and loads its page.  This is the
+;; session restore rule: a reopened branch of several tabs puts one page on the
+;; wire, the active tab's, and the others load when they are first activated.
+(define (open-lazy-tab! session url parent)
+  (let* ((workspace (%session-workspace session))
+         (start? (equal? url (start-page-address)))
+         (page-url (if start? (session-start-page-url session) url))
+         (buffer (new-buffer! session))
+         (frame (make-frame #:window (make-window #:buffer buffer)))
+         (size (frame-size (session-frame session)))
+         (tab (workspace-add! workspace
+                              (and parent
+                                   (if (tab? parent)
+                                     (tab-id parent)
+                                     (tab-group-id parent)))
+                              frame)))
+    (set-frame-size! frame (car size) (cdr size))
+    (set-buffer-page! buffer (and start? 'start) (and start? page-url))
+    (set-buffer-url! buffer url)
+    (set-buffer-title! buffer #f)
+    (workspace-set-lifecycle! workspace (tab-id tab) 'unloaded)
+    (note-tab-used! session tab)
+    (workspace-touch! workspace)
+    tab))
+
 ;; How many closed tabs the reopen stack remembers.  A depth rather than an
 ;; unbounded list because a browser is a long-lived process and a stack nobody can
 ;; reach the bottom of is a leak with a name; twenty is deeper than the "oops, I
 ;; closed the wrong tab" a person actually makes.
 (define %reopen-stack-depth 20)
 
-;; Remember a tab that is about to be closed, as the value `tab-reopen' brings
-;; back: the address it showed, the id of the tab it hung from and whether it was
-;; pinned.  The title is deliberately not kept -- the reopened tab loads the page
-;; again and the engine reports the title of what it actually loaded, which is the
-;; truth about the new visit and not a memory of the old one.
-(define (note-closed-tab! session tab)
+;; How many closed branches the reopen stack remembers.  A depth rather than an
+;; unbounded list because a browser is a long-lived process and a stack nobody can
+;; reach the bottom of is a leak with a name; twenty is deeper than the "oops, I
+;; closed the wrong tab" a person actually makes.
+(define %reopen-stack-depth 20)
+
+;; The id of a tab or group node, whichever it is.  The tab module keeps one id
+;; space for both; this local helper keeps the session code readable.
+(define (tab-node-id node)
+  (if (tab? node) (tab-id node) (tab-group-id node)))
+
+(define (tab-node-parent node)
+  (if (tab? node) (tab-parent node) (tab-group-parent node)))
+
+;; The address a tab shows in its focused pane, or the start page when the pane
+;; has no page.  Reopening loads this address anew; the title is not kept because
+;; the engine reports the title of what it actually loads.
+(define (tab-address tab)
   (let* ((window (frame-focus (tab-frame tab)))
          (buffer (and window (window-buffer window)))
-         (url (and buffer (buffer-url buffer)))
-         (entry (list (cons 'url (or url (start-page-address)))
-                      (cons 'parent (tab-parent tab))
-                      (cons 'pinned (tab-pinned? tab)))))
-    (let ((old (%session-closed-tabs session)))
-      (%set-session-closed-tabs!
-       session
-       (cons entry (take old (min (length old) (1- %reopen-stack-depth))))))
+         (url (and buffer (buffer-url buffer))))
+    (or url (start-page-address))))
+
+;; The branch that closes when ID does, including empty group ancestors that
+;; the same close removes.  The answer is (root-id . nodes) in tree pre-order:
+;; the outermost closing group first when an emptied group goes with the branch,
+;; otherwise ID and its subtree.
+(define (closing-branch workspace id)
+  (let loop ((node (workspace-node workspace id))
+             (nodes (workspace-subtree-nodes workspace id)))
+    (let ((parent-id (tab-node-parent node)))
+      (if (not parent-id)
+        (cons (tab-node-id node) nodes)
+        (let* ((parent (workspace-node workspace parent-id))
+               (closing-ids (map tab-node-id nodes))
+               (other-child (find (lambda (other)
+                                    (and (eqv? (tab-node-parent other) parent-id)
+                                         (not (memv (tab-node-id other)
+                                                    closing-ids))))
+                                  (workspace-nodes workspace))))
+          (if (and (tab-group? parent) (not other-child))
+            (loop parent (cons parent nodes))
+            (cons (tab-node-id node) nodes)))))))
+
+;; The snapshot of one branch for the reopen stack.  It holds every node of the
+;; closing branch in pre-order: tabs keep their address, name, pin and collapse
+;; flag, groups keep their name, colour and collapse flag, and every node names
+;; its old parent so the internal shape comes back.  When the close also removes
+;; empty group ancestors, those groups are part of the snapshot root.  The
+;; root's external parent and the sibling that followed it are kept so a
+;; reopened branch returns where it was.  The active tab, when it was inside the
+;; branch, comes back active.
+(define (subtree-snapshot session id)
+  (let* ((workspace (%session-workspace session))
+         (branch (closing-branch workspace id))
+         (root-id (car branch))
+         (root (workspace-node workspace root-id))
+         (nodes (cdr branch))
+         (tabs (filter tab? nodes))
+         (active (workspace-active-tab workspace))
+         (active-id (if (memv (tab-id active) (map tab-id tabs))
+                      (tab-id active)
+                      (and (pair? tabs) (tab-id (car tabs)))))
+         (parent (tab-node-parent root))
+         (siblings (filter (lambda (other)
+                             (eqv? (tab-node-parent other) parent))
+                           (workspace-nodes workspace)))
+         (before (let loop ((rest siblings))
+                   (cond
+                     [(null? rest) #f]
+                     [(eqv? (tab-node-id (car rest)) root-id)
+                      (and (pair? (cdr rest)) (tab-node-id (cadr rest)))]
+                     [else (loop (cdr rest))])))
+         (specs (map (lambda (entry)
+                       (if (tab? entry)
+                         (list 'tab
+                               (tab-id entry)
+                               (tab-parent entry)
+                               (tab-address entry)
+                               (tab-name entry)
+                               (and (tab-pinned? entry) #t)
+                               (and (tab-collapsed? entry) #t))
+                         (list 'group
+                               (tab-group-id entry)
+                               (tab-group-parent entry)
+                               (tab-group-name entry)
+                               (tab-group-color entry)
+                               (and (tab-group-collapsed? entry) #t))))
+                     nodes)))
+    (list (cons 'nodes specs)
+          (cons 'parent parent)
+          (cons 'before before)
+          (cons 'active active-id))))
+
+;; Push a closed branch onto the reopen stack, newest first, keeping the stack
+;; bounded at `%reopen-stack-depth'.  Returns the entry pushed.
+(define (remember-closed-subtree! session entry)
+  (let ((old (%session-closed-tabs session)))
+    (%set-session-closed-tabs!
+     session
+     (cons entry (take old (min (length old) (1- %reopen-stack-depth)))))
     entry))
 
 (define (tab-reopen session)
-  "Reopen the tab `tab-close' closed most recently and make it the active tab.
+  "Reopen the branch `tab-close' closed most recently and make it active.
 
 This is the @code{tab-reopen} command: closing is undoable because `tab-close'
-pushes the closed tab's address, the tab it hung from and whether it was pinned
-onto the session's reopen stack (twenty deep), and this command pops the newest
-entry and opens it again as a tab of its own -- a fresh buffer, a fresh view and
-a fresh load of the page, so a page that changed while the tab was closed shows
-what it is now.  The reopened tab hangs from the tab it hung from, or is a root
-when that tab was one or has been closed since, and a pinned root is pinned again.
-A session whose reopen stack is empty -- nothing was closed, or every closed tab
-was reopened -- refuses by name rather than opening the start page."
+pushes the closed branch -- every tab and group in it, with addresses, names,
+colours, pins, collapse flags and internal parents -- onto the session's reopen
+stack (twenty branches deep).  This command pops the newest branch and builds
+it again with fresh buffers, groups and frames, loading only the branch's active
+tab at once; the other tabs come back unloaded and load when they are first
+activated, the same rule a session restore uses.  Groups come back with their
+names, colours and collapse state; custom tab names, pins and collapse flags
+come back too.  When a close also removed an emptied group around the closed
+branch, that group is part of the reopened branch.  The branch returns under
+the tab or group it hung from, or at the top level when that parent has since
+closed; it returns before the sibling that followed it when that sibling is
+still a child of the same parent, and otherwise at the end of the parent's
+children.  The tab that was active in the branch becomes active again.  A
+session whose reopen stack is empty -- nothing was closed, or every closed
+branch was reopened -- refuses by name rather than opening the start page."
   (let ((stack (%session-closed-tabs session)))
     (if (null? stack)
       (refuse-command 'tab-reopen
                       "no tab has been closed: there is nothing to reopen")
       (let* ((entry (car stack))
-             (url (cdr (assq 'url entry)))
-             (parent-id (cdr (assq 'parent entry)))
-             (pinned (cdr (assq 'pinned entry)))
              (workspace (%session-workspace session))
-             (parent (and parent-id (workspace-tab workspace parent-id)))
-             (tab (open-new-tab! session (workspace-active-tab workspace) url
-                                 #:command 'tab-reopen
-                                 #:parent parent)))
-        (%set-session-closed-tabs! session (cdr stack))
-        ;; The pin comes back only on a root, and only when the workspace takes
-        ;; it: the tab is reopened and on screen, and a refused pin must not undo
-        ;; the reopen the person asked for.
-        (when (and pinned (not (tab-parent tab)))
-          (catch 'tab-error
-                 (lambda ()
-                   (workspace-pin! workspace (tab-id tab))
-                   (publish-strip! session))
-                 (lambda (key procedure message arguments data) #f)))
-        tab))))
+             (specs (cdr (assq 'nodes entry)))
+             (outer-id (cdr (assq 'parent entry)))
+             (outer (and outer-id (workspace-node workspace outer-id)))
+             (outer-valid? (or (not outer-id) (and outer #t)))
+             (outer-parent (and outer (tab-node-id outer)))
+             (before-id (cdr (assq 'before entry)))
+             (active-old (cdr (assq 'active entry)))
+             (ids (make-hash-table))
+             (created-tabs '())
+             (created-root #f)
+             (finished? #f))
+        (catch #t
+               (lambda ()
+                 (for-each
+                  (lambda (spec)
+                    (let* ((old-id (cadr spec))
+                           (old-parent (caddr spec))
+                           (parent-id (and old-parent
+                                           (or (hash-ref ids old-parent #f)
+                                               (and outer-id
+                                                    (eqv? old-parent outer-id)
+                                                    outer
+                                                    (tab-node-id outer)))))
+                           (parent (and parent-id
+                                        (workspace-node workspace parent-id))))
+                      (if (eq? (car spec) 'group)
+                        (let* ((group (tab-command
+                                       (lambda ()
+                                         (workspace-add-group!
+                                          workspace
+                                          (and parent (tab-node-id parent))
+                                          (list-ref spec 3)
+                                          #:color (list-ref spec 4)))))
+                               (new-id (tab-group-id group)))
+                          (hash-set! ids old-id new-id)
+                          (unless created-root (set! created-root new-id))
+                          (when (list-ref spec 5)
+                            (tab-command
+                             (lambda ()
+                               (workspace-toggle-collapse! workspace new-id)))))
+                        (let* ((url (list-ref spec 3))
+                               (name (list-ref spec 4))
+                               (pinned (list-ref spec 5))
+                               (collapsed (list-ref spec 6))
+                               (tab (open-lazy-tab! session url parent))
+                               (new-id (tab-id tab)))
+                          (hash-set! ids old-id new-id)
+                          (unless created-root (set! created-root new-id))
+                          (set! created-tabs (cons tab created-tabs))
+                          (when (and (string? name) (> (string-length name) 0))
+                            (tab-command
+                             (lambda ()
+                               (workspace-rename-tab! workspace new-id name))))
+                          (when (and pinned (not parent))
+                            (tab-command
+                             (lambda () (workspace-pin! workspace new-id))))
+                          (when collapsed
+                            (tab-command
+                             (lambda ()
+                               (workspace-toggle-collapse! workspace new-id))))))))
+                  specs)
+                 ;; Put the reopened root where it was.  A remembered next
+                 ;; sibling that is no longer a child of the restored parent is
+                 ;; ignored and the root is appended instead, so a later move of
+                 ;; that sibling cannot wedge the reopen stack forever.
+                 (let* ((root-old (and (pair? specs) (cadr (car specs))))
+                        (new-root (and root-old (hash-ref ids root-old #f)))
+                        (parent (if outer-valid? outer-parent #f))
+                        (before-node (and outer-valid?
+                                          before-id
+                                          (workspace-node workspace before-id)))
+                        (before-valid? (and before-node
+                                            (eqv? (tab-node-parent before-node)
+                                                  parent))))
+                   (when new-root
+                     (tab-command
+                      (lambda ()
+                        (if before-valid?
+                          (workspace-reparent! workspace new-root parent
+                                               #:before before-id)
+                          (workspace-reparent! workspace new-root parent))))))
+                 (set! finished? #t)
+                 (%set-session-closed-tabs! session (cdr stack))
+                 (let* ((open-tabs
+                         (filter-map (lambda (spec)
+                                       (and (eq? (car spec) 'tab)
+                                            (hash-ref ids (cadr spec) #f)))
+                                     specs))
+                        (chosen (or (and active-old (hash-ref ids active-old #f))
+                                    (car open-tabs)))
+                        (tab (and chosen (workspace-tab workspace chosen))))
+                   (if tab
+                     ;; Do not reveal ancestors: a collapsed group reopened with
+                     ;; its active tab inside stays collapsed, as it was closed.
+                     ;; Activation resumes this one tab, which creates its views
+                     ;; and loads its page; the branch's other tabs stay lazy.
+                     (activate-tab! session tab #:command 'tab-reopen
+                                    #:reveal? #f)
+                     (begin
+                       (publish-strip! session)
+                       (workspace-active-tab workspace)))))
+               (lambda (key . arguments)
+                 (unless finished?
+                   (when created-root
+                     (catch #t
+                            (lambda ()
+                              (workspace-remove-subtree! workspace created-root))
+                            (lambda ignored #f)))
+                   (for-each (lambda (tab) (forget-tab-idle! session tab))
+                             created-tabs)
+                   (catch #t
+                          (lambda () (publish-strip! session))
+                          (lambda ignored #f)))
+                 (apply throw key arguments)))))))
+
+;; Whether closing node ID needs the confirmation prompt: the config row
+;; `tab-close-subtree-confirm' is on and the node has descendants (a group or a
+;; parent tab), so the close would take more than the one row clicked.
+(define (close-confirm-required? session id)
+  (and (config-value (%session-config session) 'tab-close-subtree-confirm)
+       (> (length (workspace-subtree-nodes (%session-workspace session) id))
+          1)))
+
+;; Close the node ID and its whole subtree, active or not, and return the tab
+;; that becomes active.  The close check and survivor rule run before any host
+;; event or capability, so a refused close leaves every view where it was.  When
+;; the active tab is inside the closing subtree the survivor is shown before any
+;; view is destroyed and the activation rolls itself back on refusal; a failure
+;; after the switch but before the workspace mutation switches back.  The commit
+;; pushes the branch's snapshot onto the reopen stack, forgets its idle stamps
+;; and destroys every view in the subtree, then publishes the strip once.
+(define (close-node-by-id! session id command)
+  (let* ((workspace (%session-workspace session))
+         (node (workspace-node workspace id)))
+    (unless node
+      (refuse-command command "the workspace holds no tab or group called ~s" id))
+    (tab-command (lambda () (workspace-close-check! workspace id)))
+    (let* ((subtree (workspace-subtree-tabs workspace id))
+           (views (append-map views-of-tab subtree))
+           (active (workspace-active-tab workspace))
+           (active-in? (memv (tab-id active) (map tab-id subtree)))
+           (survivor (if active-in?
+                       (tab-command
+                        (lambda ()
+                          (workspace-close-survivor workspace id)))
+                       active))
+           (snapshot (subtree-snapshot session id))
+           (switched? #f)
+           (closed? #f))
+      (require-send session 'command-error command %view-destroy)
+      (catch #t
+             (lambda ()
+               (when (and active-in?
+                          (not (eqv? (tab-id survivor) (tab-id active))))
+                 (activate-tab! session survivor
+                                #:command command #:publish? #f)
+                 (set! switched? #t))
+               (let ((result (tab-command
+                              (lambda ()
+                                (workspace-remove-subtree! workspace id)))))
+                 (set! closed? #t)
+                 (for-each (lambda (tab) (forget-tab-idle! session tab))
+                           subtree)
+                 (remember-closed-subtree! session snapshot)
+                 (release-views-after-commit! session views)
+                 result))
+             (lambda (key . arguments)
+               (when (and switched? (not closed?))
+                 (catch #t
+                        (lambda ()
+                          (activate-tab! session active
+                                         #:command command #:publish? #f)
+                          (catch #t
+                                 (lambda () (publish-strip! session))
+                                 (lambda ignored #f)))
+                        (lambda ignored #f)))
+               (apply throw key arguments))))))
 
 (define (tab-close session)
-  "Close the active tab and return the tab that becomes active.
+  "Close the active tab's branch and return the tab that becomes active.
 
-A tab with children is refused until M2-08's subtree close and reopen stack
-exist, and the last tab is refused because a workspace with no layout has nowhere
-to put a page.  The survivor is moved into the window *before* the closing tab's
-views are destroyed: a host that refuses the survivor's `view.show` leaves the
-closing tab active and entirely intact, and the activation rolls itself back.  A
-close the host accepts destroys the old views after the survivor is on screen,
-then publishes the new strip.  If the host refuses a destroy or the publication,
-the command reports that failure but does not undo the close or leave the other
-views open; the host keeps the previous strip until the next publication.
-Closing is a command, and a prefix argument (the subtree form) is M2-08's."
+This is the @code{tab-close} command.  Closing takes the active tab and every
+descendant it has -- children and descendants inside groups -- and pushes the
+whole branch onto the reopen stack, where @code{tab-reopen} brings it back.  A
+branch holding every tab in the workspace is refused, because a workspace with
+no layout has nowhere to put a page.  When the configuration row
+@code{tab-close-subtree-confirm} is on and the branch has descendants, this
+opens a small prompt first and closes only when the person chooses Close; a leaf
+tab closes at once.  The survivor is shown before the closing views are
+destroyed, so a host refusal leaves the branch active and intact; a failure
+during cleanup is reported without undoing the committed close."
   (let* ((workspace (%session-workspace session))
          (tab (workspace-active-tab workspace))
-         (views (views-of-tab tab))
-         ;; The check and the survivor rule run first, before any host event or
-         ;; capability: a refused close must leave every view where it was and
-         ;; report the tab rule, not a transport one.
-         (survivor (tab-command
-                    (lambda ()
-                      (workspace-close-survivor workspace (tab-id tab)))))
-         (switched? (vector #f))
-         (closed? (vector #f)))
-    (require-send session 'command-error 'tab-close %view-destroy)
-    (catch #t
-           (lambda ()
-             ;; Show the survivor while the closing tab is still in the
-             ;; workspace: if this fails, activation restores the old tab and no
-             ;; view has been destroyed.  The strip waits for the close itself.
-             (activate-tab! session survivor
-                            #:command 'tab-close
-                            #:publish? #f)
-             (vector-set! switched? 0 #t)
-             (let ((result (tab-command
-                            (lambda ()
-                              (workspace-close! workspace (tab-id tab))))))
-               (vector-set! closed? 0 #t)
-               ;; The close is committed: cleanup cannot be rolled back.  The
-               ;; reopen stack takes the tab before its views go, because the
-               ;; entry is read off the tab the close just took out of the
-               ;; workspace.
-               (forget-tab-idle! session tab)
-               (note-closed-tab! session tab)
-               (release-views-after-commit! session views)
-               result))
-           (lambda (key . arguments)
-             ;; Activation failure already restored the old tab.  A failure
-             ;; after the switch but before the close (the workspace mutation
-             ;; itself) has to put the old tab back too, because nothing was
-             ;; destroyed yet.
-             (when (and (vector-ref switched? 0)
-                     (not (vector-ref closed? 0)))
-               (catch #t
-                      (lambda ()
-                        (activate-tab! session tab
-                                       #:command 'tab-close
-                                       #:publish? #f)
-                        ;; The switch back is a row change like any other, but
-                        ;; the original failure is the one to report: a second
-                        ;; refusal here must not hide it.
-                        (catch #t
-                               (lambda () (publish-strip! session))
-                               (lambda (ignored . ignored-arguments) #f)))
-                      (lambda (ignored . ignored-arguments) #f)))
-             (apply throw key arguments)))))
+         (id (tab-id tab)))
+    (tab-command (lambda () (workspace-close-check! workspace id)))
+    (request-close-node! session id 'tab-close)))
 
 (define (tab-next session)
   "Make the next tab in strip order active and return it.
@@ -10499,53 +10998,376 @@ layout and view alive."
   (activate-tab! session (workspace-previous (%session-workspace session))
                  #:command 'tab-previous))
 
-(define (close-tab-by-id! session tab)
-  "Close @var{tab}, active or not, and return the tab that becomes active.
+;; The current nearest group around TAB, or #f when it is not inside one.
+(define (tab-nearest-group workspace tab)
+  (let loop ((parent-id (tab-parent tab)))
+    (and parent-id
+         (let ((node (workspace-node workspace parent-id)))
+           (cond
+             [(not node) #f]
+             [(tab-group? node) node]
+             [(tab? node) (loop (tab-parent node))]
+             [else #f])))))
 
-The active tab uses `tab-close`, which shows the survivor before it destroys the
-closing tab's views.  A tab that is not active needs no switch and no survivor
-show: the active tab stays on screen, the closed tab's views are destroyed after
-the close commits, and the strip is published once."
+(define (tab-branch-detail workspace tab)
+  "A short sentence naming where TAB sits in the tree, for `tab-switch' rows."
+  (let loop ((parent-id (tab-parent tab)) (groups '()) (under #f))
+    (if (not parent-id)
+      (let ((group-text (and (pair? groups)
+                             (string-append "in group "
+                                            (string-join groups " / ")))))
+        (cond
+          [(and under group-text) (string-append "under " under ", " group-text)]
+          [under (string-append "under " under)]
+          [group-text group-text]
+          [else "top level"]))
+      (let ((node (workspace-node workspace parent-id)))
+        (cond
+          [(not node) "top level"]
+          [(tab-group? node)
+           (loop (tab-group-parent node)
+                 (cons (tab-group-name node) groups)
+                 under)]
+          [else
+           (loop (tab-parent node)
+                 groups
+                 (or under (tab-title node)))])))))
+
+(define (tab-switch session)
+  "Choose a tab from the whole tree and make it active.
+
+This is the @code{tab-switch} command: it opens a prompt listing every tab in
+tree order, including tabs hidden under a collapsed parent or group, with the
+tab's title and where it sits in the tree.  Choosing a row is an ordinary tab
+activation: a tab inside a collapsed branch reveals its ancestors so its row
+appears in the strip, an unloaded tab resumes, and every other tab keeps its
+frame, views and cursor.  Return the prompt it opened."
+  (show-command-prompt!
+   session "Switch to tab" 'tabs
+   (lambda (query)
+     (let ((workspace (%session-workspace session)))
+       (map (lambda (tab)
+              (make-prompt-row
+               #:id (number->string (tab-id tab))
+               #:title (tab-title tab)
+               #:detail (tab-branch-detail workspace tab)
+               #:action (lambda (row)
+                          (let ((found (workspace-tab
+                                        (%session-workspace session)
+                                        (tab-id tab))))
+                            (when found
+                              (activate-tab! session found
+                                             #:command 'tab-switch))))))
+            (workspace-tabs workspace))))
+   #:limit 20))
+
+(define (tab-group session)
+  "Put the active tab in a new named group and return the group's prompt.
+
+This is the @code{tab-group} command: it asks for a group name on a one-line
+prompt, then wraps the active tab in a new group at the tab's place among its
+siblings.  The group takes the next colour from the fixed palette (blue, green,
+purple, orange, red, teal, yellow, pink) and owns no frame or view, so grouping
+never reloads the page.  A pinned root tab stays outside groups and is refused
+by name.  A blank name is refused and the prompt stays open for another try.
+Return the prompt it opened."
+  (let ((tab (workspace-active-tab (%session-workspace session))))
+    (when (tab-pinned? tab)
+      (refuse-command
+       'tab-group
+       (string-append "the tab ~s is pinned and stays outside groups; unpin it "
+                      "before grouping")
+       (tab-id tab)))
+    (show-input-prompt!
+     session "New group name:"
+     (lambda (session text)
+       (let ((clean (string-trim-both text)))
+         (when (string-null? clean)
+           (refuse-command 'tab-group
+                           "a group needs a name: type one and press Return"))
+         (let* ((workspace (%session-workspace session))
+                (tab (workspace-active-tab workspace))
+                (palette '("blue" "green" "purple" "orange"
+                           "red" "teal" "yellow" "pink"))
+                (color (list-ref palette
+                                 (modulo (workspace-group-count workspace)
+                                         (length palette))))
+                (old-parent (tab-parent tab))
+                (group
+                 (tab-command
+                  (lambda ()
+                    (let* ((made (workspace-add-group! workspace old-parent
+                                                       clean
+                                                       #:color color))
+                           (gid (tab-group-id made)))
+                      (workspace-reparent! workspace gid old-parent
+                                           #:before (tab-id tab))
+                      (workspace-reparent! workspace (tab-id tab) gid)
+                      made)))))
+           (publish-strip! session)
+           group))))))
+
+(define (tab-group-rename session)
+  "Rename the group around the active tab and return the prompt.
+
+This is the @code{tab-group-rename} command: the target is the nearest group
+that contains the active tab.  It asks for a new name on a one-line prompt and
+keeps the group's colour, children and collapse state; a blank name is refused
+and the prompt stays open.  A tab outside every group is refused by name.
+Return the prompt it opened."
   (let* ((workspace (%session-workspace session))
-         (id (tab-id tab)))
-    (if (eqv? id (tab-id (workspace-active-tab workspace)))
-      (tab-close session)
-      (let ((views (views-of-tab tab)))
-        ;; The close rule runs before any host event or capability, so a refused
-        ;; close leaves every view where it was and reports the tab rule.
-        (tab-command
-         (lambda () (workspace-close-survivor workspace id)))
-        (require-send session 'command-error 'tab-click %view-destroy)
-        (let ((result (tab-command
-                       (lambda () (workspace-close! workspace id)))))
-          (forget-tab-idle! session tab)
-          (note-closed-tab! session tab)
-          (release-views-after-commit! session views)
-          result)))))
+         (tab (workspace-active-tab workspace))
+         (group (tab-nearest-group workspace tab)))
+    (unless group
+      (refuse-command
+       'tab-group-rename
+       "the active tab ~s is not in a group to rename" (tab-id tab)))
+    (let ((gid (tab-group-id group)))
+      (show-input-prompt!
+       session (format #f "Rename group ~a to:" (tab-group-name group))
+       (lambda (session text)
+         (let ((clean (string-trim-both text)))
+           (when (string-null? clean)
+             (refuse-command 'tab-group-rename
+                             "a group needs a name: type one and press Return"))
+           (let ((workspace (%session-workspace session)))
+             (let ((renamed (tab-command
+                             (lambda ()
+                               (workspace-rename-group! workspace gid clean)))))
+               (publish-strip! session)
+               renamed))))))))
 
-(define (tab-click! session id action)
-  "Handle a click on the tab strip: activate or close the tab @var{id}.
+(define (tab-rename session)
+  "Give the active tab a custom name and return the prompt.
 
-This is the @code{tab.click} event's half: the window's tab labels hit-test the
-click, and the host names the core's tab id and the action the click asked for, so
-the mouse uses the same tab switch and close paths the keyboard commands do.  An
-id the workspace no longer holds is ignored rather than refused, because a click
-can race a strip that changed, and closing a tab that is not active leaves the
-active tab where it is while the closed tab's views are destroyed.  @var{action}
-is @code{\"activate\"} or @code{\"close\"}; any other value is refused by name."
+This is the @code{tab-rename} command: it asks for a name on a one-line prompt
+and sets it on the active tab's row instead of the page's own title.  The
+buffer and its page title are not touched, and the tab's row falls back to the
+page title when the name is cleared with an empty answer.  Return the prompt
+it opened."
   (let* ((workspace (%session-workspace session))
-         (tab (and (integer? id) (workspace-tab workspace id))))
+         (tab (workspace-active-tab workspace))
+         (tid (tab-id tab)))
+    (show-input-prompt!
+     session "Rename tab:"
+     (lambda (session text)
+       (let ((workspace (%session-workspace session)))
+         (let ((renamed (tab-command
+                         (lambda ()
+                           (workspace-rename-tab! workspace tid text)))))
+           (publish-strip! session)
+           renamed))))))
+
+(define (tab-toggle-collapse session)
+  "Collapse or expand the active tab's branch (or its group) and return the node.
+
+This is the @code{tab-toggle-collapse} command.  When the active tab has
+descendants of its own, the command toggles that tab node: a collapsed tab hides
+its descendants from the strip and from @code{tab-next}/@code{tab-previous}, and
+expanding shows them again.  When the active tab is a leaf inside a group, it
+toggles the nearest group instead, so a keyboard can fold a group without a
+mouse click on the group's row.  The subtree itself is untouched and nothing is
+reloaded."
+  (let* ((workspace (%session-workspace session))
+         (tab (workspace-active-tab workspace))
+         (id (tab-id tab))
+         (descendants? (> (length (workspace-subtree-nodes workspace id)) 1))
+         (group (and (not descendants?) (tab-nearest-group workspace tab)))
+         (target (if group (tab-group-id group) id)))
+    (let ((node (tab-command
+                 (lambda ()
+                   (workspace-toggle-collapse! workspace target)))))
+      (publish-strip! session)
+      node)))
+
+(define (tab-reparent session)
+  "Choose a new parent for the active tab and return the prompt.
+
+This is the @code{tab-reparent} command, the keyboard equal of dragging a tab
+onto another tab or group.  It opens a prompt listing the top level and every
+tab and group except the active tab's own branch; choosing a row moves the
+active tab's whole branch under that node (or to the top level), with its frame,
+views and children intact and nothing reloaded.  A pinned root cannot move under
+a node and is refused by name; moving into its own descendant is not offered and
+would be refused too.  Sibling reordering stays on @code{tab-move}."
+  (let* ((workspace (%session-workspace session))
+         (tab (workspace-active-tab workspace))
+         (id (tab-id tab))
+         (blocked (map tab-node-id (workspace-subtree-nodes workspace id)))
+         (nodes (filter (lambda (node)
+                          (not (memv (tab-node-id node) blocked)))
+                        (workspace-nodes workspace))))
+    (show-command-prompt!
+     session "Move active tab under:" 'tab-parents
+     (lambda (query)
+       (append
+        (list
+         (make-prompt-row
+          #:id "root"
+          #:title "Top level"
+          #:detail "make the active tab a root tab"
+          #:action (lambda (row)
+                     (let ((workspace (%session-workspace session)))
+                       (tab-command
+                        (lambda ()
+                          (workspace-reparent! workspace id #f)))
+                       (publish-strip! session)))))
+        (map (lambda (node)
+               (let ((target (tab-node-id node)))
+                 (make-prompt-row
+                  #:id (number->string target)
+                  #:title (if (tab-group? node)
+                            (string-append "Group: " (tab-group-name node))
+                            (tab-title node))
+                  #:detail (if (tab-group? node)
+                             "move the branch into this group"
+                             "make the branch a child of this tab")
+                  #:action
+                  (lambda (row)
+                    (let ((workspace (%session-workspace session)))
+                      (tab-command
+                       (lambda ()
+                         (workspace-reparent! workspace id target)))
+                      (publish-strip! session))))))
+             nodes)))
+     #:limit 20)))
+
+;; Ask before closing a branch when the configuration wants confirmation, or
+;; close it at once.  This is shared by the command and the strip's close click.
+(define (request-close-node! session id command)
+  (if (close-confirm-required? session id)
+    (let ((count (length (workspace-subtree-tabs
+                          (%session-workspace session) id))))
+      (show-command-prompt!
+       session
+       (format #f "Close ~a?" (if (= count 1)
+                                "1 tab"
+                                (format #f "~a tabs" count)))
+       'close-subtree
+       (lambda (query)
+         (list
+          (make-prompt-row
+           #:id "close-subtree"
+           #:title (if (= count 1)
+                     "Close 1 tab"
+                     (format #f "Close ~a tabs" count))
+           #:detail "close this branch; tab-reopen brings it back"
+           #:action (lambda (row)
+                      (close-node-by-id! session id command)))
+          (make-prompt-row
+           #:id "cancel-subtree"
+           #:title "Cancel"
+           #:detail "keep the branch open"
+           #:action (lambda (row) #f))))
+       #:limit 2))
+    (close-node-by-id! session id command)))
+
+;; One move asked for by a drag in the strip.  PLACEMENT is "before", "after"
+;; or "into"; TARGET is the node the drag landed on, or #f for the top-level end
+;; of the root run.  "Before"/"after" keep the dragged node a sibling of TARGET;
+;; "into" makes it a child of TARGET (a group, or a tab that becomes its parent).
+(define (tab-sibling-after workspace node)
+  "Return the id of the sibling after NODE under the same parent, or #f."
+  (let* ((parent (tab-node-parent node))
+         (siblings (filter (lambda (other)
+                             (eqv? (tab-node-parent other) parent))
+                           (workspace-nodes workspace))))
+    (let loop ((rest siblings))
+      (cond
+        [(or (null? rest) (null? (cdr rest))) #f]
+        [(eqv? (tab-node-id (car rest)) (tab-node-id node))
+         (tab-node-id (cadr rest))]
+        [else (loop (cdr rest))]))))
+
+(define (tab-move-node! session id target placement command)
+  (let ((workspace (%session-workspace session)))
+    (tab-command
+     (lambda ()
+       (cond
+         [(member placement '("before" "after"))
+          (if (eqv? target #f)
+            ;; Dropping on no row names the top-level end of the root run.
+            (workspace-reparent! workspace id #f)
+            (begin
+              (unless (and (integer? target)
+                           (workspace-node workspace target))
+                (refuse-command command
+                                "a move ~a needs a target row, not ~s"
+                                placement target))
+              (let* ((node (workspace-node workspace target))
+                     (parent (tab-node-parent node))
+                     (after (tab-sibling-after workspace node))
+                     (before (if (string=? placement "before") target after)))
+                ;; Dropping a row on itself, or after its immediate predecessor,
+                ;; asks for the place it already has: a clean no-op, not a
+                ;; refusal from the re-parent check.
+                (unless (or (eqv? target id)
+                            (and (string=? placement "after")
+                                 (eqv? before id)))
+                  (workspace-reparent! workspace id parent #:before before)))))]
+         [(string=? placement "into")
+          (if (eqv? target #f)
+            (workspace-reparent! workspace id #f)
+            (begin
+              (unless (and (integer? target)
+                           (workspace-node workspace target))
+                (refuse-command command
+                                "a move into needs a target row, not ~s"
+                                target))
+              (workspace-reparent! workspace id target)))]
+         [else
+          (refuse-command command
+                          "tab.click move placement ~s is not before, after or into"
+                          placement)])))
+    (publish-strip! session)))
+
+(define* (tab-click! session id action #:key (target #f) (placement #f))
+  "Handle a click or drag on the tab strip for the node @var{id}.
+
+This is the @code{tab.click} event's half: the window's tab and group rows
+hit-test the pointer and the host names the core's node id and the action the
+gesture asked for, so the mouse uses the same tree rules the keyboard commands
+do.  An id the workspace no longer holds is ignored rather than refused,
+because a click can race a strip that changed.
+
+@var{action} is @code{\"activate\"}, @code{\"close\"}, @code{\"collapse\"} or
+@code{\"move\"}.  Activating a tab is an ordinary tab switch; activating a
+group row toggles its collapse.  Closing closes the node's whole subtree and
+honours @code{tab-close-subtree-confirm}, like @code{tab-close}; closing an
+inactive branch leaves the active tab where it is while the branch's views are
+destroyed.  Collapsing toggles any tab or group node.  Moving takes
+@var{placement} @code{\"before\"}, @code{\"after\"} or @code{\"into\"} and
+@var{target}, the node id the drag landed on (or @code{#f} for the top-level
+end of the root run); @code{\"into\"} makes the dragged branch a child of the
+target, which is how a tab is dragged into a group.  Any other action or
+placement is refused by name."
+  (let* ((workspace (%session-workspace session))
+         (node (and (integer? id) (workspace-node workspace id))))
     (cond
-      [(not tab) #f]
+      [(not node) #f]
       [(string=? action "activate")
-       (activate-tab! session tab #:command 'tab-click)]
+       (if (tab-group? node)
+         (begin
+           (tab-command
+            (lambda () (workspace-toggle-collapse! workspace id)))
+           (publish-strip! session)
+           node)
+         (activate-tab! session node #:command 'tab-click))]
       [(string=? action "close")
-       (close-tab-by-id! session tab)]
+       (request-close-node! session id 'tab-click)]
+      [(string=? action "collapse")
+       (let ((toggled (tab-command
+                       (lambda ()
+                         (workspace-toggle-collapse! workspace id)))))
+         (publish-strip! session)
+         toggled)]
+      [(string=? action "move")
+       (tab-move-node! session id target placement 'tab-click)]
       [else
-        (refuse-command 'tab-click
-                        "tab.click action ~s is not activate or close"
-                        action)])
-    tab))
+       (refuse-command
+        'tab-click
+        "tab.click action ~s is not activate, close, collapse or move"
+        action)])))
 
 (define (tab-move session offset)
   "Move the active tab OFFSET places among its siblings and return it.

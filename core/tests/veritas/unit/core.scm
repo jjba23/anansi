@@ -34,6 +34,7 @@
                 #:select (tab-id workspace-active-tab workspace-tab-count))
   #:use-module (json)
   #:use-module (web uri)
+  #:use-module (ice-9 ftw)
   #:use-module (ice-9 q)
   #:use-module (ice-9 rdelim)
   #:use-module (ice-9 regex)
@@ -296,6 +297,50 @@
      (lambda () #t)
      (lambda () (thunk path))
      (lambda () (when (file-exists? path) (delete-file path))))))
+
+;; Remove PATH and everything under it when it is a directory.
+(define (remove-tree path)
+  (when (file-exists? path)
+    (if (file-is-directory? path)
+      (begin
+        (for-each (lambda (name)
+                    (unless (member name '("." ".."))
+                      (remove-tree (in-vicinity path name))))
+                  (scandir path))
+        (rmdir path))
+      (delete-file path))))
+
+;; Run THUNK with a configuration directory holding an empty `modes' drop-in
+;; directory, and remove the whole tree after.  No `config.scm' is written: the
+;; test is about the directory beside a file, even when there is no file.
+(define (call-with-config-directory thunk)
+  (set! %config-files (+ %config-files 1))
+  (let* ((now (gettimeofday))
+         (nanoseconds (+ (* (car now) 1000000) (cdr now)))
+         (root (format #f "~a/anansi-core-modes-~a-~a-~a"
+                       (temporary-directory) (getpid) nanoseconds %config-files))
+         (modes (in-vicinity root "modes")))
+    (mkdir root)
+    (mkdir modes)
+    (dynamic-wind*
+     (lambda () #t)
+     (lambda () (thunk root modes))
+     (lambda () (remove-tree root)))))
+
+;; Call THUNK with ANANSI_CONFIG unset and ANANSI_CONFIG_DIR set to PATH, and put
+;; both back after.
+(define (with-config-directory-variable path thunk)
+  (let ((before-dir (getenv "ANANSI_CONFIG_DIR"))
+        (before-config (getenv "ANANSI_CONFIG")))
+    (dynamic-wind*
+     (lambda () #t)
+     (lambda ()
+       (setenv "ANANSI_CONFIG_DIR" path)
+       (unsetenv "ANANSI_CONFIG")
+       (thunk))
+     (lambda ()
+       (set-unless-false "ANANSI_CONFIG_DIR" before-dir)
+       (set-unless-false "ANANSI_CONFIG" before-config)))))
 
 ;; Bind a listening Unix domain socket at PATH, removing a stale file first: a
 ;; path left behind by a run that was killed would make `bind' fail with an
@@ -1694,6 +1739,44 @@
         (assert-equal #:expect #f
           #:got (and cua-bindings (assoc-ref cua-bindings "C-x C-f"))
           #:name "which has no emacs prefix either")))
+
+    (test "a config directory's user modes load when no config file is named"
+      ;; The launcher passes the platform config directory even when there is
+      ;; no config.scm, so a modes/ directory alone works (ADR-106).
+      (call-with-config-directory
+       (lambda (directory modes)
+         (call-with-output-file (in-vicinity modes "90-user.scm")
+           (lambda (port)
+             (display
+              (string-append
+               "(define keys (make-keymap 'user))\n"
+               "(define-key keys \"C-c U\" 'user-show)\n"
+               "(define-command (session-registry session) 'user-show '()\n"
+               "  \"Show the user mode.\"\n"
+               "  (lambda (session) '()) #:interactive '())\n"
+               "(define-mode (session-modes session) 'user-show-mode\n"
+               "  \"A user mode from the config directory.\"\n"
+               "  #:keymap keys)\n"
+               "(enable-mode session 'user-show-mode #:grant #t)\n")
+              port)))
+         (set! %keymap #f)
+         (let* ((run (run-with-keyboard
+                      (lambda ()
+                        (with-keys "emacs"
+                          (lambda ()
+                            (with-config-directory-variable
+                             directory
+                             (lambda () (with-window run-main))))))))
+                (bindings (and %keymap (assoc-ref %keymap "bindings"))))
+           (assert-equal #:expect 0
+             #:got (assoc-ref run "code")
+             #:name "the session runs to its clean end with no config file")
+           (assert-equal #:expect "user-show"
+             #:got (and bindings (assoc-ref bindings "C-c U"))
+             #:name "the user mode's key reached the keymap the host routes")
+           (assert-equal #:expect ""
+             #:got (assoc-ref run "stderr")
+             #:name "no file and a good modes directory is not a failure")))))
 
     (test "a configuration file chooses the key scheme the session compiles"
       ;; The environment in this run says cua; the file says vi.  A file row is

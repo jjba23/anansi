@@ -1,3 +1,22 @@
+anansi (1.1.36-1) unstable; urgency=medium
+
+  * The tab tree (ADR-107): named coloured groups, custom tab names, collapse,
+    tab-switch, keyboard tab-reparent and drag re-parenting in the strip,
+    subtree tab-close with tab-close-subtree-confirm and full-shape tab-reopen.
+  * Session datum version 2 restores groups, names and collapse while version
+    1 still reads; tab.strip rows gained group and collapse fields and
+    tab.click gained collapse and move actions with target and placement.
+  * New tree readers and commands in (anansi api), regenerated docs/api.md and
+    protocol/fixtures/policy.json.
+  * The 1Password password backend selected by onepassword-vault, with op
+    handling sign-in and secrets sent on standard input (ADR-105).
+  * Adblock compiler support for site scopes, path, page-domain, party and
+    resource-type matchers, and allow rules; bundle version 3 (ADR-103, #57).
+  * User modes load from the config directory modes/ directory, and
+    reload-config applies the modes row to every open buffer (ADR-106).
+
+ -- Josep Bigorra <jjbigorra@gmail.com>  Wed, 30 Dec 2026 12:00:00 +0100
+
 anansi (1.1.35-1) unstable; urgency=medium
 
   * A friendlier, customizable start page: start-page-heading, start-page-message,

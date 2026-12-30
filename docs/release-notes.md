@@ -1,3 +1,68 @@
+# v1.1.36 -- the tab tree: groups, collapse, tab-switch, drag re-parenting and subtree reopen
+
+This is `v1.1.36`.  Tabs and groups now form one tree in the core, the strip
+draws and manipulates it, and the tree survives session restore (ADR-107).  It
+also ships the 1Password password backend, broader adblock matchers and allow
+rules, and user mode files with reload applying the `modes` row.
+
+## Groups, names and collapse
+
+- `tab-group` (`C-x t g`) wraps the active tab in a named, coloured group from
+  the fixed palette; `tab-group-rename` (`C-x t R`) renames the nearest group
+  and `tab-rename` (`C-x t r`) gives a tab a custom name.  Groups own no frame
+  or view, so none of these reloads a page; pinned root tabs stay outside
+  groups.
+- `tab-toggle-collapse` (`C-x t TAB`) or a click on the collapse triangle hides
+  a tab's or group's descendants from the strip, `tab-next` and
+  `tab-previous`.  `tab-switch` (`C-x t RET`) still lists every tab with its
+  group path and reveals collapsed ancestors when chosen.
+- The new `tab-close-subtree-confirm` setting (`#f` by default) asks before a
+  close that has descendants.
+
+## Subtree close, reopen and drag re-parenting
+
+- `tab-close` and a close click close a node and its whole subtree.  The
+  twenty-deep reopen stack now keeps the branch's nodes, groups, names, colours,
+  pins, collapse state and active tab; opening a branch with no children left
+  prunes its empty ancestor groups, and a close that empties an ancestor group
+  includes it in the snapshot so reopen restores it.  `tab-reopen` (`C-x t u`)
+  rebuilds fresh nodes and creates views and loads only for the active tab;
+  other tabs resume on activation.  A remembered next sibling is kept only when
+  it is still a child of the restored parent.
+- `tab-reparent` (`C-x t M`) is the keyboard equal of dragging a strip row onto
+  another row or group.
+- The GTK strip draws group headers, group colour classes, collapse markers and
+  accessibility facts; it handles collapse clicks and drags with `before`,
+  `after` and `into` placements.  `tab.strip` rows carry optional kind,
+  collapse, colour and group fields, and `tab.click` gains `collapse` and
+  `move` with `target` and `placement`; the host validates both against the
+  strip it drew.
+- The session datum is version 2 with groups, names and collapse; version 1
+  datums still restore with defaults.  `(anansi api)` gains the tree readers
+  and the six tree commands, and `docs/api.md` and
+  `protocol/fixtures/policy.json` are regenerated.
+
+## Also in this release
+
+- **1Password backend.**  `onepassword-vault` selects the new `onepassword`
+  password backend (ADR-105): `op` handles sign-in itself, reads use the CLI,
+  and save and edit send the item JSON on standard input so a secret never
+  appears in an argument list.
+- **Adblock matchers and allow rules.**  Issue
+  [#57](https://github.com/jjba23/anansi/issues/57) extends the adblock compiler
+  and policy contract (ADR-103, ADR-068) with site-scoped element hiding,
+  literal path prefixes, page-domain, party and resource-type matchers, and
+  `allow` rules that carve holes in matching blocks regardless of order.  The
+  bundle moves to version 3 and the engine-control wire to version 2; Chromium
+  applies the new matchers and actions, and WebKit applies `block` and `allow`
+  and refuses the unsupported combinations by name.
+- **User modes and config reload.**  User mode files load from
+  `<config dir>/modes/*.scm` in filename order, each once per session, and a
+  failed file rolls back its definitions for the next reload (ADR-106).
+  `M-x reload-config` scans for new files and applies the `modes` row to every
+  open buffer: added modes are enabled, configured modes dropped from the row
+  are disabled, and manually enabled modes stay on.
+
 # v1.1.35 -- a friendlier start page, a clickable new-tab button, and the extensions story
 
 This is `v1.1.35`.  Anansi's first surface is friendlier and easier with a

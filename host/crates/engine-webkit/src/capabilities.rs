@@ -83,9 +83,9 @@ pub fn answer(row: Section36) -> Answer {
         Section36::RequestBlockingHeaderRewrite => Answer {
             row,
             support: Support::Negotiated {
-                reason: "block rules go through WebKitUserContentManager's WebKitUserContentFilter and match the host a rule names, subresources included; WebKitGTK 2.50.3 parses the content blocker's make-https and modify-headers actions and applies neither, and the format has no redirect action, so upgrade, redirect and headers are refused by name before anything is half-applied",
+                reason: "block and allow rules go through WebKitUserContentManager's WebKitUserContentFilter: the host, literal path, page domain, party and resource type are trigger fields, and allow rules compile after blocks as ignore-previous-rules; WebKitGTK 2.50.3 parses the content blocker's make-https and modify-headers actions and applies neither, and the format has no redirect action, so upgrade, redirect and headers are refused by name before anything is half-applied; a rule combining included and excluded page domains is refused because the format allows one top-document condition per trigger",
             },
-            evidence: "the probe proves a blocked subresource never reaches its local listener and does reach it without the rule and again once the rules are cleared, that an unchanged rule set reuses its saved filter and a changed one replaces it, and that upgrade, redirect and headers rules are each refused with the action named (ADRs 068, 069)",
+            evidence: "the probe proves a blocked subresource never reaches its local listener and does reach it without the rule and again once the rules are cleared, that a path, page-domain, party, resource-type and allow rule each change what reaches a local listener, that an unchanged rule set reuses its saved filter and a changed one replaces it, and that upgrade, redirect, headers and mixed-domain rules are refused by name (ADRs 068, 069, 103)",
         },
         Section36::Downloads => Answer {
             row,

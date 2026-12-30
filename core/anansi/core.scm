@@ -105,7 +105,8 @@
   #:use-module ((anansi history) #:select (make-history))
   #:use-module ((anansi privacy) #:select (default-privacy-file))
   #:use-module ((anansi password)
-                #:select (make-pass-backend make-keepassxc-backend))
+                #:select (make-pass-backend make-keepassxc-backend
+                                            make-onepassword-backend))
   #:use-module ((anansi session-file)
                 #:select (load-session-file write-session-file!
                                             default-session-file))
@@ -314,6 +315,15 @@
 (define %config-variable
   "ANANSI_CONFIG")
 
+;; The variable the launcher uses to name the configuration directory, which
+;; holds the drop-in `modes/` directory user mode files are loaded from (ADR-106).
+;;
+;; It is a directory, not a file.  A run with a configuration file uses the file's
+;; own directory; a run without one can still have a config directory, and this is
+;; how the launcher passes it.  Absent in both places means no user mode directory.
+(define %config-directory-variable
+  "ANANSI_CONFIG_DIR")
+
 ;; The variable that turns a run into a diagnostic action instead of a session.
 ;;
 ;; `check` prints the findings and returns non-zero when there are any; `print`
@@ -347,6 +357,23 @@
 ;; instruction to ignore the run's own variable.
 (define (configured-value config name)
   (assq name (config-explicit config)))
+
+;; The configuration directory for a run: the directory of the configuration file
+;; when the launcher named one, else `ANANSI_CONFIG_DIR` when the launcher set it,
+;; else #f.  The core never guesses a platform path (README.md, the
+;; configuration); the launcher resolves it.
+(define (run-config-directory config-file)
+  (cond
+    [(and (string? config-file) (not (string-null? config-file)))
+     (dirname config-file)]
+    [else
+      (let ((directory (getenv %config-directory-variable)))
+        (and directory (not (string-null? directory)) directory))]))
+
+;; The drop-in mode directory inside a run's configuration directory, or #f when
+;; the run has no configuration directory.
+(define (run-mode-directory config-directory)
+  (and config-directory (in-vicinity config-directory "modes")))
 
 ;; The effective key scheme: the file's row when it has one, else the variable,
 ;; else the table's default.
@@ -602,28 +629,50 @@
 ;; without an engine both expect.  `make-session' checks the name against the
 ;; protocol's vocabulary, so a host cannot make the core record an engine the
 ;; schema does not define.
-;; Run one `pass` command for the password backend.  `open-pipe*' takes an
-;; argument vector and no shell, so a host name or a user name cannot become a
-;; command; a secret goes to `pass insert' on standard input.  A missing `pass'
-;; is status 127, which the backend reports as a refused store rather than a
-;; crash.  The runner is the only place the core names the external program.
+;; Run one program for a password backend.  `open-pipe*' takes an argument
+;; vector and no shell, so a host name or a user name cannot become a command;
+;; a secret goes on standard input.  `write' writes standard input and returns
+;; no output (the historical pass/KeePassXC path); `write-read' writes standard
+;; input, closes it and returns the command's standard output, which `op item
+;; create' needs for the new item's ID.  `open-pipe*' with OPEN_BOTH cannot
+;; half-close standard input, so `write-read' uses Guile's underlying separate
+;; read and write ports from `open-process'.  A missing executable is status
+;; 127, which the backend reports as a refused store rather than a crash.  The
+;; runner is the only place the core names the external program.
+(define (program-runner-write-read executable arguments stdin)
+  (call-with-values
+   (lambda ()
+     (apply (@@ (ice-9 popen) open-process)
+            OPEN_BOTH executable arguments))
+   (lambda (input output pid)
+     (when stdin
+       (display stdin output)
+       (force-output output))
+     (close-port output)
+     (let* ((output-text (get-string-all input))
+            (status (cdr (waitpid pid))))
+       (close-port input)
+       (cons (or (status:exit-val status) 1) output-text)))))
+
 (define* (program-runner mode arguments stdin executable)
   (catch 'system-error
          (lambda ()
-           (let ((port (apply open-pipe*
-                              (if (eq? mode 'write) OPEN_WRITE OPEN_READ)
-                              executable
-                              arguments)))
-             (if (eq? mode 'write)
-               (begin
-                 (when stdin
-                   (display stdin port)
-                   (force-output port))
-                 (let ((status (status:exit-val (close-pipe port))))
-                   (cons (or status 1) "")))
-               (let ((output (get-string-all port))
-                     (status (status:exit-val (close-pipe port))))
-                 (cons (or status 1) output)))))
+           (if (eq? mode 'write-read)
+             (program-runner-write-read executable arguments stdin)
+             (let ((port (apply open-pipe*
+                                (if (eq? mode 'write) OPEN_WRITE OPEN_READ)
+                                executable
+                                arguments)))
+               (if (eq? mode 'write)
+                 (begin
+                   (when stdin
+                     (display stdin port)
+                     (force-output port))
+                   (let ((status (status:exit-val (close-pipe port))))
+                     (cons (or status 1) "")))
+                 (let ((output (get-string-all port))
+                       (status (status:exit-val (close-pipe port))))
+                   (cons (or status 1) output))))))
          (lambda (key . arguments)
            (cons 127 ""))))
 
@@ -637,8 +686,15 @@
                            #:optional (executable "keepassxc-cli"))
   (program-runner mode arguments stdin executable))
 
+;; The 1Password adapter uses `op' with its own sign-in (the desktop app, a
+;; service-account token or `op signin').  The runner is the only place the core
+;; names `op'.
+(define* (op-runner mode arguments stdin #:optional (executable "op"))
+  (program-runner mode arguments stdin executable))
+
 ;; The configured password backend.  A KeePassXC database path selects the
-;; KeePassXC adapter; without one the shipped `pass` adapter is used.  The
+;; KeePassXC adapter; otherwise a non-empty 1Password vault selects the
+;; 1Password adapter; without either the shipped `pass` adapter is used.  The
 ;; password command is run with no shell and no arguments, and its first stdout
 ;; line is the database password.  A command that fails or prints nothing
 ;; answers #f, which the adapter reports as a refusal instead of starting a
@@ -655,19 +711,23 @@
              (lambda (key . arguments) #f)))))
 
 (define (configured-password-backend config)
-  (let ((database (config-value config 'keepassxc-database)))
-    (if (and (string? database) (not (string-null? database)))
-      (let ((key-file (config-value config 'keepassxc-key-file)))
-        (make-keepassxc-backend
-         keepassxc-runner database
-         #:password (password-command-password
-                     (config-value config 'keepassxc-password-command))
-         #:key-file (and (string? key-file) (not (string-null? key-file))
-                      key-file)))
-      (make-pass-backend pass-runner))))
+  (let ((database (config-value config 'keepassxc-database))
+        (vault (config-value config 'onepassword-vault)))
+    (cond
+      [(and (string? database) (not (string-null? database)))
+       (let ((key-file (config-value config 'keepassxc-key-file)))
+         (make-keepassxc-backend
+          keepassxc-runner database
+          #:password (password-command-password
+                      (config-value config 'keepassxc-password-command))
+          #:key-file (and (string? key-file) (not (string-null? key-file))
+                       key-file)))]
+      [(and (string? vault) (not (string-null? vault)))
+       (make-onepassword-backend op-runner #:vault vault)]
+      [else (make-pass-backend pass-runner)])))
 
 (define* (connection-session connection window?
-                             #:key (config #f) (config-file #f)
+                             #:key (config #f) (config-file #f) (mode-directory #f)
                              (history (make-history))
                              (bookmarks (make-bookmark-tree))
                              (privacy-file #f)
@@ -703,6 +763,8 @@
           ;; of their own (M3-05).
           #:config config
           #:config-file config-file
+          ;; ADR-106: the drop-in directory user mode files load from.
+          #:mode-directory mode-directory
           ;; M4-02: the visit tree this run loaded from its history file, so the
           ;; session navigates the tree the person already had rather than a new
           ;; one; `main' writes the same tree back when the run ends.
@@ -897,7 +959,9 @@
               (lambda ()
                 (tab-click! session
                             (assoc-ref event "tab")
-                            (assoc-ref event "action")))
+                            (assoc-ref event "action")
+                            #:target (assoc-ref event "target")
+                            #:placement (assoc-ref event "placement")))
               (lambda (key procedure message arguments data)
                 (trace "tab.click was refused: ~a"
                        (apply format #f message arguments))))
@@ -1982,7 +2046,9 @@ a key binding now names in a @code{command} event -- and then applies every
 the buffer until the page settles or the host goes away.
 The configuration file is named by @code{ANANSI_CONFIG} and read before
 the connection; its key scheme, idle policy and new-tab policy build the
-session.  @code{ANANSI_CONFIG_ACTION} turns the run into =check=, =print=
+session.  User mode files come from the `modes` directory beside that file, or
+from `ANANSI_CONFIG_DIR` when no file is named (ADR-106).
+@code{ANANSI_CONFIG_ACTION} turns the run into =check=, =print=
 or =dump= instead, which reads the same file and exits without a socket.
 
 With no URL it is a core that waits on the connection.  If a window is open
@@ -2012,6 +2078,8 @@ it returned; the launcher is what turns the number into a process status."
   (let* ((action (config-action))
          (config-file (getenv %config-variable))
          (config (load-config-file config-file))
+         (config-directory (run-config-directory config-file))
+         (mode-directory (run-mode-directory config-directory))
          (history-path (run-history-file))
          (history (load-history-file history-path #:on-torn report-torn-history))
          (bookmarks (load-bookmarks #:on-torn report-torn-bookmarks))
@@ -2260,6 +2328,7 @@ it returned; the launcher is what turns the number into a process status."
                                                connection window?
                                                #:config config
                                                #:config-file config-file
+                                               #:mode-directory mode-directory
                                                #:history history
                                                ;; M4-05: the bookmark tree this run
                                                ;; loaded from its file.  The tree is

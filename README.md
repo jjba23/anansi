@@ -41,13 +41,15 @@
 core that owns the browser state and reloads from source while the window stays
 up, and a Rust host that owns the platform.
 
-The last tag is `v1.1.35`; the [release notes](docs/release-notes.md) say what
+The last tag is `v1.1.36`; the [release notes](docs/release-notes.md) say what
 each tag added and the [roadmap](docs/roadmap.md) says what is next.
 
 ### What works today
 
-- **Browse**: tabs (child tabs, pinning, idle unloading, `tab-reopen` so a
-  close is undoable, and a clickable + button in the strip), split panes, the
+- **Browse**: tabs as a tree (child tabs, named coloured groups, collapse,
+  `tab-switch`, drag or keyboard re-parenting, pinning, idle unloading, subtree
+  close and `tab-reopen` so a close is undoable, and a clickable + button in
+  the strip), split panes, the
   visit tree, history, bookmarks in
   [`lenkesamler`](https://github.com/jjba23/lenkesamler)'s formats, sessions,
   and a page-tree export.  The new-tab page is yours to shape: heading, message,
@@ -64,9 +66,10 @@ each tag added and the [roadmap](docs/roadmap.md) says what is next.
   reloads from source without the window disappearing, and `M-x reload-config`
   applies an edit to `config.scm` at once.
 - **Block ads**: the `adblock` mode compiles standard filter lists (Adblock
-  Plus/EasyList, hosts files, bare hostnames) in the core into host-pattern
-  blocks and a generic element-hiding sheet, with a report of the rule classes
-  the engine-neutral contract cannot apply yet (ADR-103).
+  Plus/EasyList, hosts files, bare hostnames) in the core into block and allow
+  rules with path, page-domain, party and resource-type matchers, plus generic
+  and site-scoped element-hiding sheets; its report names the rule classes the
+  engine-neutral contract cannot apply yet (ADR-103).
 - **From Emacs**: an opt-in editor client endpoint on `client.sock` (mode 0600,
   token-checked, its own protocol version) projects the session and runs
   commands by name.
@@ -87,7 +90,8 @@ each tag added and the [roadmap](docs/roadmap.md) says what is next.
   a configurable context menu (a pointer menu by default, or an Emacs +
   [Vertico](https://github.com/minad/vertico) bottom prompt), reader mode,
   per-site permissions and certificate exceptions,
-  [KeePassXC](https://keepassxc.org/)-backed password fill, per-view proxy
+  [KeePassXC](https://keepassxc.org/)- and [1Password](https://1password.com/)-backed
+  password fill, per-view proxy
   contexts ([Tor](https://www.torproject.org/)), clearing one origin's data,
   request and content rules, and a site crawl into an outline and a sitemap.
 - **Engines**: [Chromium](https://bitbucket.org/chromiumembedded/cef) through
@@ -125,8 +129,9 @@ each tag added and the [roadmap](docs/roadmap.md) says what is next.
 - **Chromium**: no document-start preloads; DevTools opens CEF's own window since
   `v1.1.11`, and the page's accessibility tree comes from CEF's accessibility
   handler since `v1.1.8`.
-- **WebKit**: request rules beyond `block` are refused by name, a pre-edit is not
-  drawn in a page, video is a named skip on a WebKitGTK without
+- **WebKit**: `upgrade`, `redirect`, `headers` and rules combining included and
+  excluded page domains are refused by name, a pre-edit is not drawn in a page,
+  video is a named skip on a WebKitGTK without
   [GStreamer](https://gstreamer.freedesktop.org/)'s good plugins, and the page's
   accessibility tree comes from the session's AT-SPI bus in both shapes: in a
   windowed session each pane wrapper carries the view's accessible name, so a

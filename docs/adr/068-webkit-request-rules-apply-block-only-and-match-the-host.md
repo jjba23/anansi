@@ -151,8 +151,30 @@ This adapter has no process-side component (ADR-064).
   trigger ends the authority with one character class rather than `(...|$)`.  A
   URL WebKit normalises always ends its authority in `/`, `?` or `#`.
 
+## Amendment for issue #57 (2026-12-30)
+
+The policy bundle now carries an `allow` action and path, page-domain, party and
+resource-type matchers (ADR-103).  WebKit's content blocker applies `block` and
+`allow` rules:
+
+- `url-filter` names the request host, with a literal path prefix when present;
+  `if-domain` and `unless-domain` now express page-domain includes and excludes,
+  with a leading `*` for each host and its subdomains; `load-type` carries
+  first/third party; `resource-type` carries the mapped resource kinds.
+- `allow` is emitted after every block as `ignore-previous-rules`, so an allow
+  rule wins over a matching block regardless of order.
+- A rule combining included and excluded page domains is refused by name because
+  the content-blocker format allows one top-document condition per trigger; the
+  core compiler never emits that mixed form.
+- `upgrade`, `redirect` and `headers` remain refused by name for the measured
+  reasons above, and a rule set holding one is still refused whole.
+- The capability row stays `negotiated`; the probe now checks path,
+  page-domain, party, resource-type, allow and mixed-domain refusal cases as
+  well as the original block/control and refused actions.  The probe is 36
+  checks.
+
 ## What this does not decide
 
 Content-blocker store reuse, a blocked-request counter and ITP (#39), WebKit's
 budgets (#38), a web-process extension for `send-request`, and Chromium's row
-(unchanged: its resource handler applies all four).
+(unchanged: its resource handler applies all five actions).

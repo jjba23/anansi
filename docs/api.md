@@ -23,17 +23,20 @@ command refuses with that sentence (the engine capability matrix).
 
 ## `adblock-allow-hosts`
 
-Return the allowed host patterns `compilation` compiled from its lists.
+Return the host-only patterns `compilation` allows.
 
-The list is sorted and duplicate-free; its entries are the `@@||host^' rules
-plus the `adblock-allow' patterns the caller passed to `adblock-compile`.
+The list is sorted and duplicate-free; its entries are the host-only
+`@@||host^` rules plus the `adblock-allow` patterns the caller passed
+to `adblock-compile`.  Path- or option-scoped allow rules are not here:
+their full shape is in `adblock-intercept-rules`.
 
 ## `adblock-block-hosts`
 
-Return the effective host patterns `compilation` compiles to block rules.
+Return the host patterns of `compilation`'s block rules.
 
-The list is sorted, duplicate-free, lower-cased, and has lost every host an
-exception overlaps and every subdomain a broader block already covers.
+The list is sorted, duplicate-free and lower-cased; a host with two block rules
+that differ only in their path or options is named once.  A block rule that is a
+subdomain of a broader host-only block rule is collapsed into its parent.
 
 ## `adblock-compilation?`
 
@@ -44,21 +47,30 @@ Return `#t` when `value` is a compiled adblock rule set.
 Compile filter-list `texts` into one engine-neutral rule set.
 
 `texts` is a list of strings in Adblock Plus (EasyList) syntax, hosts-file
-syntax, or bare hostnames per line.  The compiler keeps only the rules the
-policy bundle can enforce without guessing: host-anchored block rules
-(`||host^`), host-level exceptions (`@@||host^`), hosts-file entries,
-bare hostnames, and generic element-hiding rules (`##selector`).
-Exceptions -- including the host patterns in `allow`, such as the
-`adblock-allow` row -- win over every block rule whose host pattern
-overlaps them (equal, parent or subdomain), because a host-only block rule
-cannot carve a hole in a broader one.
+syntax, or bare hostnames per line.  The compiler keeps the rules the policy
+bundle can enforce without guessing: host-anchored block rules
+(`||host^`), path rules (`||host/ads/`), options the contract carries
+(`$domain=`, `$third-party` and `$first-party`, and the resource
+types `script`, `image`, `stylesheet`, `font`, `media`,
+`subdocument`, `xmlhttprequest` and `ping`), allow rules
+(`@@...`), hosts-file entries, bare hostnames, generic element-hiding
+rules (`##selector`), site-scoped hiding
+(`example.com##selector`, `~example.com##selector`) and hiding
+exceptions (`example.com#@#selector`).
+
+Exceptions, including the host patterns in `allow` such as the
+`adblock-allow` row, compile to `allow` rules and win over every
+matching block rule; an allow rule scoped by path or options carves only the
+requests it matches.  A selector's hide and exception domains are resolved into
+disjoint sites on the content rules.
 
 Rules this compiler cannot apply faithfully are counted by reason in
-`adblock-skipped` instead of being widened: `option` (a rule with
-`$options`), `path` (a URL path), `pattern` (another network
-pattern, wildcard or regular expression), `cosmetic-scoped` (a site-only
-element-hiding rule), `cosmetic-exception`, `cosmetic-extended`,
-`scriptlet`, and `invalid` (a malformed hosts entry or selector).
+`adblock-skipped` instead of being widened: `option` (another option,
+a negated resource type or a mixed include/exclude `$domain=` list),
+`path` (a path pattern with a wildcard or separator), `pattern`
+(another network pattern, wildcard or regular expression),
+`cosmetic-extended`, `scriptlet`, and `invalid` (a malformed
+hosts entry, selector or domain list).
 
 ```
 (adblock-compile (list "||ads.example.com^\n##.ad-banner\n"))
@@ -66,37 +78,42 @@ element-hiding rule), `cosmetic-exception`, `cosmetic-extended`,
 
 ## `adblock-content-rules`
 
-Return the content rules `compilation` contributes: one CSS sheet, or none.
+Return the content rules `compilation` contributes.
 
-The sheet has one `display: none !important` rule per generic selector, so
-one selector the engine cannot parse does not take the others down with it.
-When the compilation has no selectors the answer is the empty list, because a
-mode with no element-hiding rules must add no empty sheet.
+Selectors with the same effective site scope share one CSS sheet: one
+`display: none !important` rule per selector, so one selector the engine
+cannot parse does not take the others down with it.  A scoped sheet carries
+`sites` and/or `exclude-sites` vectors; a generic sheet carries
+neither.  When the compilation hides nothing the answer is the empty list,
+because a mode with no element-hiding rules must add no empty sheet.
 
 ## `adblock-hide-selectors`
 
-Return the generic CSS selectors `compilation` compiles to hide.
+Return every CSS selector `compilation` hides somewhere.
 
-The list is sorted and duplicate-free.  Each selector came from a `##selector'
-element-hiding rule; site-scoped rules are not here because the content
-contract applies a sheet to every page, not to one site.
+The list is sorted and duplicate-free.  A selector came from a generic
+`##selector` rule or a site-scoped rule; a selector an exception removes on
+every site is not here.  Each selector's sites are in the content rules.
 
 ## `adblock-intercept-rules`
 
-Return the intercept rules `compilation` contributes: one `block` per host.
+Return the intercept rules `compilation` contributes.
 
-Each rule is the policy bundle's mode-rule shape, an alist of string keys
-`action` and `pattern`, ready for a mode's `#:intercept`
-producer.
+Every block rule comes first, in host order, and every allow rule after it, so
+an engine that applies rules in order gives the allow rule the last word.  Each
+rule is the policy bundle's mode-rule shape: an alist with string keys
+`action` (`block` or `allow`) and `pattern`, plus the
+optional `path`, `domains`, `exclude-domains`, `party` and
+`types` keys the rule carries.
 
 ## `adblock-skipped`
 
 Return the rules `compilation` could not enforce, as a `(reason . count)' alist.
 
 The reasons are the symbols `option`, `path`, `pattern`,
-`cosmetic-scoped`, `cosmetic-exception`, `cosmetic-extended`,
-`scriptlet` and `invalid`; a reason with no rules is omitted.  The
-alist is in that fixed order, so two compiles of the same lists compare equal.
+`cosmetic-extended`, `scriptlet` and `invalid`; a reason with no
+rules is omitted.  The alist is in that fixed order, so two compiles of the same
+lists compare equal.
 
 ## `add-hook-handler!`
 
@@ -2043,6 +2060,17 @@ fails leaves the mode enabled rather than half removed.
                                    (cons "pattern" "ads.example.com"))))
 ```
 
+An intercept rule may also carry the optional matchers `path' (a literal URL
+path prefix), `domains' and `exclude-domains' (vectors of page hosts), `party'
+(`first-party' or `third-party' for the page), and `types' (a vector of
+resource types: `script', `image', `stylesheet', `font', `media',
+`subdocument', `xmlhttprequest', `ping').  An `allow' rule is an exception
+that wins over a matching block rule.  A redirect rule names its destination
+in `to`.
+
+A content rule may carry `sites' and `exclude-sites', vectors of page hosts the
+sheet or script applies to and the hosts it excludes.
+
 A headers rule is the one intercept rule that carries a second alist, so a mode
 that rewrites headers spells it as one entry more:
 
@@ -2066,6 +2094,26 @@ handed, so a test starts from an empty one and the session holds the one its
 buffers read.  Nothing is registered by default -- even the modes M3-08 ships are
 files that register themselves -- so what a registry contains is always the answer
 to "who put it there?".
+
+## `make-onepassword-backend`
+
+Return a password backend over 1Password, using RUNNER for every command.
+
+RUNNER is called as `(runner MODE ARGUMENTS STDIN)` and answers
+`(STATUS . OUTPUT)`; it supplies the `op` executable.  MODE is
+`read` for `op item list` and `op item get`, and `write-read` for
+`op item create` and `op item edit`, which write an item JSON template on
+standard input and answer with the command's output.  VAULT is an optional vault
+name or ID; `#f` lets `op` use the account's default vault.
+
+LIST reads `op item list --categories login --format json`, gets each login
+item, keeps the items whose website matches the canonical origin, and answers
+their credentials sorted by user name.  Each credential's name is the 1Password
+item ID.  SAVE updates the existing item for the same origin and user name, or
+creates a new Login item with the origin as its website; both send the item JSON
+template on standard input, never the secret in an argument.  `op` handles
+sign-in itself, so a missing executable, a locked account and a signed-out CLI
+are named refusals.
 
 ## `make-pass-backend`
 
@@ -2206,11 +2254,20 @@ commands and its hooks where the session will find them.  The default -- no
 installer -- leaves the registry empty, which is what a test wants: a registry
 holds exactly what its caller put in it.
 
-The `modes' row of `config` names modes to enable on the focused buffer at
-start-up.  A name the registry does not have is appended to *Messages* as a
-finding and the start-up continues; a name it has is enabled through
-`enable-mode', so its callback runs and its keys are in the first keymap the host
-is sent.
+`mode-directory` is the drop-in directory user mode files are read from
+(ADR-106), or `#f` for none.  Each `.scm` file there is evaluated in
+filename order in a fresh module with `(anansi api)` available and the session
+bound as `session`, after the program's installer has run and before the
+configuration's `ui-preset` and `modes` rows apply.  A missing directory is not
+a finding; a file that cannot be read or raises is left in *Messages* and the
+rest still load.  The files are trusted Scheme, not configuration; the config
+language's sandbox does not apply to them.
+
+The `modes' row of `config` names modes to enable at start-up; a reload
+applies the row to every open buffer.  A name the registry does not have is
+appended to *Messages* as a finding and the start-up continues; a name it has is
+enabled through `enable-mode', so its callback runs and its keys are in the first
+keymap the host is sent.
 
 `bookmarks` is the bookmark tree the session owns (M4-05), and the default --
 an empty tree with no file -- is what a test wants and what a session that has not
@@ -2949,7 +3006,7 @@ Return the bundle's section names, in the order a dump prints them.
 
 ## `policy-version`
 
-Return the policy bundle's version: a whole number, 1 today.
+Return the policy bundle's version: a whole number, 3 today.
 
 ## `policy?`
 
@@ -4011,15 +4068,44 @@ no engine view to address the command to.  The buffer is returned, as
 
 ## `strip-row-active?`
 
-Return `#t` when `row` is the tab the core made current.
+Return `#t` when `row` is the tab or collapsed group that is current.
+
+## `strip-row-collapsed?`
+
+Return `#t` when `row`'s children are collapsed.
+
+## `strip-row-color`
+
+Return `row`'s group colour name, or the empty string outside a group.
 
 ## `strip-row-depth`
 
 Return how far `row` is nested under a parent, 0 for a root.
 
+## `strip-row-group-color`
+
+Return the colour name of `row`'s group, or the empty string.
+
+## `strip-row-group-id`
+
+Return the id of `row`'s group (its own id for a group row), or `#f`.
+
+## `strip-row-group-name`
+
+Return the name of `row`'s group, or the empty string outside a group.
+
+## `strip-row-has-children?`
+
+Return `#t` when `row` has at least one child node.
+
+## `strip-row-kind`
+
+Return `tab` or `group`, the kind of node `row` draws.
+
 ## `strip-row-lifecycle`
 
-Return `row`'s tab lifecycle: `live`, `unloaded` or `crashed`.
+Return `row`'s tab lifecycle: `live`, `unloaded` or
+`crashed`; a group row is `live`.
 
 ## `strip-row-pinned?`
 
@@ -4027,11 +4113,14 @@ Return `#t` when the tab `row` draws is pinned.
 
 ## `strip-row-tab-id`
 
-Return the id of the tab `row` draws.
+Return the id of the tab or group `row` draws.
+
+Tab rows and group rows share one id space; the kind accessor says which one a
+row is.
 
 ## `strip-row-title`
 
-Return the title `row` draws: the focused buffer's, never copied.
+Return the title `row` draws: the tab's title or the group's name.
 
 ## `strip-row?`
 
@@ -4101,22 +4190,72 @@ first page answers `#f` rather than inventing a buffer.
 
 ## `tab-close`
 
-Close the active tab and return the tab that becomes active.
+Close the active tab's branch and return the tab that becomes active.
 
-A tab with children is refused until M2-08's subtree close and reopen stack
-exist, and the last tab is refused because a workspace with no layout has nowhere
-to put a page.  The survivor is moved into the window *before* the closing tab's
-views are destroyed: a host that refuses the survivor's `view.show` leaves the
-closing tab active and entirely intact, and the activation rolls itself back.  A
-close the host accepts destroys the old views after the survivor is on screen,
-then publishes the new strip.  If the host refuses a destroy or the publication,
-the command reports that failure but does not undo the close or leave the other
-views open; the host keeps the previous strip until the next publication.
-Closing is a command, and a prefix argument (the subtree form) is M2-08's.
+This is the `tab-close` command.  Closing takes the active tab and every
+descendant it has -- children and descendants inside groups -- and pushes the
+whole branch onto the reopen stack, where `tab-reopen` brings it back.  A
+branch holding every tab in the workspace is refused, because a workspace with
+no layout has nowhere to put a page.  When the configuration row
+`tab-close-subtree-confirm` is on and the branch has descendants, this
+opens a small prompt first and closes only when the person chooses Close; a leaf
+tab closes at once.  The survivor is shown before the closing views are
+destroyed, so a host refusal leaves the branch active and intact; a failure
+during cleanup is reported without undoing the committed close.
+
+## `tab-collapsed?`
+
+Return `#t` when `tab`'s children are hidden in the strip.
 
 ## `tab-frame`
 
 Return the frame `tab` shows, the split tree the tab owns.
+
+## `tab-group`
+
+Put the active tab in a new named group and return the group's prompt.
+
+This is the `tab-group` command: it asks for a group name on a one-line
+prompt, then wraps the active tab in a new group at the tab's place among its
+siblings.  The group takes the next colour from the fixed palette (blue, green,
+purple, orange, red, teal, yellow, pink) and owns no frame or view, so grouping
+never reloads the page.  A pinned root tab stays outside groups and is refused
+by name.  A blank name is refused and the prompt stays open for another try.
+Return the prompt it opened.
+
+## `tab-group-collapsed?`
+
+Return `#t` when `group`'s children are hidden in the strip.
+
+## `tab-group-color`
+
+Return `group`'s colour name from the core's fixed palette.
+
+## `tab-group-id`
+
+Return `group`'s id, the same id space as the tabs' ids.
+
+## `tab-group-name`
+
+Return `group`'s human-readable name.
+
+## `tab-group-parent`
+
+Return the id of the node `group` hangs from, or `#f` for a root.
+
+## `tab-group-rename`
+
+Rename the group around the active tab and return the prompt.
+
+This is the `tab-group-rename` command: the target is the nearest group
+that contains the active tab.  It asks for a new name on a one-line prompt and
+keeps the group's colour, children and collapse state; a blank name is refused
+and the prompt stays open.  A tab outside every group is refused by name.
+Return the prompt it opened.
+
+## `tab-group?`
+
+Return `#t` when `value` is a tab group.
 
 ## `tab-id`
 
@@ -4142,6 +4281,10 @@ negative for earlier and positive for later, and the move stops at either end.
 A tab's children move with it, so a branch stays a branch; re-parenting and the
 prompt-driven move are M2-08's.  Moving a pinned root does not unpin it.
 
+## `tab-name`
+
+Return the name set by `tab-rename`, or `#f` when the page names it.
+
 ## `tab-new`
 
 Open URL in a new tab, as a child of the active tab by policy.
@@ -4164,7 +4307,10 @@ layout and view alive.
 
 ## `tab-parent`
 
-Return the id of the tab `tab` was opened from, or `#f` for a root.
+Return the id of the node `tab` hangs from, or `#f` for a root.
+
+The parent is another tab, a group or `#f`; a moved tab reports its new
+parent immediately.
 
 ## `tab-pin`
 
@@ -4183,28 +4329,81 @@ Return `#t` when `tab` is pinned to the front of the strip.
 
 Make the previous tab in strip order active and return it, wrapping.
 
+## `tab-rename`
+
+Give the active tab a custom name and return the prompt.
+
+This is the `tab-rename` command: it asks for a name on a one-line prompt
+and sets it on the active tab's row instead of the page's own title.  The
+buffer and its page title are not touched, and the tab's row falls back to the
+page title when the name is cleared with an empty answer.  Return the prompt
+it opened.
+
 ## `tab-reopen`
 
-Reopen the tab `tab-close' closed most recently and make it the active tab.
+Reopen the branch `tab-close' closed most recently and make it active.
 
 This is the `tab-reopen` command: closing is undoable because `tab-close'
-pushes the closed tab's address, the tab it hung from and whether it was pinned
-onto the session's reopen stack (twenty deep), and this command pops the newest
-entry and opens it again as a tab of its own -- a fresh buffer, a fresh view and
-a fresh load of the page, so a page that changed while the tab was closed shows
-what it is now.  The reopened tab hangs from the tab it hung from, or is a root
-when that tab was one or has been closed since, and a pinned root is pinned again.
-A session whose reopen stack is empty -- nothing was closed, or every closed tab
-was reopened -- refuses by name rather than opening the start page.
+pushes the closed branch -- every tab and group in it, with addresses, names,
+colours, pins, collapse flags and internal parents -- onto the session's reopen
+stack (twenty branches deep).  This command pops the newest branch and builds
+it again with fresh buffers, groups and frames, loading only the branch's active
+tab at once; the other tabs come back unloaded and load when they are first
+activated, the same rule a session restore uses.  Groups come back with their
+names, colours and collapse state; custom tab names, pins and collapse flags
+come back too.  When a close also removed an emptied group around the closed
+branch, that group is part of the reopened branch.  The branch returns under
+the tab or group it hung from, or at the top level when that parent has since
+closed; it returns before the sibling that followed it when that sibling is
+still a child of the same parent, and otherwise at the end of the parent's
+children.  The tab that was active in the branch becomes active again.  A
+session whose reopen stack is empty -- nothing was closed, or every closed
+branch was reopened -- refuses by name rather than opening the start page.
+
+## `tab-reparent`
+
+Choose a new parent for the active tab and return the prompt.
+
+This is the `tab-reparent` command, the keyboard equal of dragging a tab
+onto another tab or group.  It opens a prompt listing the top level and every
+tab and group except the active tab's own branch; choosing a row moves the
+active tab's whole branch under that node (or to the top level), with its frame,
+views and children intact and nothing reloaded.  A pinned root cannot move under
+a node and is refused by name; moving into its own descendant is not offered and
+would be refused too.  Sibling reordering stays on `tab-move`.
+
+## `tab-switch`
+
+Choose a tab from the whole tree and make it active.
+
+This is the `tab-switch` command: it opens a prompt listing every tab in
+tree order, including tabs hidden under a collapsed parent or group, with the
+tab's title and where it sits in the tree.  Choosing a row is an ordinary tab
+activation: a tab inside a collapsed branch reveals its ancestors so its row
+appears in the strip, an unloaded tab resumes, and every other tab keeps its
+frame, views and cursor.  Return the prompt it opened.
 
 ## `tab-title`
 
 Return the title `tab` shows in the strip.
 
-The focused buffer's title when the page reported one, its URL when it has an
-address but no title yet, and `"New tab"` when it has neither.  The title is
-read from the buffer every time and never copied: the tab cannot disagree with
+A custom name set by `tab-rename' wins while it is set.  Otherwise the focused
+buffer's title is used when the page reported one, its URL when it has an
+address but no title yet, and `"New tab"` when it has neither.  The title
+is read from the buffer every time and never copied: the tab cannot disagree with
 the page it is showing.
+
+## `tab-toggle-collapse`
+
+Collapse or expand the active tab's branch (or its group) and return the node.
+
+This is the `tab-toggle-collapse` command.  When the active tab has
+descendants of its own, the command toggles that tab node: a collapsed tab hides
+its descendants from the strip and from `tab-next`/`tab-previous`, and
+expanding shows them again.  When the active tab is a leaf inside a group, it
+toggles the nearest group instead, so a keyboard can fold a group without a
+mouse click on the group's row.  The subtree itself is untouched and nothing is
+reloaded.
 
 ## `tab-unload`
 
@@ -4423,49 +4622,61 @@ The active tab is the one whose frame the session lays out and whose focused
 buffer commands act on; it is never `#f` for a workspace `make-workspace'
 built, because a workspace always has at least one tab.
 
+## `workspace-group-count`
+
+Return how many groups `workspace` holds.
+
+## `workspace-groups`
+
+Return every group of `workspace` in tree pre-order.
+
+## `workspace-node-depth`
+
+Return how many ancestors the node `node` has in `workspace`.
+
+`node` is a tab or group record or its id; a root is 0, a tab inside a group
+is 1, and a grandchild is 2.  An unknown node is refused by name.
+
 ## `workspace-strip`
 
-Return `workspace`'s horizontal strip as a list of rows, top to bottom.
+Return `workspace`'s strip as a list of rows, top to bottom.
 
-Each row is a `strip-row' carrying the tab's id, the title `tab-title' answers
-with, whether it is active, whether it is pinned, and its depth.  The order is
-`workspace-tabs' order: the tree flattened, with a pinned root first.  Reading
-the strip changes nothing and bumps no revision.
+Each row is a `strip-row' carrying its kind (`tab` or `group`), its
+id, the title (`tab-title' for a tab, the group's name for a group), whether it
+is active, whether it is pinned, its depth, lifecycle, collapse flag, whether
+it has children, colour and group facts.  A collapsed tab or group hides its
+descendants.  Reading the strip changes nothing and bumps no revision.
 
 ## `workspace-strip-revision`
 
 Return the number that orders `workspace`'s strip mutations.
 
-It starts at 1 and moves on every add, activate, close, move, pin and
-`workspace-touch!', and does not move when a reader asks for the strip or when
-the active tab is activated again.  It is the ordering number that travels with
-a snapshot; it is not a promise that a row changed, because a report can touch a
-row and leave its text alone.  The publisher compares the rows it would draw and
-sends nothing when they are equal, so an equal revision still names the same
-strip (the tabs, "drawn from the same declarative diff as the mode line").
+It starts at 1 and moves on every add, activate, close, move, re-parent, pin,
+rename, collapse and `workspace-touch!', and does not move when a reader asks
+for the strip or when the active tab is activated again.  It is the ordering
+number that travels with a snapshot; it is not a promise that a row changed,
+because a report can touch a row and leave its text alone.  The publisher
+compares the rows it would draw and sends nothing when they are equal.
 
 ## `workspace-tab`
 
 Return the tab of `workspace` called `id`, or `#f`.
 
-A workspace's tabs are values, and this is the lookup a command does before it
-changes one.  An id the workspace does not hold is `#f`, the same answer a
-hash table gives; the procedures that change state refuse it by name.
+An id the workspace does not hold, or that names a group, is `#f`.
 
 ## `workspace-tab-count`
 
 Return how many tabs `workspace` holds.
 
-Every tab counts, including the children of a tab; closing a parent is refused in
-v0 until the reopen stack exists (M2-08), so this is the forest's size.
+Every tab counts, including the children of a tab and the tabs inside a group;
+groups are not tabs and are counted by `workspace-group-count'.
 
 ## `workspace-tab-depth`
 
-Return how many parents the tab `tab` has in `workspace`.
+Return how many ancestors the tab `tab` has in `workspace`.
 
-A root is 0 and a child of a root is 1; the strip uses the number for its
-indentation when the tree layout arrives (M2-09).  `tab` is a tab record or
-its id, and a tab the workspace does not hold is refused.
+`tab` is a tab record or its id, and a tab the workspace does not hold (or a
+group id) is refused by name.  A root is 0 and a child inside a group is 1.
 
 ## `workspace-tab-of-buffer`
 
@@ -4478,12 +4689,19 @@ the first in strip order, which is the one whose row is read first.
 
 ## `workspace-tabs`
 
-Return every tab of `workspace` in strip order.
+Return every tab of `workspace` in tree pre-order, collapsed or not.
 
-Strip order is the forest's pre-order: a root, then its children (each followed
-by its own), then the next root.  A pinned root comes before an unpinned one;
-siblings keep the order they were opened in.  The answer is a fresh list of the
-tab records, so a caller may sort or shorten it without changing the workspace.
+A pinned root comes before an unpinned root; siblings keep the order they were
+opened in.  This is the whole forest (including hidden descendants of a
+collapsed node), which is what the session walks for lifecycles; the strip uses
+`workspace-strip' and `workspace-visible-tabs', which skip collapsed branches.
+
+## `workspace-visible-tabs`
+
+Return the tabs of `workspace` the strip draws, in strip order.
+
+A collapsed tab or group hides its descendants, so only the tabs a person can
+see are answered; `tab-next' and `tab-previous' walk this same list.
 
 ## `workspace?`
 

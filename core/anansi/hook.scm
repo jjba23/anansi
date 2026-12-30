@@ -47,6 +47,8 @@
             hook-registry?
             hook-registry-ref
             hook-registry-hooks
+            hook-registry-snapshot
+            restore-hook-registry!
             define-hook
             hook-record?
             hook-name
@@ -226,6 +228,40 @@ report reads and what completion lists before a user types.  The result is a fre
 list, so a caller may sort or filter it without changing the registry."
   (check-registry 'hook-registry-hooks registry)
   (reverse (map cdr (%hook-registry-entries registry))))
+
+(define (hook-registry-snapshot registry)
+  "Return a snapshot of @var{registry}'s hooks and handler lists for rollback.
+
+This is internal machinery for loading a user mode file atomically: every hook's
+handlers and budget state are copied so a failed file can be undone."
+  (check-registry 'hook-registry-snapshot registry)
+  (map (lambda (entry)
+         (let ((hook (cdr entry)))
+           (list (car entry)
+                 hook
+                 (append (%hook-handlers hook) '())
+                 (%hook-window-start hook)
+                 (%hook-spent hook)
+                 (%hook-reported? hook)
+                 (%hook-enabled? hook))))
+       (%hook-registry-entries registry)))
+
+(define (restore-hook-registry! registry snapshot)
+  "Restore @var{registry}'s hooks and hook state from @var{snapshot} and return it."
+  (check-registry 'restore-hook-registry! registry)
+  (for-each
+   (lambda (row)
+     (let ((hook (cadr row)))
+       (%set-hook-handlers! hook (append (caddr row) '()))
+       (%set-hook-window-start! hook (cadddr row))
+       (%set-hook-spent! hook (car (cddddr row)))
+       (%set-hook-reported?! hook (cadr (cddddr row)))
+       (%set-hook-enabled?! hook (caddr (cddddr row)))))
+   snapshot)
+  (%set-hook-registry-entries!
+   registry
+   (map (lambda (row) (cons (car row) (cadr row))) snapshot))
+  registry)
 
 (define* (define-hook registry name documentation
                       #:key (budget-ms 50) (strict? #f))

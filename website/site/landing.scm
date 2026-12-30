@@ -358,7 +358,8 @@ never saw it and the page quietly fell back to the current tree."
                                 "Yours to audit"
                                 (string-append
                                  "Per-view proxy contexts over Tor, "
-                                 "KeePassXC-backed password fill, per-site "
+                                 "pass, KeePassXC and 1Password-backed "
+                                 "password fill, per-site "
                                  "permissions, content rules and a site crawl "
                                  "into an outline and a sitemap. MIT, in the "
                                  "open.")))))

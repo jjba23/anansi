@@ -142,6 +142,52 @@ the frosted-glass surfaces; `protocol/fixtures/keys-emacs.json` and
 `maak reshot` re-recorded the demo film and doc clips with the solid prompt
 panel.
 
+## Settled after v1.1.35: 1Password is a password backend
+
+ADR-105 adds `make-onepassword-backend`, the `op-runner` process runner and the
+`onepassword-vault` config row.  `op` handles sign-in itself; the adapter lists
+Login items, matches the canonical website origin, edits the matching item or
+creates a new one, and sends the item JSON template on standard input so the
+secret is never an argument.  Fake `op` CLI runner tests cover list, save,
+refusals and the argv/stdin split.  The tree's version stays `v1.1.35` until a
+release cuts it.
+
+## Settled after v1.1.35: adblock site scopes, path and option matchers, and allow rules
+
+Issue [#57](https://github.com/jjba23/anansi/issues/57) extends the `adblock`
+compiler and the policy contract for site-scoped element hiding, literal path
+prefixes, `$domain=`, first/third-party and resource-type matchers, and an
+`allow` action that carves holes in matching blocks regardless of order.  The
+bundle moves to version 3 and the engine-control wire to version 2; the
+Chromium resource handler applies all five actions and matchers, WebKit applies
+`block` and `allow` through content-filter triggers and refuses upgrade,
+redirect, headers and mixed included/excluded page domains by name, and content
+rules apply an optional page-hostname guard for scoped sheets, scripts and
+preloads.  `adblock-skipped` now names `option`, `path`, `pattern`,
+`cosmetic-extended`, `scriptlet` and `invalid`; the mode prompt reports block,
+allow and selector counts; and the core, wire, policy, browser, Chromium and
+WebKit checks cover the new shapes.  The tree's version stays `v1.1.35` until a
+release cuts it.
+
+## Settled after v1.1.35: user modes load from the config directory and reload applies the modes row
+
+ADR-106 loads user mode files from `<config dir>/modes/*.scm`: sorted by name,
+hidden and non-`.scm` files skipped, each new file evaluated once in a fresh
+module with `(guile)`, `(anansi api)` and `session` bound, and a failed file
+reported as a finding, rolled back across modes, commands, hooks, presets and
+faces, and retried on the next reload.  The launcher passes the
+resolved configuration directory as `ANANSI_CONFIG_DIR`; a run with a
+configuration file uses its directory, and a run with no file still loads
+`modes/` from the platform configuration directory.  `M-x reload-config`
+scans for new mode files and applies the `modes` row to every open buffer:
+added modes are enabled with their grants, configured modes dropped from the
+row are disabled, manually enabled modes stay on, and failures are reported
+without stopping the reload.  Tests cover the loader, the core's
+config-directory fallback, the launcher's environment variable and reload
+across buffers; the manual, extensions chapter, core chapter, repository map
+and ADR index describe the path.  The tree's version stays `v1.1.35` until a
+release cuts it.
+
 ## Settled in v1.1.35: a friendlier start page and a mouse new-tab button
 
 A new zero-argument `new-tab` command opens a fresh tab on the configured start
@@ -647,6 +693,7 @@ control rather than a renderer; its first slice is `v1.1.9`'s).
 
 | Tag | What it is | Installable |
 | --- | --- | --- |
+| `1.1.36` | the tab tree (M2-08, ADR-107): named coloured groups, custom tab names, collapse, `tab-switch`, keyboard `tab-reparent` and drag re-parenting in the strip, subtree `tab-close` with confirmation (`tab-close-subtree-confirm`) and full-shape `tab-reopen`, session datum version 2 with version 1 compatibility, new `tab.strip` group/collapse fields and `tab.click` collapse/move actions, GTK group rows/drag gestures, tree readers and six commands in `(anansi api)`, regenerated `docs/api.md` and `protocol/fixtures/policy.json` | yes |
 | `1.1.35` | a friendlier, customizable start page and mouse-friendly new tab: the four `start-page-*` config rows shape the heading, message, clickable quick links and keyboard list (ADR-104); `new-tab` opens a fresh tab on it, CUA binds `C-t`, and the GTK strip's `+` button sends a `new-tab` line that becomes the existing `command` event; the `tab-new` face styles the button, `protocol/fixtures/policy.json` is regenerated, and `docs/extensions.md` tells the Lisp extension story with adblock as the worked example | yes |
 | `1.1.34` | ad blocking from standard filter lists: the `adblock` mode and core compiler turn Adblock Plus/EasyList, hosts-file and bare-hostname lists into engine-neutral `block` intercept rules and a generic CSS element-hiding sheet, with compile-time exception subtraction, a named skip report and a per-buffer file-stamp cache (ADR-103); `adblock-lists` and `adblock-allow` rows, `adblock-toggle` on `C-c A`, `adblock-prompt` on `C-c L`, and eight compiler names join `(anansi api)`; `docs/api.md` is regenerated and the film is unchanged because the demo config does not enable `adblock` | yes |
 | `1.1.33` | a UI scale and reports as buffers: the `ui-scale` row (50-300%) and `M-x set-ui-scale` scale every px length in the faces (ADR-071's update); `describe-face`, `list-faces`, `describe-bindings`, `describe-key`, `describe-mode` and `describe-policy` open `*Face*`, `*Faces*`, `*Bindings*`, `*Key*`, `*Mode*` and `*Policy*` instead of the echo area (ADR-051's update); `history-list` opens `*History*`; the film's typist waits for Alt+x's release and `maak reshot` re-recorded the film and clips with `ui-scale 125` | yes |

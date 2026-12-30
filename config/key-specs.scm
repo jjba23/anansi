@@ -162,6 +162,12 @@ config module is what interprets these values; a row only states them."
     #:documentation
     "Seconds a hidden tab stays live before the idle policy unloads it; off keeps every tab.")
    (make-key-spec
+    #:name 'tab-close-subtree-confirm
+    #:type 'boolean
+    #:default #f
+    #:documentation
+    "Ask before closing a branch with descendants: tab-close and strip close prompt.")
+   (make-key-spec
     #:name 'open-new-tab-policy
     #:type 'closed-set
     #:default 'child
@@ -349,14 +355,18 @@ config module is what interprets these values; a row only states them."
    ;; by itself: the blocklist mode compiles `blocklist' into the policy bundle's
    ;; intercept rules, the adblock mode compiles the files in `adblock-lists'
    ;; with `adblock-allow' exempt, the user CSS mode compiles `user-css' into its
-   ;; content rules, and `modes' is what a session enables on the start buffer.
-   ;; A mode that is not enabled has no effect, so an unset row costs nothing.
+   ;; content rules, and `modes' is what a session enables at start-up and applies
+   ;; to every open buffer on a reload (ADR-106).  A mode that is not enabled has
+   ;; no effect, so an unset row costs nothing.
    (make-key-spec
     #:name 'modes
     #:type 'string-list
     #:default '()
     #:documentation
-    "Modes to enable at start-up, by name, such as (\"blocklist\" \"zoom\").")
+    (string-append
+     "Modes to enable and keep enabled, by name, such as (\"blocklist\" \"zoom\"). "
+     "At start-up they are enabled on the start buffer; `reload-config' applies "
+     "the row to every open buffer and disables configured modes the row dropped."))
    (make-key-spec
     #:name 'blocklist
     #:type 'string-list
@@ -427,7 +437,15 @@ config module is what interprets these values; a row only states them."
     #:type 'string
     #:default ""
     #:documentation
-    "An executable that prints the database password on its first line; empty means none.")))
+    "An executable that prints the database password on its first line; empty means none.")
+   ;; The 1Password adapter.  A non-empty vault name or ID selects 1Password when
+   ;; no KeePassXC database is set; `op' handles sign-in itself.
+   (make-key-spec
+    #:name 'onepassword-vault
+    #:type 'string
+    #:default ""
+    #:documentation
+    "The 1Password vault to use; empty leaves the password backend unset.")))
 
 (define (key-spec-ref name)
   "Return the key-spec named NAME, or @code{#f} when the inventory has none."

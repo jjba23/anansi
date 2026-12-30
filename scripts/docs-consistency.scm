@@ -540,6 +540,10 @@
     ;; KeePassXC's CLI adapter.
     ("--no-password" . "keepassxc-cli")
     ("--pw-stdin" . "keepassxc-cli")
+    ;; 1Password's CLI adapter.
+    ("--categories" . "op")
+    ("--url" . "op")
+    ("--vault" . "op")
     ;; Chromium and the CEF probe script.
     ("--no-sandbox" . "Chromium")
     ("--no-zygote-sandbox" . "Chromium")

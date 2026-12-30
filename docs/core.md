@@ -154,7 +154,28 @@ sketch:
   and the session reloads when a second tick sees the same stamp, so a file
   still being written is read once.
 
-  `M-x reload-config` asks for the same reload by hand.
+  `M-x reload-config` asks for the same reload by hand.  A successful reload
+  also scans the session's mode directory for new user mode files and applies
+  the `modes` row to every open buffer: modes added are enabled, configured
+  modes dropped from the row are disabled, manually enabled modes stay on, and
+  an unknown mode name or failing mode callback is reported without stopping
+  the reload (ADR-106).
+- **User modes are trusted files beside the configuration.**  The session's
+  mode directory is `<config dir>/modes`: the directory of the configuration
+  file the run reads, or the platform configuration directory passed as
+  `ANANSI_CONFIG_DIR` when no file is named (ADR-106).
+
+  `(anansi mode-directory)` reads the `.scm` files in filename order, skips
+  hidden and non-`.scm` files, and evaluates each new file once in a fresh
+  module with `(guile)`, `(anansi api)` and `session` bound.  A missing
+  directory is silent; a file that raises is a finding and the rest still load;
+  its mode, command, hook, preset and face registries are rolled back to their
+  state before the file, and the failed file is retried on the next reload.  A
+  session with no configuration file still scans the mode directory on a reload
+  and reports that there is no file to apply.
+
+  Mode files are Scheme in the core's process, not configuration, so the config
+  language's allow-list sandbox does not apply to them.
 - **Diagnostics are a feature.**  `--check-config` prints findings and exits
   non-zero; `--dump-default-config` writes a starter file from the key table;
   `--print-config` prints resolved values; `*Messages*` shows the same.
@@ -332,16 +353,15 @@ Commands and keys (Emacs `tab-bar`, so muscle memory transfers):
 | Key | Command | Notes |
 | --- | --- | --- |
 | `C-x t 2` | `tab-new` | open the prompt's URL in a new tab |
-| `C-x t 0` | `tab-close` | close the active tab; a subtree close is M2-08's |
+| `C-x t 0` | `tab-close` | close the active tab's whole branch |
 | `C-x t o` / `C-x t O` | `tab-next` / `tab-previous` | tree order, skipping collapsed nodes |
 | `C-x t RET` | `tab-switch` | prompt over the tab tree, showing the group path |
-| `C-x t g` | `tab-group` | group this tab, or the prompt selection |
-| `C-x t r` | `tab-rename`, `tab-group-rename` | names are data, so a mode may set them |
-| `C-x t m` | `tab-move` | reorder among siblings; re-parenting is M2-08's |
-| `C-x t u` | `tab-reopen` | the last closed tab **and its subtree** |
-| `C-x t e` | `tab-detach` | move a tab and its subtree to a new workspace |
+| `C-x t g` | `tab-group` | put the active tab in a new named group |
+| `C-x t r` / `C-x t R` | `tab-rename` / `tab-group-rename` | names are data and survive session restore |
+| `C-x t M` | `tab-reparent` | choose a new parent, the keyboard equal of dragging |
+| `C-x t m` | `tab-move` | reorder among siblings |
+| `C-x t u` | `tab-reopen` | the last closed branch and its subtree |
 | `C-x t TAB` | `tab-toggle-collapse` | groups and parent tabs |
-| `C-x t v` | `tab-strip-position` | cycle horizontal / left / right / off |
 | `C-x t p` | `tab-pin` | pinned tabs stay at the front, outside groups |
 | `C-x t U` | `tab-unload` | release the tab's views; activation reloads the page (M1-10) |
 
@@ -373,17 +393,28 @@ hidden, unpinned, live tabs past `ANANSI_TAB_UNLOAD_IDLE` seconds (1800 by
 default, `off` disables), marking them unloaded in one strip snapshot.
 
 The first tick only sets each tab's baseline, so a freshly started session
-evicts nothing.  `v1.1.19` adds the reopen stack's first slice (ADR-094): a
-close pushes the tab's address, its parent's id and its pin onto a twenty-deep
-stack, and `tab-reopen` (`C-x t u`) pops it into a new tab under that parent.
+evicts nothing.  `v1.1.19` added the reopen stack's first slice (ADR-094).
 
-Not yet built from the design below: groups and group commands, `tab-switch`,
-rename, a subtree's close and reopen, detach, collapse, `tab-strip-position`,
-the per-workspace cap, favicons and the vertical strip layouts.
-
-Closing a tab with children or the last tab is refused by name until M2-08's
-subtree close exists, and `tab-move` moves among siblings by a whole-number
-offset rather than re-parenting.
+The tab tree (ADR-107, v1.1.36) completes M2-08's core and strip gestures: tabs
+and named, coloured groups share one id space and one tree; groups own no frame
+or view, so grouping and re-parenting never reload.  A collapse flag on any tab
+or group hides its descendants from `workspace-strip`, `workspace-visible-tabs`
+and `tab-next`/`tab-previous`; `tab-switch` still lists every tab with its group
+path and reveals collapsed ancestors on activation.  `tab-close` closes a node
+and every descendant and pushes a snapshot (nodes, groups, names, colours,
+pins, collapse state, active tab, outer parent and next sibling) onto a
+twenty-deep reopen stack; `tab-reopen` rebuilds fresh views and loads lazily:
+only the active tab creates views and navigates, and other tabs resume on
+activation.  An empty group ancestor is pruned when its last child leaves; a
+close that empties ancestor groups includes them in the snapshot so reopen
+restores them, and a remembered next sibling is kept only when it is still a
+child of the restored parent.  `tab-close-subtree-confirm` asks before a
+branch close, `tab-group`/`tab-group-rename`/`tab-rename` edit the tree's names,
+and `tab-reparent` is the keyboard equal of dragging a row.  The session datum
+is version 2 (version 1 datums still restore); the wire's `tab.strip` rows carry
+group and collapse facts and `tab.click` accepts `collapse` and `move` with a
+target and placement.  Still not built: detach, the per-workspace cap, favicons
+and the vertical strip layouts.
 
 Rules:
 

@@ -1,3 +1,7 @@
-{"event":"tab.strip","revision":4,"tabs":[{"id":1,"title":"Example Domain","active":true,"pinned":false,"depth":0,"lifecycle":"live"},{"id":2,"title":"Second tab","active":false,"pinned":false,"depth":1,"lifecycle":"unloaded"}]}
+{"event":"tab.strip","revision":4,"tabs":[{"id":1,"title":"Example Domain","active":true,"pinned":false,"depth":0,"lifecycle":"live","kind":"tab","collapsed":false,"has-children":false,"color":"","group-id":null,"group-name":"","group-color":""},{"id":3,"title":"Work","active":true,"pinned":false,"depth":0,"lifecycle":"live","kind":"group","collapsed":true,"has-children":true,"color":"blue","group-id":3,"group-name":"Work","group-color":"blue"},{"id":2,"title":"Second tab","active":false,"pinned":false,"depth":0,"lifecycle":"unloaded","kind":"tab","collapsed":false,"has-children":false,"color":"","group-id":null,"group-name":"","group-color":""}]}
 {"event":"tab.click","tab":2,"action":"activate"}
 {"event":"tab.click","tab":1,"action":"close"}
+{"event":"tab.click","tab":3,"action":"collapse"}
+{"event":"tab.click","tab":2,"action":"move","target":3,"placement":"into"}
+{"event":"tab.click","tab":2,"action":"move","target":1,"placement":"after"}
+{"event":"tab.click","tab":3,"action":"close"}

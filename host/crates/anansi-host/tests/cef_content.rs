@@ -15,6 +15,8 @@
 //! exits successfully; `maak conformance-chromium` runs it only when a
 //! distribution is named.
 
+use std::io::{Read, Write};
+use std::net::TcpListener;
 use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -130,6 +132,7 @@ fn check(engine: &mut ChromiumEngine) -> Result<(), String> {
         ));
     }
     check_injected_content(engine, view)?;
+    check_scoped_content(engine, view)?;
     check_reader(engine, view)?;
     check_context_target(engine, view)?;
     engine
@@ -263,6 +266,99 @@ fn check_injected_content(engine: &mut ChromiumEngine, view: ViewId) -> Result<(
         .map_err(|error| format!("the page did not answer after cleanup: {error}"))?;
     if left != "0" {
         return Err(format!("the cleanup left {left} sheets behind"));
+    }
+    Ok(())
+}
+
+/// A page served from a local listener so the host guard sees `localhost`.
+fn scoped_content_page() -> Result<String, String> {
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .map_err(|error| format!("binding the scoped page failed: {error}"))?;
+    let port = listener
+        .local_addr()
+        .map_err(|error| format!("reading the scoped page's port failed: {error}"))?
+        .port();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut request = [0u8; 1024];
+            let _ = stream.read(&mut request);
+            let body = "<!doctype html><title>scoped</title><p id='included'>included</p><p id='excluded'>excluded</p><p id='other'>other</p><p id='generic'>generic</p>";
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(response.as_bytes());
+        }
+    });
+    Ok(format!("http://localhost:{port}/"))
+}
+
+/// A scoped sheet hides on its included host, stays absent on an excluded or
+/// unrelated host, and a generic sheet needs no host guard.
+fn check_scoped_content(engine: &mut ChromiumEngine, view: ViewId) -> Result<(), String> {
+    let page = scoped_content_page()?;
+    let mut bundle: Value =
+        serde_json::from_str(include_str!("../../../../protocol/fixtures/policy.json"))
+            .map_err(|error| format!("the policy fixture is not JSON: {error}"))?;
+    bundle["content"] = json!([
+        {
+            "kind": "css",
+            "mode": "adblock",
+            "text": "#included { display: none !important; }",
+            "sites": ["LocalHost"]
+        },
+        {
+            "kind": "css",
+            "mode": "adblock",
+            "text": "#excluded { display: none !important; }",
+            "sites": ["localhost"],
+            "exclude-sites": ["localhost"]
+        },
+        {
+            "kind": "css",
+            "mode": "adblock",
+            "text": "#other { display: none !important; }",
+            "sites": ["example.com"]
+        },
+        {
+            "kind": "css",
+            "mode": "adblock",
+            "text": "#generic { display: none !important; }"
+        }
+    ]);
+    let bundle = Bundle::decode(&bundle.to_string())
+        .map_err(|error| format!("the scoped content bundle does not decode: {error}"))?;
+    let rules = bundle.content();
+    load_page(engine, view, &page)?;
+    let cases = [
+        (0, "included", "ok", "none"),
+        (1, "excluded", "skipped", "block"),
+        (2, "other", "skipped", "block"),
+        (3, "generic", "ok", "none"),
+    ];
+    for (index, element, expected_answer, expected_display) in cases {
+        let text = rules
+            .get(index)
+            .and_then(|rule| rule.text())
+            .ok_or_else(|| format!("the scoped bundle lost rule {index}"))?;
+        let answered = engine
+            .evaluate(view, &content_script(&rules[index], index, text))
+            .map_err(|error| format!("the scoped sheet {index} did not run: {error}"))?;
+        if answered != expected_answer {
+            return Err(format!(
+                "scoped sheet {index} answered {answered:?}, not {expected_answer:?}"
+            ));
+        }
+        let script = format!("getComputedStyle(document.getElementById('{element}')).display");
+        let display = engine
+            .evaluate(view, &script)
+            .map_err(|error| format!("the page did not answer for #{element}: {error}"))?;
+        if display != expected_display {
+            return Err(format!(
+                "scoped sheet {index} left #{element} {display:?}, not {expected_display:?}"
+            ));
+        }
     }
     Ok(())
 }

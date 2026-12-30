@@ -294,8 +294,11 @@ window, and a `WebKitWebView` in the chrome window's own page area when there is
 one (ADR-080); per-view sessions; and a capability- matrix audit of its own —
 devtools, permissions, document-start preloads, print (BMP and headless PDF) and
 the page's accessibility tree (read from the session's AT-SPI bus, ADR-067) are
-`yes`; navigation and request rules are `negotiated`, the latter because only
-block is applied and it must name the host (ADR-068).
+`yes`; navigation and request rules are `negotiated`, the latter because
+WebKit's content blocker applies block and allow rules with path, page-domain,
+party and resource-type triggers, while upgrade, redirect, headers and rules
+combining included and excluded page domains are refused by name (ADR-068,
+ADR-103).
 
 Both engines are driven by the same conformance suite and the same host and core
 without a core branch.

@@ -163,15 +163,16 @@ searching, so the answer could only ever be the host's guess.
 
 # valid-tabs.jsonl
 
-The tab strip and its clicks: one `tab.strip` snapshot with two tabs (one active
-and live, one nested and unloaded), then the two `tab.click` lines a mouse
-produces -- a primary click that activates the second tab, and a middle click
-that closes the first.
+The tab tree and its gestures: one `tab.strip` snapshot with a tab, a collapsed
+group and another tab carrying the group facts, then the `tab.click` lines a
+mouse or drag produces -- activate, collapse, move into a group, move after a
+root, and close.
 
-The click carries the core's tab id and the action (`activate` or `close`),
-which is what the host sends when the window hit-tests the strip's labels; the
-core owns tab order and which tab is active, so the click is a request it
-applies through the same switch and close paths `tab-next` and `tab-close` use.
+A click names the core's tab or group id and an action (`activate`, `close`,
+`collapse` or `move`); a move also names its `target` (or null for the top-level
+end) and `placement` (`before`, `after` or `into`).  The core owns the tree and
+which tab is active, so the gesture is a request it applies through the same
+rules the keyboard commands use.
 
 Both events are reliable, so unlike the view reports they may not be coalesced.
 

@@ -41,8 +41,8 @@ use serde::{Deserialize, Serialize};
 
 use anansi_view::{
     DownloadStatus, DownloadUpdate, EngineCapability, EngineError, FindRequest, LoadState,
-    ProxyConfig, Rect, RequestAction, RequestRule, Scale, Size, StorageReport, TabDisposition,
-    ViewEvent, ViewId,
+    ProxyConfig, Rect, RequestAction, RequestParty, RequestResource, RequestRule, Scale, Size,
+    StorageReport, TabDisposition, ViewEvent, ViewId,
 };
 
 use crate::page_input::{PageEvent, PageInput};
@@ -77,7 +77,7 @@ pub const CURSOR_PREFIX: &str = "engine-cursor ";
 /// A request carries it so a window and a host built from different commits refuse by
 /// name instead of half-working: the engine-control wire is younger than the state
 /// pipe and its calls are the ones a mismatch would get most badly wrong.
-pub const ENGINE_WIRE_VERSION: u32 = 1;
+pub const ENGINE_WIRE_VERSION: u32 = 2;
 
 /// One call the host makes into the engine, with the id its answer carries.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -124,7 +124,7 @@ impl From<WireRect> for Rect {
 /// One request rule as the wire spells it.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct WireRule {
-    /// The action's name: `block`, `upgrade`, `redirect` or `headers`.
+    /// The action's name: `block`, `allow`, `upgrade`, `redirect` or `headers`.
     pub action: String,
     /// The host pattern the rule matches.
     pub pattern: String,
@@ -134,6 +134,21 @@ pub struct WireRule {
     /// A headers rule's name/value pairs, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub headers: Vec<(String, String)>,
+    /// A literal path-and-query prefix, when the rule has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// The page domains the rule includes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub domains: Vec<String>,
+    /// The page domains the rule excludes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exclude_domains: Vec<String>,
+    /// The party matcher's name, when the rule has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub party: Option<String>,
+    /// The resource types the rule matches, by name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub types: Vec<String>,
 }
 
 impl From<&RequestRule> for WireRule {
@@ -143,6 +158,15 @@ impl From<&RequestRule> for WireRule {
             pattern: rule.pattern().to_owned(),
             to: rule.to().map(str::to_owned),
             headers: rule.headers().to_vec(),
+            path: rule.path().map(str::to_owned),
+            domains: rule.domains().to_vec(),
+            exclude_domains: rule.exclude_domains().to_vec(),
+            party: rule.party().map(|party| party.name().to_owned()),
+            types: rule
+                .types()
+                .iter()
+                .map(|kind| kind.name().to_owned())
+                .collect(),
         }
     }
 }
@@ -152,30 +176,59 @@ impl WireRule {
     ///
     /// # Errors
     ///
-    /// A rule whose action is not one of the four, or a redirect with no address.
+    /// A rule whose action is not one of the five, whose party or resource type
+    /// is not a known name, or a redirect with no address.
     pub fn to_rule(&self) -> Result<RequestRule, String> {
         let action = match self.action.as_str() {
             "block" => RequestAction::Block,
+            "allow" => RequestAction::Allow,
             "upgrade" => RequestAction::Upgrade,
             "redirect" => RequestAction::Redirect,
             "headers" => RequestAction::Headers,
             other => {
                 return Err(format!(
-                    "{other} is not a request action this wire knows (block, upgrade, redirect or headers)"
+                    "{other} is not a request action this wire knows \
+                     (block, allow, upgrade, redirect or headers)"
                 ));
             }
         };
-        if action == RequestAction::Headers {
-            return Ok(RequestRule::rewriting_headers(
-                self.pattern.clone(),
-                self.headers.clone(),
-            ));
+        let party = match &self.party {
+            None => None,
+            Some(name) => Some(RequestParty::from_name(name).ok_or_else(|| {
+                format!("{name} is not a request party; they are first-party and third-party")
+            })?),
+        };
+        let mut types = Vec::with_capacity(self.types.len());
+        for name in &self.types {
+            types.push(RequestResource::from_name(name).ok_or_else(|| {
+                format!(
+                    "{name} is not a request resource type this wire knows \
+                     (script, image, stylesheet, font, media, subdocument, \
+                     xmlhttprequest or ping)"
+                )
+            })?);
         }
-        Ok(RequestRule::new(
-            action,
-            self.pattern.clone(),
-            self.to.clone(),
-        ))
+        let mut rule = if action == RequestAction::Headers {
+            RequestRule::rewriting_headers(self.pattern.clone(), self.headers.clone())
+        } else {
+            RequestRule::new(action, self.pattern.clone(), self.to.clone())
+        };
+        if let Some(path) = &self.path {
+            rule = rule.with_path(path.clone());
+        }
+        if !self.domains.is_empty() {
+            rule = rule.with_domains(self.domains.clone());
+        }
+        if !self.exclude_domains.is_empty() {
+            rule = rule.with_exclude_domains(self.exclude_domains.clone());
+        }
+        if let Some(party) = party {
+            rule = rule.with_party(party);
+        }
+        if !types.is_empty() {
+            rule = rule.with_types(types);
+        }
+        Ok(rule)
     }
 }
 
@@ -1063,8 +1116,9 @@ mod tests {
 
     use anansi_view::{
         DownloadStatus, DownloadUpdate, EngineCapability, EngineError, LoadState, Modifiers, Point,
-        PointerButton, PointerEvent, ProxyConfig, Rect, RequestAction, RequestRule, Scale, Size,
-        StorageReport, TabDisposition, ViewEvent, ViewId,
+        PointerButton, PointerEvent, ProxyConfig, Rect, RequestAction, RequestParty,
+        RequestResource, RequestRule, Scale, Size, StorageReport, TabDisposition, ViewEvent,
+        ViewId,
     };
 
     use super::{
@@ -1143,6 +1197,11 @@ mod tests {
                     pattern: "ads.example".to_owned(),
                     to: None,
                     headers: Vec::new(),
+                    path: None,
+                    domains: Vec::new(),
+                    exclude_domains: Vec::new(),
+                    party: None,
+                    types: Vec::new(),
                 }],
             },
             EngineCall::SetProxy {
@@ -1206,7 +1265,10 @@ mod tests {
         })
         .expect("a request is serializable");
         assert!(line.contains("\"call\":\"navigate\""), "the line is {line}");
-        assert!(line.contains("\"version\":1"), "the line is {line}");
+        assert!(
+            line.contains(&format!("\"version\":{ENGINE_WIRE_VERSION}")),
+            "the line is {line}"
+        );
         assert!(line.contains("\"id\":3"), "the line is {line}");
     }
 
@@ -1332,12 +1394,63 @@ mod tests {
                 .expect("a redirect rule"),
             redirect
         );
+        let allow = RequestRule::new(RequestAction::Allow, "ads.example", None)
+            .with_path("/ads/")
+            .with_domains(["site.example".to_owned()])
+            .with_exclude_domains(["sub.site.example".to_owned()])
+            .with_party(RequestParty::ThirdParty)
+            .with_types([RequestResource::Script, RequestResource::XmlHttpRequest]);
+        let wire = WireRule::from(&allow);
+        assert_eq!(wire.action, "allow");
+        assert_eq!(wire.party.as_deref(), Some("third-party"));
+        assert_eq!(
+            wire.to_rule().expect("an allow rule with matchers"),
+            allow,
+            "every matcher survives the wire"
+        );
+        assert!(
+            WireRule {
+                action: "block".to_owned(),
+                pattern: "example.org".to_owned(),
+                to: None,
+                headers: Vec::new(),
+                path: None,
+                domains: Vec::new(),
+                exclude_domains: Vec::new(),
+                party: Some("second-party".to_owned()),
+                types: Vec::new(),
+            }
+            .to_rule()
+            .is_err(),
+            "an unknown party is refused by name"
+        );
+        assert!(
+            WireRule {
+                action: "block".to_owned(),
+                pattern: "example.org".to_owned(),
+                to: None,
+                headers: Vec::new(),
+                path: None,
+                domains: Vec::new(),
+                exclude_domains: Vec::new(),
+                party: None,
+                types: vec!["object".to_owned()],
+            }
+            .to_rule()
+            .is_err(),
+            "an unknown resource type is refused by name"
+        );
         assert!(
             WireRule {
                 action: "teleport".to_owned(),
                 pattern: "example.org".to_owned(),
                 to: None,
                 headers: Vec::new(),
+                path: None,
+                domains: Vec::new(),
+                exclude_domains: Vec::new(),
+                party: None,
+                types: Vec::new(),
             }
             .to_rule()
             .is_err(),

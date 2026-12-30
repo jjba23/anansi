@@ -48,46 +48,69 @@ matchers: the list format and the mode do not have to change.
 ## Decision
 
 **The core compiles standard community filter lists into the existing
-engine-neutral policy bundle: host-pattern `block` intercept rules and at most
-one generic CSS content rule for element hiding.**
+engine-neutral policy bundle: `block` and `allow` intercept rules with path,
+page-domain, party and resource-type matchers, and generic or site-scoped CSS
+content rules for element hiding.**  Issue #57 extends the original slice,
+which emitted host-only blocks and one generic sheet and resolved all
+exceptions at compile time (ADR-068, amended for the same work).
 
 - **Input formats.**  `(anansi adblock)` reads Adblock Plus/EasyList text (`!`
-  and `[Adblock Plus ...]` comments ignored, `||host^` block rules, `@@||host^`
-  exceptions, `##selector` generic element-hiding rules), hosts-file lines
-  (`0.0.0.0`, `127.0.0.1`, `::1` and `::` addresses with one or more host tokens
-  and optional inline `#` comments) and bare hostnames per line.  Hosts are
-  lower-cased, validated as ASCII DNS labels and sorted; a trailing dot is
-  dropped; loopback names such as `localhost` are ignored.
-- **Output rules.**  Each effective block host becomes the bundle's existing
-  intercept rule shape, `(("action" . "block") ("pattern" . host))`.  Generic
-  selectors become one `css` content rule whose text is one
-  `selector { display: none !important; }` rule per selector; an empty selector
+  and `[Adblock Plus ...]` comments ignored, `||host^` block rules,
+  `||host/path` literal path-prefix rules, `@@` exceptions with the same host,
+  path and option syntax, `##selector` generic element-hiding rules,
+  `host##selector`, `~host##selector` and `host#@#selector` site-scoped rules
+  and hide exceptions),
+  hosts-file lines (`0.0.0.0`, `127.0.0.1`, `::1` and `::` addresses with one
+  or more host tokens and optional inline `#` comments) and bare hostnames per
+  line.  Hosts are lower-cased, validated as ASCII DNS labels and sorted; a
+  trailing dot is dropped; loopback names such as `localhost` are ignored.
+- **Output rules.**  A block becomes an intercept rule with action `block`
+  and pattern host, plus optional `path`, `domains`, `exclude-domains`,
+  `party` and `types` fields; an exception or an `adblock-allow` pattern becomes
+  an `allow` rule and wins over a matching block regardless of order.  Each
+  selector scope becomes a `css` content rule whose text is one
+  `selector { display: none !important; }` rule per selector, with optional
+  `sites` and `exclude-sites` vectors for host-scoped sheets; an empty selector
   set produces no content rule so a mode with nothing to hide adds no empty
-  sheet.  No host, protocol or Rust change is needed.
-- **An honest subset.**  The request contract matches by host, not path, resource
-  type or initiator, and the content contract applies a sheet page-wide, not to
-  one site.  The compiler does not widen or silently drop a rule it cannot apply
-  faithfully.  It counts each left-out rule under a fixed reason in
-  `adblock-skipped`: `option` (`$` options), `path` (a URL path), `pattern`
-  (another network pattern, wildcard or regular expression), `cosmetic-scoped`
-  (site-only element hiding), `cosmetic-exception` (`#@#`),
-  `cosmetic-extended` (`#?#`, `#$#`, `#%#`), `scriptlet` (`##+js(...)`) and
-  `invalid` (a malformed hosts entry or selector).  `adblock-prompt` shows every
-  nonzero count.  When the bundle grows a matcher for one of these dimensions,
-  the compiler emits that rule and its count falls.
-- **Exceptions resolve at compile time.**  The bundle has no allow action, so a
-  host-only block rule cannot carve a hole in a broader one.  Every host-level
-  exception (`@@||host^`) and every pattern in `adblock-allow` therefore wins
-  over any block host whose pattern overlaps it (equal, parent or subdomain),
-  and the compile fails open.  A block rule that names a subdomain of an already
-  blocked parent collapses into the parent.
+  sheet.  A block rule that names a subdomain of an already blocked host-only
+  parent collapses into the parent; a scoped block is dropped under a host-only
+  block on its host or an ancestor.
+- **Options and matchers.**  The compiler carries a literal URL path prefix,
+  `$domain=` includes or negated excludes, `$third-party`/`$3p`,
+  `$first-party`/`$1p`/`~third-party`, and the resource types `script`, `image`,
+  `stylesheet`, `font`, `media`, `subdocument`, `xmlhttprequest` and `ping`.
+  A mixed `$domain=` list whose exclusion falls inside an include is skipped
+  under `option` because the WebKit content-blocker format cannot combine
+  included and excluded top-document domains in one trigger; an exclusion
+  disjoint from every include is a no-op and is dropped.  Content hide and
+  exception domains are resolved into disjoint site scopes, and the host checks
+  the page hostname before applying a scoped sheet, script or preload.
+- **An honest subset.**  The compiler does not widen or silently drop a rule it
+  cannot apply faithfully.  It counts each left-out rule under a fixed reason in
+  `adblock-skipped`: `option` (another `$` option, a negated resource type or a
+  mixed include/exclude `$domain=` list), `path` (a path with a wildcard or
+  separator), `pattern` (another network pattern, wildcard or regular
+  expression), `cosmetic-extended` (`#?#`, `#$#`, `#%#`) and `scriptlet`
+  (`##+js(...)`), plus `invalid` (a malformed hosts entry, selector or domain
+  list).  `adblock-prompt` shows every nonzero count.
+- **Engine application.**  The policy bundle is version 3 and the engine-control
+  wire version 2.  The Chromium resource handler applies all five actions and
+  every matcher; an `allow` rule wins over any matching block regardless of
+  order, otherwise the first match decides.  The WebKit adapter applies `block`
+  and `allow` through a content filter, with host and path in `url-filter`,
+  page domains in `if-domain` or `unless-domain`, party in `load-type` and
+  types in `resource-type`; an `allow` rule is emitted after every block as
+  `ignore-previous-rules`.  WebKit refuses upgrade, redirect, headers and a
+  rule mixing included and excluded page domains by name; the compiler never
+  emits the mixed form.
 - **Mode, keys and rows.**  A new shipped mode `adblock` (the eighth mode,
   priority 20, events `view.load-changed`, capabilities `network` and
   `filesystem`) reads the `adblock-lists` row (file paths, default `()`) and the
   `adblock-allow` row (allowed host patterns, default `()`).  `adblock-toggle`
   on `C-c A` turns it on or off for the focused buffer and `adblock-prompt` on
-  `C-c L` shows the list files, compiled host and selector counts, skip counts
-  and any unreadable file.  `(anansi api)` exports the compiler's vocabulary:
+  `C-c L` shows the list files, compiled block, allow and selector counts, skip
+  counts and any unreadable file.  `(anansi api)` exports the compiler's
+  vocabulary:
   `adblock-compile`, `adblock-compilation?`, `adblock-block-hosts`,
   `adblock-allow-hosts`, `adblock-hide-selectors`, `adblock-skipped`,
   `adblock-intercept-rules` and `adblock-content-rules`, so a mode can compile a
@@ -104,23 +127,33 @@ one generic CSS content rule for element hiding.**
 
 - Ad blocking needs no extension API, no engine-specific parser and no new host
   table: every engine that implements the policy contract gets the same
-  blocking and element hiding, and a new list needs only a config row edit.
-- The filter list remains the durable input.  Future bundle growth (path or
-  option matching, site-scoped content rules, allow actions) can widen the
-  compiled subset without changing the list format or the mode; today the skip
-  report makes the gap visible instead of pretending the missing rules ran.
-- The limits are real and visible: rules with options, paths, site scopes,
-  extended selectors and scriptlets are not applied; the CSS sheet hides
-  selectors only after a document finishes (ADR-059); and a huge list produces
-  block rules proportional to its host entries, so list size is bounded by the
-  bundle and the engine's own request-rule limits rather than by a hidden
+  blocking, allow carving and element hiding, and a new list needs only a config
+  row edit.
+- The filter list remains the durable input.  The bundle now carries path,
+  option and site-scope matchers and an allow action, so the earlier
+  compile-time subtraction is replaced by allow rules and narrower content
+  scopes; the skip report still makes each remaining gap visible instead of
+  pretending missing rules ran.
+- The limits are real and visible: rules with unsupported options, wildcard or
+  regex paths, extended selectors and scriptlets are not applied; the CSS sheet
+  hides selectors only after a document finishes (ADR-059); and a huge list
+  produces block rules proportional to its entries, so list size is bounded by
+  the bundle and the engine's own request-rule limits rather than by a hidden
   truncation.  A list large enough to push the bundle past the host protocol's
   line bound is refused by that existing path, not silently truncated.
+- WebKit applies the supported matchers through content-filter triggers and
+  refuses the unsupported combinations by name; a future WebKit that applies
+  `make-https` or `modify-headers` changes only that adapter and its probe.
 - A mode that reads files declares `filesystem` and is prompted for it like
   every capability; the compiler itself opens no file, starts no process and
   runs no list content.
-- Tests: `core/tests/veritas/unit/adblock.scm` proves the compile, exception
-  resolution, subdomain collapse, selector sheet, skip counts and rule shapes;
-  `core/tests/veritas/unit/modes.scm` proves the mode's compile, allow row,
+- Tests: `core/tests/veritas/unit/adblock.scm` proves the compile, allow rule
+  generation, path and option matchers, nested site scopes, skip counts and rule
+  shapes; `core/tests/veritas/unit/modes.scm`, `mode.scm`, `policy.scm` and
+  `modes.scm` prove validation, serialization and the mode's compile, allow row,
   unreadable file and empty config paths; `core/tests/veritas/unit/config.scm`
-  proves the two rows are string-lists a mode reads.
+  proves the two rows are string-lists a mode reads.  On the host side,
+  `anansi-host` policy and browser tests, `chrome` wire tests, the CEF M6-01
+  checks, the real-page `cef_content` check and the WebKit probe cover allow
+  rules, matchers, scoped content hiding or skipping by page hostname, and the
+  named refusals.

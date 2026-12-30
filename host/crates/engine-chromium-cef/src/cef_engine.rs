@@ -27,9 +27,9 @@ use serde_json::{Map as JsonMap, Value as Json, json};
 use anansi_view::{
     Cursor, DownloadStatus, DownloadUpdate, Engine, EngineCapabilities, EngineError, FindRequest,
     Frame, FrameSerial, ImeEvent, KeyEvent as ViewKeyEvent, KeyState, LoadState, Modifiers,
-    PointerAction, PointerButton, PointerEvent, ProxyConfig, Rect, RequestAction, RequestRule,
-    Scale, ScrollEvent, Size, StorageReport, TabDisposition, ViewEvent, ViewId, WheelEvent,
-    download_directory, safe_file_name, unique_download_path,
+    PointerAction, PointerButton, PointerEvent, ProxyConfig, Rect, RequestAction, RequestResource,
+    RequestRule, Scale, ScrollEvent, Size, StorageReport, TabDisposition, ViewEvent, ViewId,
+    WheelEvent, download_directory, safe_file_name, unique_download_path,
 };
 
 use crate::Bitmap;
@@ -535,12 +535,69 @@ fn request_rules() -> &'static std::sync::RwLock<Vec<RequestRule>> {
     REQUEST_RULES.get_or_init(|| std::sync::RwLock::new(Vec::new()))
 }
 
-/// The first request rule that matches `url`, if any.
-fn matching_request_rule(url: &str) -> Option<RequestRule> {
+/// The request rule that applies to one request in its page and resource
+/// context.  An allow rule wins over every matching rule regardless of order;
+/// otherwise the first matching rule wins.
+fn matching_request_rule(
+    url: &str,
+    page_url: Option<&str>,
+    resource: Option<RequestResource>,
+) -> Option<RequestRule> {
     let rules = request_rules()
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    rules.iter().find(|rule| rule.matches_url(url)).cloned()
+    let mut first = None;
+    for rule in rules.iter() {
+        if rule.matches_request(url, page_url, resource) {
+            if rule.action() == RequestAction::Allow {
+                return Some(rule.clone());
+            }
+            if first.is_none() {
+                first = Some(rule.clone());
+            }
+        }
+    }
+    first
+}
+
+/// The contract's resource kind for a CEF request, or `None` for a kind no
+/// matcher names.
+fn request_resource(request: &Request) -> Option<RequestResource> {
+    let kind = request.resource_type();
+    if kind == ResourceType::STYLESHEET {
+        Some(RequestResource::Stylesheet)
+    } else if kind == ResourceType::SCRIPT {
+        Some(RequestResource::Script)
+    } else if kind == ResourceType::IMAGE {
+        Some(RequestResource::Image)
+    } else if kind == ResourceType::FONT_RESOURCE {
+        Some(RequestResource::Font)
+    } else if kind == ResourceType::MEDIA {
+        Some(RequestResource::Media)
+    } else if kind == ResourceType::SUB_FRAME || kind == ResourceType::NAVIGATION_PRELOAD_SUB_FRAME
+    {
+        Some(RequestResource::Subdocument)
+    } else if kind == ResourceType::XHR {
+        Some(RequestResource::XmlHttpRequest)
+    } else if kind == ResourceType::PING {
+        Some(RequestResource::Ping)
+    } else {
+        None
+    }
+}
+
+/// The URL of the main frame a request belongs to, when CEF knows it.
+fn page_url_of(browser: Option<&mut Browser>, frame: Option<&mut cef::Frame>) -> Option<String> {
+    if let Some(browser) = browser
+        && let Some(main) = browser.main_frame()
+    {
+        let url = CefString::from(&main.url()).to_string();
+        if !url.is_empty() {
+            return Some(url);
+        }
+    }
+    let url = CefString::from(&frame?.url()).to_string();
+    (!url.is_empty()).then_some(url)
 }
 
 fn state() -> Rc<RefCell<State>> {
@@ -1500,13 +1557,14 @@ wrap_resource_request_handler! {
     struct NavigatorResource {}
 
     impl ResourceRequestHandler {
-        /// Apply the first matching rule: cancel a blocked request, rewrite an
+        /// Apply the matching rule in the request's page and resource context:
+        /// an allow rule wins, otherwise cancel a blocked request, rewrite an
         /// upgrade to `https`, send a redirect to the address it names, or set
         /// the headers a headers rule names.
         fn on_before_resource_load(
             &self,
-            _browser: Option<&mut Browser>,
-            _frame: Option<&mut cef::Frame>,
+            browser: Option<&mut Browser>,
+            frame: Option<&mut cef::Frame>,
             request: Option<&mut Request>,
             _callback: Option<&mut Callback>,
         ) -> ReturnValue {
@@ -1514,11 +1572,16 @@ wrap_resource_request_handler! {
                 return ReturnValue::CONTINUE;
             };
             let url = CefString::from(&request.url()).to_string();
-            let Some(rule) = matching_request_rule(&url) else {
+            let page_url = page_url_of(browser, frame);
+            let resource = request_resource(request);
+            let Some(rule) =
+                matching_request_rule(&url, page_url.as_deref(), resource)
+            else {
                 return ReturnValue::CONTINUE;
             };
             match rule.action() {
                 RequestAction::Block => ReturnValue::CANCEL,
+                RequestAction::Allow => ReturnValue::CONTINUE,
                 RequestAction::Upgrade => {
                     if let Some(rest) = url.strip_prefix("http://") {
                         let upgraded = format!("https://{rest}");

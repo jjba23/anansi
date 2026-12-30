@@ -375,14 +375,26 @@ pub enum TabLifecycle {
     Crashed,
 }
 
+/// What a tab-strip row draws: a tab or a group header.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TabKind {
+    /// An ordinary tab.
+    #[default]
+    Tab,
+    /// A named group that owns no view and draws as a header.
+    Group,
+}
+
 /// One row of the horizontal tab strip, as the core stated it.
 ///
 /// The host draws this and never decides any of it: the id is the core's, the
 /// title is what the row says (a fallback URL before a page has named itself),
-/// `active` is which tab the core made current, `pinned` is the core's pin, and
-/// `depth` is how far the row is nested under a parent (0 for a root).  It is a
-/// value and not a widget so a test can compare strips and a window backend can
-/// draw one without knowing the tab model.
+/// `active` is which tab the core made current, `pinned` is the core's pin,
+/// `depth` is how far the row is nested under a parent (0 for a root), and the
+/// group and collapse fields say how the tree row is drawn.  It is a value and
+/// not a widget so a test can compare strips and a window backend can draw one
+/// without knowing the tab model.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TabRow {
     id: u64,
@@ -395,6 +407,27 @@ pub struct TabRow {
     /// a stated lifecycle most honestly is.
     #[serde(default)]
     lifecycle: TabLifecycle,
+    /// Optional on the wire; an absent kind is an ordinary tab.
+    #[serde(default)]
+    kind: TabKind,
+    /// Whether the row's descendants are hidden from the strip.
+    #[serde(default)]
+    collapsed: bool,
+    /// Whether the row has at least one child node.
+    #[serde(default, rename = "has-children")]
+    has_children: bool,
+    /// The group colour name, or the empty string outside a group.
+    #[serde(default)]
+    color: String,
+    /// The enclosing group's id (the row's own on a group row).
+    #[serde(default, rename = "group-id")]
+    group_id: Option<u64>,
+    /// The enclosing group's name.
+    #[serde(default, rename = "group-name")]
+    group_name: String,
+    /// The enclosing group's colour.
+    #[serde(default, rename = "group-color")]
+    group_color: String,
 }
 
 impl TabRow {
@@ -421,7 +454,61 @@ impl TabRow {
             pinned,
             depth,
             lifecycle,
+            kind: TabKind::Tab,
+            collapsed: false,
+            has_children: false,
+            color: String::new(),
+            group_id: None,
+            group_name: String::new(),
+            group_color: String::new(),
         }
+    }
+
+    /// A group-header row.
+    #[must_use]
+    pub fn group(
+        id: u64,
+        title: impl Into<String>,
+        depth: u32,
+        collapsed: bool,
+        has_children: bool,
+        color: impl Into<String>,
+    ) -> Self {
+        let title = title.into();
+        let color = color.into();
+        Self {
+            kind: TabKind::Group,
+            collapsed,
+            has_children,
+            color: color.clone(),
+            group_id: Some(id),
+            group_name: title.clone(),
+            group_color: color,
+            ..Self::new(id, title, false, false, depth)
+        }
+    }
+
+    /// This row with its collapse facts stated.
+    #[must_use]
+    pub fn with_collapse(mut self, collapsed: bool, has_children: bool) -> Self {
+        self.collapsed = collapsed;
+        self.has_children = has_children;
+        self
+    }
+
+    /// This row inside group `id` called `name` with colour `color`.
+    #[must_use]
+    pub fn with_group(
+        mut self,
+        id: u64,
+        name: impl Into<String>,
+        color: impl Into<String>,
+    ) -> Self {
+        self.group_id = Some(id);
+        self.group_name = name.into();
+        self.group_color = color.into();
+        self.color = self.group_color.clone();
+        self
     }
 
     /// The core's tab id.
@@ -458,6 +545,48 @@ impl TabRow {
     #[must_use]
     pub const fn lifecycle(&self) -> TabLifecycle {
         self.lifecycle
+    }
+
+    /// Whether this row draws a tab or a group header.
+    #[must_use]
+    pub const fn kind(&self) -> TabKind {
+        self.kind
+    }
+
+    /// Whether the core has collapsed this row's descendants.
+    #[must_use]
+    pub const fn collapsed(&self) -> bool {
+        self.collapsed
+    }
+
+    /// Whether this row has at least one child node.
+    #[must_use]
+    pub const fn has_children(&self) -> bool {
+        self.has_children
+    }
+
+    /// The group colour name for this row, or the empty string.
+    #[must_use]
+    pub fn color(&self) -> &str {
+        &self.color
+    }
+
+    /// The enclosing group's id, when this row is in one.
+    #[must_use]
+    pub const fn group_id(&self) -> Option<u64> {
+        self.group_id
+    }
+
+    /// The enclosing group's name, or the empty string.
+    #[must_use]
+    pub fn group_name(&self) -> &str {
+        &self.group_name
+    }
+
+    /// The enclosing group's colour, or the empty string.
+    #[must_use]
+    pub fn group_color(&self) -> &str {
+        &self.group_color
     }
 }
 

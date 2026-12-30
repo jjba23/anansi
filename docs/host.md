@@ -225,10 +225,13 @@ executes policy) the policy bundle -- is [the port contract](port-contract.md).
   retry after a refused activation is safe.
 
   The core publishes the whole horizontal strip with `tab.strip` (revision, and
-  a row per tab with id, title, active, pinned, depth and lifecycle) only when a
-  rendered row changes; the engine may ask for a tab with a
-  `view.new-tab-request` event (`target`_blank=, popups), and the core decides
-  where it lands (`open-new-tab-policy`).
+  a row per tab or group with id, title, active, pinned, depth, lifecycle, kind,
+  collapsed, has-children, colour and group facts) only when a rendered row
+  changes; the engine may ask for a tab with a `view.new-tab-request` event
+  (`target`_blank=, popups), and the core decides where it lands
+  (`open-new-tab-policy`).  Group rows draw a header; a collapsed row's
+  descendants are absent from the snapshot, and the core uses the strip's
+  existing surfaces rather than a second tree protocol.
 
   A secondary click is the host's: it consumes the press and release, so
   Chromium's own menu never opens, and sends `view.context-menu` with the
@@ -251,10 +254,14 @@ executes policy) the policy bundle -- is [the port contract](port-contract.md).
   `tab-unload` and the idle policy both send `view.suspend`; activation sends
   `view.resume` for the handles the tab kept.
 
-  A click on a tab is the host's: the window's tab labels hit-test it and the
-  host sends `tab.click` with the core's tab id and `activate` (a primary click)
-  or `close` (a middle click), so the mouse uses the tab switch and close paths
-  the keyboard commands do.  The strip's `+` button hits its own `new-tab` line:
+  A gesture on a tab-strip row is the host's: the window's rows hit-test it and
+  the host sends `tab.click` with the core's node id and `activate` (a primary
+  click), `close` (a middle click or close mark), `collapse` (a click on the
+  collapse triangle) or `move` (a drag with `target` and `placement` `before`,
+  `after` or `into`), so the mouse uses the tree rules the keyboard commands do.
+  A null target on a move is the top-level end of the root run; the host checks
+  that the row and any named target are still in the strip it last drew.  The
+  strip's `+` button hits its own `new-tab` line:
   the window sends that line, `WindowInput::NewTab` makes the host send the
   existing `command` event with `command` `new-tab` and `sequence`
   `new-tab-button`, and the core runs its zero-argument `new-tab` toward the
@@ -283,10 +290,12 @@ host -> core   {"id":44,"ok":true,"value":{"job":"j2","pid":8814}}
 host -> core   {"event":"view.new-tab-request","view":"v7","url":"https://example.org/x","disposition":"foreground"}
 host -> core   {"event":"view.context-menu","view":"v7","x":320,"y":180,"link":"https://example.org/a-link","selection":"selected words"}
 host -> core   {"event":"tab.click","tab":2,"action":"activate"}
+host -> core   {"event":"tab.click","tab":2,"action":"collapse"}
+host -> core   {"event":"tab.click","tab":2,"action":"move","target":3,"placement":"into"}
 core -> host   {"event":"view.suspend","view":"v3"}
 core -> host   {"event":"view.show","view":"v9","rect":[0,48,1280,672]}
 core -> host   {"event":"view.focus","view":"v9","focused":true}
-core -> host   {"event":"tab.strip","revision":7,"tabs":[{"id":1,"title":"A","active":false,"pinned":true,"depth":0,"lifecycle":"live"},{"id":2,"title":"B","active":true,"pinned":false,"depth":1,"lifecycle":"live"}]}
+core -> host   {"event":"tab.strip","revision":7,"tabs":[{"id":1,"title":"A","active":false,"pinned":true,"depth":0,"lifecycle":"live","kind":"tab","collapsed":false,"has-children":false,"color":"","group-id":null,"group-name":"","group-color":""},{"id":3,"title":"Work","active":false,"pinned":false,"depth":1,"lifecycle":"live","kind":"group","collapsed":true,"has-children":true,"color":"blue","group-id":3,"group-name":"Work","group-color":"blue"},{"id":2,"title":"B","active":true,"pinned":false,"depth":1,"lifecycle":"live","kind":"tab","collapsed":false,"has-children":false,"color":"blue","group-id":3,"group-name":"Work","group-color":"blue"}]}
 host -> core   {"event":"download.progress","download":"d1","name":"report.pdf","path":"/home/joe/Downloads/report.pdf","url":"https://example.org/report.pdf","received":51380224,"total":104857600}
 host -> core   {"event":"download.finished","download":"d1","status":"completed","path":"/home/joe/Downloads/report.pdf"}
 core -> host   {"id":47,"method":"download.cancel","params":{"download":"d2"}}
@@ -611,11 +620,16 @@ core's handshake and whenever a config reload, mode change or focus move changes
 its request or content rules.
 
 The host installs the request rules and gives them to every open, new and
-resumed view before its first navigation.
+resumed view before its first navigation.  Request rules can match a literal
+path prefix, page hosts, first or third party and eight resource types; an
+`allow` rule wins over any matching `block` rule regardless of order.
 
 It applies the content rules after a document finishes: a sheet becomes a
 constructable stylesheet in `document.adoptedStyleSheets`, a script is
-evaluated, and a new bundle removes the old sheets first.
+evaluated, and a new bundle removes the old sheets first.  A rule with `sites`
+or `exclude-sites` is guarded by the page's hostname before its sheet, script or
+document-start preload runs, with an exclusion winning over an inclusion; a
+generic rule has no guard.
 
 An adopted sheet is used because a strict `style-src` policy blocks an inserted
 `style` element and would silently disable every mode.

@@ -52,6 +52,7 @@ use std::collections::BTreeSet;
 
 use anansi_chrome::{Faces, Theme};
 use anansi_input::Snapshot;
+use anansi_view::{RequestParty, RequestResource};
 use serde_json::{Map, Value};
 
 /// The bundle version this host speaks.
@@ -59,7 +60,7 @@ use serde_json::{Map, Value};
 /// It is the core's `policy-version` (`(anansi policy)`); a test compares the two
 /// by decoding the golden fixture, so a bump on one side without the other fails
 /// the gate rather than at a user's first key.
-pub const POLICY_VERSION: u64 = 2;
+pub const POLICY_VERSION: u64 = 3;
 
 /// The eight sections, in the order the spec lists them.
 ///
@@ -79,18 +80,25 @@ pub const SECTIONS: [&str; 8] = [
 
 /// One intercept rule: what the engine does with a request, as data.
 ///
-/// The four actions are the ones the core's `make-mode` accepts (M3-08, M6-01b):
-/// `block` refuses the request, `upgrade` rewrites its scheme to `https`,
-/// `redirect` sends it to another address (`to`), and `headers` sets the pairs in
-/// `headers`, replacing any header of the same name.  `pattern` is the host match
-/// the engine applies; `mode` is the mode that asked, which is what makes a dump
-/// answer "who wanted this blocked?".
+/// The five actions are the ones the core's `make-mode` accepts (M3-08, M6-01b):
+/// `block` refuses the request, `allow` is an exception that wins over matching
+/// blocks, `upgrade` rewrites its scheme to `https`, `redirect` sends it to
+/// another address (`to`), and `headers` sets the pairs in `headers`, replacing
+/// any header of the same name.  `pattern` is the host match the engine applies;
+/// the optional `path`, `domains`, `exclude_domains`, `party` and `types` narrow
+/// it; `mode` is the mode that asked, which is what makes a dump answer "who
+/// wanted this blocked?".
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InterceptRule {
     action: Action,
     pattern: String,
     to: Option<String>,
     headers: Vec<(String, String)>,
+    path: Option<String>,
+    domains: Vec<String>,
+    exclude_domains: Vec<String>,
+    party: Option<RequestParty>,
+    types: Vec<RequestResource>,
     mode: String,
 }
 
@@ -99,6 +107,8 @@ pub struct InterceptRule {
 pub enum Action {
     /// Refuse the request.
     Block,
+    /// Allow a request a block rule would otherwise match.
+    Allow,
     /// Rewrite the request's scheme to `https`.
     Upgrade,
     /// Send the request to the address the rule names.
@@ -113,6 +123,7 @@ impl Action {
     pub fn from_name(name: &str) -> Option<Self> {
         match name {
             "block" => Some(Self::Block),
+            "allow" => Some(Self::Allow),
             "upgrade" => Some(Self::Upgrade),
             "redirect" => Some(Self::Redirect),
             "headers" => Some(Self::Headers),
@@ -125,6 +136,7 @@ impl Action {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Block => "block",
+            Self::Allow => "allow",
             Self::Upgrade => "upgrade",
             Self::Redirect => "redirect",
             Self::Headers => "headers",
@@ -157,6 +169,36 @@ impl InterceptRule {
         &self.headers
     }
 
+    /// The literal path-and-query prefix, when the rule has one.
+    #[must_use]
+    pub fn path(&self) -> Option<&str> {
+        self.path.as_deref()
+    }
+
+    /// The page domains the rule includes, empty when it includes every page.
+    #[must_use]
+    pub fn domains(&self) -> &[String] {
+        &self.domains
+    }
+
+    /// The page domains the rule excludes.
+    #[must_use]
+    pub fn exclude_domains(&self) -> &[String] {
+        &self.exclude_domains
+    }
+
+    /// The party matcher, when the rule has one.
+    #[must_use]
+    pub const fn party(&self) -> Option<RequestParty> {
+        self.party
+    }
+
+    /// The resource types the rule matches, empty when it matches every type.
+    #[must_use]
+    pub fn types(&self) -> &[RequestResource] {
+        &self.types
+    }
+
     /// The name of the mode that compiled the rule.
     #[must_use]
     pub fn mode(&self) -> &str {
@@ -175,6 +217,8 @@ pub struct ContentRule {
     text: Option<String>,
     url: Option<String>,
     when: Option<When>,
+    sites: Vec<String>,
+    exclude_sites: Vec<String>,
     mode: String,
 }
 
@@ -261,6 +305,18 @@ impl ContentRule {
     #[must_use]
     pub fn when(&self) -> Option<When> {
         self.when
+    }
+
+    /// The page hosts the rule applies to, empty when it applies everywhere.
+    #[must_use]
+    pub fn sites(&self) -> &[String] {
+        &self.sites
+    }
+
+    /// The page hosts the rule does not apply to.
+    #[must_use]
+    pub fn exclude_sites(&self) -> &[String] {
+        &self.exclude_sites
     }
 
     /// The name of the mode that compiled the rule.
@@ -673,6 +729,45 @@ fn optional_text(
     }
 }
 
+fn decode_string_array(
+    value: Option<&Value>,
+    field: &str,
+    path: &str,
+) -> Result<Vec<String>, PolicyError> {
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
+    if value.is_null() {
+        return Ok(Vec::new());
+    }
+    let items = value.as_array().ok_or_else(|| {
+        PolicyError::new(
+            format!("{path}.{field}"),
+            format!("the rule's {field} is a non-empty array of non-empty strings"),
+        )
+    })?;
+    if items.is_empty() {
+        return Err(PolicyError::new(
+            format!("{path}.{field}"),
+            format!("the rule's {field} is a non-empty array of non-empty strings"),
+        ));
+    }
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let text = item
+            .as_str()
+            .filter(|text| !text.is_empty())
+            .ok_or_else(|| {
+                PolicyError::new(
+                    format!("{path}.{field}"),
+                    format!("the rule's {field} is a non-empty array of non-empty strings"),
+                )
+            })?;
+        out.push(text.to_owned());
+    }
+    Ok(out)
+}
+
 fn decode_intercept(value: &Value) -> Result<Vec<InterceptRule>, PolicyError> {
     let rules = value.as_array().ok_or_else(|| {
         PolicyError::new("intercept", "the intercept section is an array of rules")
@@ -691,7 +786,7 @@ fn decode_intercept(value: &Value) -> Result<Vec<InterceptRule>, PolicyError> {
                     format!("{path}.action"),
                     format!(
                         "{action_name} is not an intercept action; \
-                         they are block, upgrade, redirect and headers"
+                         they are block, allow, upgrade, redirect and headers"
                     ),
                 )
             })?;
@@ -704,7 +799,7 @@ fn decode_intercept(value: &Value) -> Result<Vec<InterceptRule>, PolicyError> {
                         "a redirect rule names the address it sends the request to",
                     ));
                 }
-                (Action::Block | Action::Upgrade | Action::Headers, true, _) => {
+                (Action::Block | Action::Allow | Action::Upgrade | Action::Headers, true, _) => {
                     return Err(PolicyError::new(
                         format!("{path}.to"),
                         "only a redirect rule names a destination",
@@ -716,7 +811,8 @@ fn decode_intercept(value: &Value) -> Result<Vec<InterceptRule>, PolicyError> {
                         "a headers rule names at least one header to set",
                     ));
                 }
-                (Action::Block | Action::Upgrade, false, false) => {
+                (Action::Block | Action::Allow | Action::Upgrade, false, false)
+                | (Action::Redirect, true, false) => {
                     return Err(PolicyError::new(
                         format!("{path}.headers"),
                         "only a headers rule names headers to set",
@@ -724,11 +820,53 @@ fn decode_intercept(value: &Value) -> Result<Vec<InterceptRule>, PolicyError> {
                 }
                 _ => {}
             }
+            let path_value = optional_text(object, "path", &path)?;
+            if let Some(path_value) = &path_value
+                && !path_value.starts_with('/')
+            {
+                return Err(PolicyError::new(
+                    format!("{path}.path"),
+                    "an intercept rule's path starts with '/'",
+                ));
+            }
+            let domains = decode_string_array(object.get("domains"), "domains", &path)?;
+            let exclude_domains =
+                decode_string_array(object.get("exclude-domains"), "exclude-domains", &path)?;
+            let party = match optional_text(object, "party", &path)? {
+                None => None,
+                Some(name) => Some(RequestParty::from_name(&name).ok_or_else(|| {
+                    PolicyError::new(
+                        format!("{path}.party"),
+                        format!(
+                            "{name} is not a request party; they are first-party and third-party"
+                        ),
+                    )
+                })?),
+            };
+            let type_names = decode_string_array(object.get("types"), "types", &path)?;
+            let mut types = Vec::with_capacity(type_names.len());
+            for name in &type_names {
+                let kind = RequestResource::from_name(name).ok_or_else(|| {
+                    PolicyError::new(
+                        format!("{path}.types"),
+                        format!(
+                            "{name} is not a resource type; they are script, image, stylesheet, \
+                             font, media, subdocument, xmlhttprequest and ping"
+                        ),
+                    )
+                })?;
+                types.push(kind);
+            }
             Ok(InterceptRule {
                 action,
                 pattern: text_field(object, "pattern", &path)?,
                 to,
                 headers,
+                path: path_value,
+                domains,
+                exclude_domains,
+                party,
+                types,
                 mode: text_field(object, "mode", &path)?,
             })
         })
@@ -800,11 +938,16 @@ fn decode_content(value: &Value) -> Result<Vec<ContentRule>, PolicyError> {
                     )
                 })?),
             };
+            let sites = decode_string_array(object.get("sites"), "sites", &path)?;
+            let exclude_sites =
+                decode_string_array(object.get("exclude-sites"), "exclude-sites", &path)?;
             Ok(ContentRule {
                 kind,
                 text,
                 url,
                 when,
+                sites,
+                exclude_sites,
                 mode: text_field(object, "mode", &path)?,
             })
         })

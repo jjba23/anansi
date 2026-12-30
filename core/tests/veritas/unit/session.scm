@@ -1279,6 +1279,8 @@
                               certificate-exception-remove
                               password-fill password-save password-list
                               tab-new new-tab tab-close tab-next tab-previous tab-move
+                              tab-reparent tab-switch tab-group tab-group-rename
+                              tab-rename tab-toggle-collapse
                               tab-pin tab-unload tab-reopen zoom
                               scroll-page-down scroll-page-up
                               scroll-to-top scroll-to-end
@@ -3523,7 +3525,7 @@
                                (conversation-requests conversation)))
             #:name "and the new view is destroyed rather than leaked"))))
 
-    (test "tab-close refuses a parent before destroying anything"
+    (test "tab-close closes a parent's whole subtree and destroys its views"
       (let* ((conversation (make-conversation))
              (session (conversation-session conversation))
              (workspace (session-workspace session)))
@@ -3535,16 +3537,31 @@
           #:got (tab-id (workspace-active-tab workspace))
           #:name "the middle tab is active and has a child")
         (forget-sent! conversation)
-        (assert-matches #:pattern (make-regexp "has children")
-          #:got (refusal-message (lambda () (session-dispatch session 'tab-close '())))
-          #:name "closing it is refused by name")
-        (assert-equal #:expect 3
-          #:got (workspace-tab-count workspace)
-          #:name "and the forest is untouched")
-        (assert-equal #:expect '()
-          #:got (filter (lambda (request) (equal? "view.destroy" (car request)))
-                        (conversation-requests conversation))
-          #:name "no view was destroyed before the refusal")))
+        (let ((closing (session-dispatch session 'tab-close '())))
+          (assert-equal #:expect 1
+            #:got (tab-id closing)
+            #:name "the tab before the branch takes over")
+          (assert-equal #:expect 1
+            #:got (workspace-tab-count workspace)
+            #:name "the parent and its child are both closed")
+          (assert-equal #:expect '(("v2" "v3"))
+            #:got (list (sort (map (lambda (request)
+                                     (assoc-ref (cdr request) "view"))
+                                   (filter (lambda (request)
+                                             (equal? "view.destroy" (car request)))
+                                           (conversation-requests conversation)))
+                             string<?))
+            #:name "both views of the closed branch are destroyed"))
+        (let ((reopened (session-dispatch session 'tab-reopen '())))
+          (assert-equal #:expect 3
+            #:got (workspace-tab-count workspace)
+            #:name "tab-reopen brings the whole branch back")
+          (assert-equal #:expect "https://b.example/"
+            #:got (buffer-url (session-buffer session))
+            #:name "with the active tab of the closed branch active again")
+          (assert-equal #:expect 1
+            #:got (tab-parent reopened)
+            #:name "under the parent it hung from"))))
 
     (test "tab-new reports the window policy before a missing send capability"
       ;; A sendless core can still say why the policy forbids the tab; the
@@ -7108,7 +7125,7 @@
                (params (and (pair? requests) (cdr (car requests)))))
           (assert-length #:expect 1 #:got requests
             #:name "the bundle is one policy.set request")
-          (assert-equal #:expect 2 #:got (assoc-ref params "version")
+          (assert-equal #:expect 3 #:got (assoc-ref params "version")
             #:name "it carries the bundle's version")
           (assert-true (vector? (assoc-ref params "intercept"))
             #:name "and its intercept rules, which are the blocklist's wire form")
@@ -7280,6 +7297,429 @@
           (assert-equal #:expect before
             #:got (length (sent-mode-lines sent))
             #:name "typing into no prompt leaves the mode line where it was"))))))
+
+;; ====== The tab tree (M2-08) ======
+
+(define tab-tree-suite
+  (suite "the tab tree: groups, collapse, switch, re-parent and subtree reopen"
+    (test "tab-group, rename, collapse and tab-switch work on the tree"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (workspace (session-workspace session)))
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (session-dispatch session 'tab-new (list "https://b.example/"))
+        (let* ((tab-b (workspace-active-tab workspace))
+               (tid (tab-id tab-b)))
+          (assert-true (and (session-dispatch session 'tab-group '()) #t)
+            #:name "tab-group opens its name prompt")
+          (session-prompt-input! session "text" "Work")
+          (session-prompt-input! session "key" "RET")
+          (let* ((group (car (workspace-groups workspace)))
+                 (gid (tab-group-id group)))
+            (assert-equal #:expect "Work"
+              #:got (tab-group-name group)
+              #:name "the group takes the typed name")
+            (assert-equal #:expect "blue"
+              #:got (tab-group-color group)
+              #:name "the first group takes the first palette colour")
+            (assert-equal #:expect 1
+              #:got (tab-group-parent group)
+              #:name "the group sits where the tab hung before")
+            (assert-equal #:expect gid
+              #:got (tab-parent tab-b)
+              #:name "the tab becomes a child of the group")
+            (assert-equal #:expect 1
+              #:got (workspace-group-count workspace)
+              #:name "the workspace counts one group")
+            (assert-equal #:expect '(0 1 2)
+              #:got (list (workspace-node-depth workspace
+                                                 (workspace-node workspace 1))
+                          (workspace-node-depth workspace group)
+                          (workspace-node-depth workspace tab-b))
+              #:name "the tree depths say tab, group, tab")
+            (let* ((rows (workspace-strip workspace))
+                   (group-row (find (lambda (row)
+                                      (eqv? (strip-row-tab-id row) gid))
+                                    rows))
+                   (tab-row (find (lambda (row)
+                                    (eqv? (strip-row-tab-id row) tid))
+                                  rows)))
+              (assert-equal #:expect 'group
+                #:got (strip-row-kind group-row)
+                #:name "the strip carries a group row")
+              (assert-equal #:expect "Work"
+                #:got (strip-row-title group-row)
+                #:name "with the group's name as its title")
+              (assert-equal #:expect "blue"
+                #:got (strip-row-color group-row)
+                #:name "and the group's colour")
+              (assert-true (strip-row-has-children? group-row)
+                #:name "the group row says it has children")
+              (assert-false (strip-row-collapsed? group-row)
+                #:name "and starts expanded")
+              (assert-equal #:expect gid
+                #:got (strip-row-group-id tab-row)
+                #:name "the tab row names its enclosing group")
+              (assert-equal #:expect "Work"
+                #:got (strip-row-group-name tab-row)
+                #:name "and the group's name")
+              (assert-equal #:expect "blue"
+                #:got (strip-row-group-color tab-row)
+                #:name "and the group's colour"))
+            ;; Rename the tab and then the group through their prompts.
+            (session-dispatch session 'tab-rename '())
+            (session-prompt-input! session "text" "Inbox")
+            (session-prompt-input! session "key" "RET")
+            (assert-equal #:expect "Inbox"
+              #:got (tab-title tab-b)
+              #:name "tab-rename gives the tab a custom title")
+            (assert-equal #:expect "Inbox"
+              #:got (tab-name tab-b)
+              #:name "and stores it on the tab")
+            (session-dispatch session 'tab-group-rename '())
+            (session-prompt-input! session "text" "Projects")
+            (session-prompt-input! session "key" "RET")
+            (assert-equal #:expect "Projects"
+              #:got (tab-group-name group)
+              #:name "tab-group-rename renames the nearest group")
+            (assert-equal #:expect "blue"
+              #:got (tab-group-color group)
+              #:name "and keeps the group's colour")
+            ;; Collapse the group with a strip click; the active hidden tab stays active.
+            (forget-sent! conversation)
+            (tab-click! session gid "collapse")
+            (assert-true (tab-group-collapsed? group)
+              #:name "a collapse click folds the group")
+            (assert-equal #:expect '((1))
+              #:got (list (map tab-id (workspace-visible-tabs workspace)))
+              #:name "the collapsed group hides its tab from the visible strip")
+            (assert-equal #:expect 2
+              #:got (workspace-tab-count workspace)
+              #:name "while the workspace still holds both tabs")
+            (assert-length #:expect 1
+              #:got (conversation-events conversation "tab.strip")
+              #:name "the collapse publishes one strip")
+            ;; tab-switch lists every tab, including the hidden one, and reveals it.
+            (let ((prompt (session-dispatch session 'tab-switch '())))
+              (assert-equal #:expect "Switch to tab"
+                #:got (prompt-title prompt)
+                #:name "tab-switch opens its prompt")
+              (let ((row (find (lambda (row)
+                                 (equal? (prompt-row-id row)
+                                         (number->string tid)))
+                               (prompt-rows prompt))))
+                (assert-true (and row #t)
+                  #:name "the hidden tab is offered")
+                (assert-equal #:expect "under https://a.example/, in group Projects"
+                  #:got (prompt-row-detail row)
+                  #:name "with where it sits in the tree"))
+              (session-submit-prompt! session
+                                      #:row-id (number->string tid)))
+            (assert-equal #:expect tid
+              #:got (tab-id (workspace-active-tab workspace))
+              #:name "choosing the row makes that tab active")
+            (assert-false (tab-group-collapsed? group)
+              #:name "and reveals the collapsed group")
+            (assert-equal #:expect '(1 2)
+              #:got (map tab-id (workspace-visible-tabs workspace))
+              #:name "so the tab is visible in the strip again")))))
+
+    (test "tab-reparent and a strip drag move a branch to a new parent and order"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (workspace (session-workspace session)))
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (session-dispatch session 'tab-new (list "https://b.example/"))
+        (session-dispatch session 'tab-new (list "https://c.example/"))
+        (let* ((tabs (workspace-tabs workspace))
+               (tab1 (first tabs))
+               (tab2 (second tabs))
+               (tab3 (third tabs))
+               (id1 (tab-id tab1))
+               (id2 (tab-id tab2))
+               (id3 (tab-id tab3)))
+          (assert-equal #:expect id2
+            #:got (tab-parent tab3)
+            #:name "the newest tab starts under the middle tab")
+          ;; Keyboard equivalent: tab-reparent prompt offers top level and other nodes.
+          (let ((prompt (session-dispatch session 'tab-reparent '())))
+            (assert-equal #:expect "Move active tab under:"
+              #:got (prompt-title prompt)
+              #:name "tab-reparent opens its prompt")
+            (assert-false (find (lambda (row)
+                                  (equal? (prompt-row-id row) (number->string id3)))
+                                (prompt-rows prompt))
+              #:name "the active tab's own branch is not offered")
+            (assert-true (and (find (lambda (row)
+                                      (equal? (prompt-row-id row) "root"))
+                                    (prompt-rows prompt))
+                              #t)
+              #:name "the top level is offered")
+            (session-submit-prompt! session #:row-id (number->string id1)))
+          (assert-equal #:expect id1
+            #:got (tab-parent tab3)
+            #:name "choosing a row makes the tab a child of that node")
+          ;; Drag tab 3 before tab 2 among tab 1's children.
+          (tab-click! session id3 "move" #:target id2 #:placement "before")
+          (assert-equal #:expect (list id1 id3 id2)
+            #:got (map tab-id (workspace-visible-tabs workspace))
+            #:name "a drag before a sibling reorders the branch")
+          ;; Drag tab 2 to the top-level end.
+          (tab-click! session id2 "move" #:target #f #:placement "after")
+          (assert-equal #:expect #f
+            #:got (tab-parent tab2)
+            #:name "a drag with no target makes the tab a root")
+          (assert-equal #:expect (list id1 id3 id2)
+            #:got (map tab-id (workspace-visible-tabs workspace))
+            #:name "the root run keeps the dragged tab in tree order")
+          ;; A drag onto a group puts the tab inside it.
+          (session-dispatch session 'tab-new (list "https://d.example/"))
+          (let* ((active (workspace-active-tab workspace))
+                 (dragged-id (tab-id active)))
+            (session-dispatch session 'tab-group '())
+            (session-prompt-input! session "text" "Work")
+            (session-prompt-input! session "key" "RET")
+            (let ((gid (tab-group-id (car (workspace-groups workspace)))))
+              (tab-click! session dragged-id "move"
+                          #:target gid #:placement "into")
+              (assert-equal #:expect gid
+                #:got (tab-parent active)
+                #:name "a drag into a group makes the tab its child"))))))
+
+    (test "closing a branch with confirmation and reopening restores the group"
+      (call-with-config-file
+       "(anansi! 'tab-close-subtree-confirm #t)\n"
+       (lambda (path)
+         (let* ((conversation (make-conversation))
+                (session (conversation-session conversation
+                                               #:config (load-config-file path)
+                                               #:config-file path))
+                (workspace (session-workspace session)))
+           (session-dispatch session 'open-url (list "https://a.example/"))
+           (session-dispatch session 'tab-new (list "https://b.example/"))
+           (let* ((tab-b (workspace-active-tab workspace))
+                  (tid (tab-id tab-b)))
+             (session-dispatch session 'tab-group '())
+             (session-prompt-input! session "text" "Work")
+             (session-prompt-input! session "key" "RET")
+             (session-dispatch session 'tab-rename '())
+             (session-prompt-input! session "text" "Inbox")
+             (session-prompt-input! session "key" "RET")
+             (let* ((group (car (workspace-groups workspace)))
+                    (gid (tab-group-id group)))
+               (tab-click! session gid "collapse")
+               ;; Close the collapsed group: confirmation is on and it has a child.
+               (let ((prompt (tab-click! session gid "close")))
+                 (assert-true (and prompt #t)
+                   #:name "closing a branch prompts when the configuration asks")
+                 (assert-matches #:pattern (make-regexp "Close 1 tab\\?")
+                   #:got (prompt-title prompt)
+                   #:name "the question names how many tabs the branch holds")
+                 (assert-equal #:expect (list "close-subtree" "cancel-subtree")
+                   #:got (map prompt-row-id (prompt-rows prompt))
+                   #:name "the prompt offers close and cancel")
+                 (session-submit-prompt! session #:row-id "cancel-subtree"))
+               (assert-equal #:expect 2
+                 #:got (workspace-tab-count workspace)
+                 #:name "cancel leaves both tabs open")
+               (assert-equal #:expect 1
+                 #:got (workspace-group-count workspace)
+                 #:name "and leaves the group in place")
+               (let ((prompt (tab-click! session gid "close")))
+                 (assert-true (and prompt #t)
+                   #:name "the close click asks again")
+                 (forget-sent! conversation)
+                 (session-submit-prompt! session #:row-id "close-subtree"))
+               (assert-equal #:expect 1
+                 #:got (workspace-tab-count workspace)
+                 #:name "confirmed close closes the group and its tab")
+               (assert-equal #:expect 0
+                 #:got (workspace-group-count workspace)
+                 #:name "the group row is gone")
+               (assert-true (and (find (lambda (message)
+                                         (and (equal? "view.destroy" (car message))
+                                              (equal? "v2" (assoc-ref (cdr message)
+                                                                      "view"))))
+                                       (conversation-requests conversation))
+                                 #t)
+                 #:name "the closed branch's view is destroyed")
+               ;; Reopen restores the group, custom name, collapse and active tab.
+               (session-dispatch session 'tab-reopen '())
+               (assert-equal #:expect 2
+                 #:got (workspace-tab-count workspace)
+                 #:name "reopen brings the whole branch back")
+               (let ((restored (car (workspace-groups workspace))))
+                 (assert-true (and restored #t)
+                   #:name "with its group")
+                 (assert-equal #:expect "Work"
+                   #:got (tab-group-name restored)
+                   #:name "the group's name comes back")
+                 (assert-equal #:expect "blue"
+                   #:got (tab-group-color restored)
+                   #:name "the group's colour comes back")
+                 (assert-true (tab-group-collapsed? restored)
+                   #:name "the group's collapsed state comes back")
+                 (let ((reopened (workspace-active-tab workspace)))
+                   (assert-equal #:expect "Inbox"
+                     #:got (tab-title reopened)
+                     #:name "the tab's custom name comes back")
+                   (assert-equal #:expect (tab-group-id restored)
+                     #:got (tab-parent reopened)
+                     #:name "the tab is still the group's child")
+                   (assert-equal #:expect (tab-id reopened)
+                     #:got (tab-id (workspace-active-tab workspace))
+                     #:name "and the branch's active tab is active again")))))))))
+
+    (test "tab-reopen builds the branch lazily and resumes only its active tab"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (workspace (session-workspace session)))
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (session-dispatch session 'tab-new (list "https://b.example/"))
+        (session-dispatch session 'tab-new (list "https://c.example/"))
+        (session-dispatch session 'tab-previous '())
+        (session-dispatch session 'tab-close '())
+        (forget-requests! conversation)
+        (session-dispatch session 'tab-reopen '())
+        (assert-equal #:expect 1
+          #:got (length (filter (lambda (request)
+                                  (equal? "view.create" (car request)))
+                                (conversation-requests conversation)))
+          #:name "reopen creates one view, for the active tab only")
+        (let* ((reopened (workspace-active-tab workspace))
+               (child (find (lambda (tab)
+                              (eqv? (tab-parent tab) (tab-id reopened)))
+                            (workspace-tabs workspace))))
+          (assert-equal #:expect 3
+            #:got (workspace-tab-count workspace)
+            #:name "the whole branch is back")
+          (assert-equal #:expect "https://b.example/"
+            #:got (buffer-url (session-buffer session))
+            #:name "the branch's active tab is active and loaded")
+          (assert-true (and child #t)
+            #:name "the child tab is back too")
+          (assert-equal #:expect 'unloaded
+            #:got (tab-lifecycle child)
+            #:name "the child comes back unloaded")
+          (forget-requests! conversation)
+          (session-dispatch session 'tab-next '())
+          (assert-equal #:expect 1
+            #:got (length (filter (lambda (request)
+                                    (equal? "view.create" (car request)))
+                                  (conversation-requests conversation)))
+            #:name "activating the child creates its view then")
+          (assert-equal #:expect 'live
+            #:got (tab-lifecycle child)
+            #:name "and resumes it"))))
+
+    (test "tab-reopen appends when the remembered sibling moved under another parent"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation
+                                            #:open-new-tab-policy 'sibling))
+             (workspace (session-workspace session)))
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (session-dispatch session 'tab-new (list "https://b.example/"))
+        (session-dispatch session 'tab-new (list "https://c.example/"))
+        (session-dispatch session 'tab-previous '())
+        (session-dispatch session 'tab-close '())
+        (session-dispatch session 'tab-next '())
+        (session-dispatch session 'tab-group '())
+        (session-prompt-input! session "text" "Moved")
+        (session-prompt-input! session "key" "RET")
+        (let ((reopened (session-dispatch session 'tab-reopen '())))
+          (assert-equal #:expect #f
+            #:got (tab-parent reopened)
+            #:name "the reopened root returns to the top level")
+          (assert-equal #:expect (tab-id reopened)
+            #:got (tab-id (last (workspace-tabs workspace)))
+            #:name "at the end of the root run because the old sibling moved"))))
+
+    (test "closing the last visible tab survives to a hidden tab and reveals it"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation
+                                            #:open-new-tab-policy 'sibling))
+             (workspace (session-workspace session)))
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (session-dispatch session 'tab-new (list "https://b.example/"))
+        (let ((hidden (workspace-active-tab workspace)))
+          (session-dispatch session 'tab-group '())
+          (session-prompt-input! session "text" "Hidden")
+          (session-prompt-input! session "key" "RET")
+          (session-dispatch session 'tab-toggle-collapse '())
+          (session-dispatch session 'tab-previous '())
+          (let ((group (car (workspace-groups workspace))))
+            (session-dispatch session 'tab-close '())
+            (assert-equal #:expect 1
+              #:got (workspace-tab-count workspace)
+              #:name "the visible root closes")
+            (assert-equal #:expect (tab-id hidden)
+              #:got (tab-id (workspace-active-tab workspace))
+              #:name "the hidden tab becomes active instead of crashing")
+            (assert-false (tab-group-collapsed? group)
+              #:name "and its collapsed group is revealed")
+            (assert-equal #:expect (list (tab-id hidden))
+              #:got (map tab-id (workspace-visible-tabs workspace))
+              #:name "so the surviving tab is visible in the strip")))))
+
+    (test "a drag after the immediate predecessor is a clean no-op"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation
+                                            #:open-new-tab-policy 'sibling))
+             (workspace (session-workspace session)))
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (session-dispatch session 'tab-new (list "https://b.example/"))
+        (session-dispatch session 'tab-new (list "https://c.example/"))
+        (let ((ids (map tab-id (workspace-tabs workspace))))
+          (tab-click! session (second ids) "move"
+                      #:target (first ids) #:placement "after")
+          (assert-equal #:expect ids
+            #:got (map tab-id (workspace-tabs workspace))
+            #:name "dropping a row after its immediate predecessor changes nothing")
+          (tab-click! session (second ids) "move"
+                      #:target (second ids) #:placement "before")
+          (assert-equal #:expect ids
+            #:got (map tab-id (workspace-tabs workspace))
+            #:name "dropping a row on itself changes nothing"))))
+
+    (test "an empty group is pruned on move and returns with a reopened last tab"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (workspace (session-workspace session)))
+        (session-dispatch session 'open-url (list "https://a.example/"))
+        (session-dispatch session 'tab-new (list "https://b.example/"))
+        (session-dispatch session 'tab-group '())
+        (session-prompt-input! session "text" "First")
+        (session-prompt-input! session "key" "RET")
+        (assert-equal #:expect 1
+          #:got (workspace-group-count workspace)
+          #:name "the group starts around the active tab")
+        (session-dispatch session 'tab-reparent '())
+        (session-submit-prompt! session #:row-id "root")
+        (assert-equal #:expect 0
+          #:got (workspace-group-count workspace)
+          #:name "moving the only tab out prunes the empty group")
+        (session-dispatch session 'tab-group '())
+        (session-prompt-input! session "text" "Again")
+        (session-prompt-input! session "key" "RET")
+        (session-dispatch session 'tab-close '())
+        (assert-equal #:expect 0
+          #:got (workspace-group-count workspace)
+          #:name "closing the only tab prunes its empty group too")
+        (session-dispatch session 'tab-reopen '())
+        (let ((group (car (workspace-groups workspace)))
+              (reopened (workspace-active-tab workspace)))
+          (assert-equal #:expect 1
+            #:got (workspace-group-count workspace)
+            #:name "reopen brings the pruned group back with the tab")
+          (assert-equal #:expect "Again"
+            #:got (tab-group-name group)
+            #:name "with its name")
+          (assert-equal #:expect (tab-group-id group)
+            #:got (tab-parent reopened)
+            #:name "and the tab inside it"))))
+
+
+))
 
 ;; ====== Privacy: permissions and certificate exceptions (M5) ======
 
@@ -8829,4 +9269,4 @@
 (define (spec)
   (veritas-run session-suite privacy-suite capabilities-suite password-suite
     picker-suite hints-suite faces-suite chrome-rows-suite policy-reload-suite
-    mode-line-suite sitemap-suite))
+    mode-line-suite sitemap-suite tab-tree-suite))

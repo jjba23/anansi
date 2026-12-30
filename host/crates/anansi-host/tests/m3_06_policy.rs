@@ -98,6 +98,15 @@ fn a_bundle_from_another_version_is_refused_by_name() {
     let (field, message) = refusal(&value);
     assert_eq!(field, "version");
     assert!(message.contains("speaks"), "{message}");
+
+    let mut value = fixture_value();
+    value["version"] = json!(2);
+    let (field, message) = refusal(&value);
+    assert_eq!(field, "version");
+    assert!(
+        message.contains("version 2") && message.contains("speaks 3"),
+        "{message}"
+    );
 }
 
 #[test]
@@ -258,6 +267,133 @@ fn the_intercept_rules_a_mode_compiles_decode_with_their_owner() {
             .iter()
             .any(|(name, value)| name == "X-Anansi" && value.is_empty())
     );
+}
+
+#[test]
+fn allow_rules_and_matchers_decode_and_bad_matchers_are_refused() {
+    let mut value = fixture_value();
+    value["intercept"] = json!([
+        {
+            "mode": "adblock",
+            "action": "block",
+            "pattern": "example.com",
+            "path": "/ads/",
+            "domains": ["example.com", "news.example.com"],
+            "exclude-domains": ["skip.example.com"],
+            "party": "third-party",
+            "types": ["script", "image"]
+        },
+        {
+            "mode": "adblock",
+            "action": "allow",
+            "pattern": "example.com",
+            "path": "/ok",
+            "types": ["script"]
+        }
+    ]);
+    let bundle = decode_value(&value).expect("an allow rule and all matchers decode");
+    let block = &bundle.intercept()[0];
+    assert_eq!(block.action(), Action::Block);
+    assert_eq!(block.path(), Some("/ads/"));
+    assert_eq!(
+        block.domains(),
+        ["example.com".to_owned(), "news.example.com".to_owned()]
+    );
+    assert_eq!(block.exclude_domains(), ["skip.example.com".to_owned()]);
+    assert_eq!(block.party().map(|party| party.name()), Some("third-party"));
+    assert_eq!(
+        block
+            .types()
+            .iter()
+            .map(|kind| kind.name())
+            .collect::<Vec<_>>(),
+        ["script", "image"]
+    );
+    let allow = &bundle.intercept()[1];
+    assert_eq!(allow.action(), Action::Allow);
+    assert_eq!(allow.action().as_str(), "allow");
+    assert_eq!(allow.path(), Some("/ok"));
+    assert_eq!(allow.to(), None);
+    assert_eq!(
+        allow
+            .types()
+            .iter()
+            .map(|kind| kind.name())
+            .collect::<Vec<_>>(),
+        ["script"]
+    );
+
+    let mut value = fixture_value();
+    value["intercept"] = json!([{
+        "mode": "adblock", "action": "block", "pattern": "example.com", "path": "ads/"
+    }]);
+    let (field, message) = refusal(&value);
+    assert_eq!(field, "intercept[0].path");
+    assert!(message.contains("starts with '/'"), "{message}");
+
+    let mut value = fixture_value();
+    value["intercept"] = json!([{
+        "mode": "adblock", "action": "block", "pattern": "example.com", "party": "second-party"
+    }]);
+    let (field, message) = refusal(&value);
+    assert_eq!(field, "intercept[0].party");
+    assert!(message.contains("request party"), "{message}");
+
+    let mut value = fixture_value();
+    value["intercept"] = json!([{
+        "mode": "adblock", "action": "block", "pattern": "example.com", "types": ["bogus"]
+    }]);
+    let (field, message) = refusal(&value);
+    assert_eq!(field, "intercept[0].types");
+    assert!(message.contains("resource type"), "{message}");
+
+    let mut value = fixture_value();
+    value["intercept"] = json!([{
+        "mode": "adblock", "action": "block", "pattern": "example.com", "domains": "example.com"
+    }]);
+    let (field, message) = refusal(&value);
+    assert_eq!(field, "intercept[0].domains");
+    assert!(message.contains("non-empty array"), "{message}");
+
+    let mut value = fixture_value();
+    value["intercept"] = json!([{
+        "mode": "adblock", "action": "block", "pattern": "example.com", "types": []
+    }]);
+    let (field, message) = refusal(&value);
+    assert_eq!(field, "intercept[0].types");
+    assert!(message.contains("non-empty array"), "{message}");
+}
+
+#[test]
+fn content_rules_carry_site_scopes_and_bad_scopes_are_refused() {
+    let mut value = fixture_value();
+    value["content"] = json!([{
+        "mode": "adblock",
+        "kind": "css",
+        "text": ".ad { display: none !important; }",
+        "sites": ["example.com"],
+        "exclude-sites": ["skip.example.com"]
+    }]);
+    let bundle = decode_value(&value).expect("a scoped sheet decodes");
+    let rule = &bundle.content()[0];
+    assert_eq!(rule.sites(), ["example.com".to_owned()]);
+    assert_eq!(rule.exclude_sites(), ["skip.example.com".to_owned()]);
+
+    let mut value = fixture_value();
+    value["content"] = json!([{
+        "mode": "adblock", "kind": "css", "text": ".ad {}", "sites": []
+    }]);
+    let (field, message) = refusal(&value);
+    assert_eq!(field, "content[0].sites");
+    assert!(message.contains("non-empty array"), "{message}");
+
+    let mut value = fixture_value();
+    value["content"] = json!([{
+        "mode": "adblock", "kind": "css", "text": ".ad {}", "exclude-sites": [1]
+    }]);
+    let (field, message) = refusal(&value);
+    assert_eq!(field, "content[0].exclude-sites");
+    assert!(message.contains("non-empty array"), "{message}");
 }
 
 #[test]

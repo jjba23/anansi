@@ -39,7 +39,7 @@ Severity is about who has to act to reach the asset:
 | Page content and session cookies | the engine's profile and memory | the engine, for the page's origin |
 | History, bookmarks, sessions, outlines, the page tree | `$XDG_*`/anansi/*.scm, mode 0600 | the user |
 | The privacy store (permission grants, certificate exceptions) | `$XDG_STATE_HOME/anansi/privacy.scm`, 0600 | the user and the core |
-| Passwords | the injected backend (pass/keepassxc); never a browser file | the user's password store |
+| Passwords | the injected backend (pass/keepassxc/1password); never a browser file | the user's password store |
 | Config and modes | the user's config file and mode files | the user |
 | Filter lists | the local files the `adblock-lists` row names | the user |
 | The IPC socket and its token | the runtime directory, socket 0600, token 64 hex chars | the host and the core of one session |
@@ -256,7 +256,10 @@ default) still loads.  See finding R-1 for what the sandbox still is not.
 
 ## Modes to core (user-installed to browser)
 
-A mode is Scheme that runs in the core's process.
+A mode is Scheme that runs in the core's process.  User mode files are loaded
+from `<config dir>/modes/*.scm` as trusted Scheme (ADR-106), not through the
+configuration language's allow-list sandbox, because a mode needs the language
+to define commands, hooks and modes.
 
 It declares its capabilities (`network`, `filesystem`, `clipboard`,
 `page-write`, `process`, a closed vocabulary `make-mode` checks), the bundle
@@ -275,14 +278,14 @@ reads the local filter-list files named in `adblock-lists`; it declares
 `filesystem` and is prompted for it like any other mode.  The compiler in
 `core/anansi/adblock.scm` never opens a file, starts a process or evaluates
 list content: it parses a bounded subset of Adblock Plus/EasyList and hosts-file
-syntax into the same engine-neutral `block` intercept rules and one CSS sheet
-the blocklist and user CSS modes already use.  It widens no rule the request
-contract cannot match: path, option, wildcard, site-scoped cosmetic, extended
-cosmetic and scriptlet rules are counted in `adblock-skipped` and shown by
-`adblock-prompt`, and a list file that cannot be read compiles to no rules and
-is named there.  An exception (`@@||host^` or `adblock-allow`) wins over any
-overlapping block.  No scriptlet language, remote fetch or extension API is
-added.
+syntax into engine-neutral `block` and `allow` intercept rules with literal
+path, page-domain, party and resource-type matchers, and into generic or
+site-scoped CSS content rules.  It widens no rule the contract cannot match:
+unsupported options, negated types, wildcard paths, extended cosmetic rules and
+scriptlets are counted in `adblock-skipped` and shown by `adblock-prompt`, and a
+list file that cannot be read compiles to no rules and is named there.  An
+exception becomes an `allow` rule or a narrower sheet, so allow wins over a
+matching block.  No scriptlet language, remote fetch or extension API is added.
 
 ## Background jobs (trusted code, untrusted network)
 
@@ -509,8 +512,9 @@ way to make it one.
   preloads to it, and the same note covers what those are held to; none of them
   changed the sandbox, the session, the feature or the socket, and none is a
   line-by-line reading either.
-- The password backends' own security (`pass`, `keepassxc`): anansi shells out
-  to them and never stores a secret in a browser file; their contract is theirs.
+- The password backends' own security (`pass`, `keepassxc`, `1password`): anansi
+  shells out to them and never stores a secret in a browser file; their contract
+  is theirs.
 - The CEF distribution's own CVEs: a Chromium CVE is a release blocker
   (quality.md the security and privacy chapter) and the CEF bump is release work, not this review.
 

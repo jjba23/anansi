@@ -661,7 +661,7 @@ mod tests {
             .expect("the line has a prefix");
         let parsed: EngineRequest = serde_json::from_str(json).expect("the line is a request");
         assert_eq!(parsed.id, 5);
-        assert_eq!(parsed.version, 1);
+        assert_eq!(parsed.version, crate::engine_wire::ENGINE_WIRE_VERSION);
         assert_eq!(
             parsed.call,
             EngineCall::Navigate {

@@ -6,10 +6,11 @@
 ;; Ad blocking from standard filter lists (issue #54, ADR-103).
 ;;
 ;; The mode reads the files the `adblock-lists' row names, compiles them with
-;; `(anansi adblock)' into host-pattern block rules and at most one CSS sheet,
-;; and hands those to the policy bundle the same way `blocklist' and `user-css'
-;; do.  The engine-neutral contract stays the only boundary: no extension API,
-;; no Scheme on the request path, and no core change for a new list.
+;; `(anansi adblock)' into block and allow rules with path, domain, party and
+;; resource-type matchers and scoped CSS sheets, and hands those to the policy
+;; bundle the same way `blocklist' and `user-css' do.  The engine-neutral
+;; contract stays the only boundary: no extension API, no Scheme on the request
+;; path, and no core change for a new list.
 ;;
 ;; *Reading, once.*  A filter list is a file and a big one is not cheap to parse,
 ;; while the bundle is compiled again on every focus move that changes the
@@ -107,20 +108,18 @@ read or parse a list again."
               value)))))))
 
 (define (adblock-mode-intercept-rules session buffer mode)
-  "Return the adblock mode's intercept rules: one block rule per compiled host."
+  "Return the adblock mode's intercept rules: its blocks, then its allow rules."
   (adblock-intercept-rules (car (adblock-compiled session buffer))))
 
 (define (adblock-mode-content-rules session buffer mode)
-  "Return the adblock mode's content rules: one CSS sheet hiding its selectors."
+  "Return the adblock mode's content rules: one CSS sheet per effective site scope."
   (adblock-content-rules (car (adblock-compiled session buffer))))
 
 (define (skip-detail reason)
   (case reason
-    [(option) "network rules with options"]
-    [(path) "network rules with a URL path"]
+    [(option) "network rules with unsupported options"]
+    [(path) "network rules with unsupported URL paths"]
     [(pattern) "other network patterns"]
-    [(cosmetic-scoped) "site-only element-hiding rules"]
-    [(cosmetic-exception) "element-hiding exceptions"]
     [(cosmetic-extended) "extended element-hiding rules"]
     [(scriptlet) "scriptlet rules"]
     [(invalid) "malformed entries"]
@@ -137,6 +136,10 @@ read or parse a list again."
          (unreadable (cadr compiled))
          (blocked (adblock-block-hosts compilation))
          (allowed (adblock-allow-hosts compilation))
+         (allow-rules
+          (filter (lambda (rule)
+                    (string=? (assoc-ref rule "action") "allow"))
+                  (adblock-intercept-rules compilation)))
          (selectors (adblock-hide-selectors compilation))
          (skipped (adblock-skipped compilation)))
     (append
@@ -161,13 +164,15 @@ read or parse a list again."
                         (counted (length blocked) "host pattern" "s")))
       (make-prompt-row
        #:id "adblock:allowed"
-       #:title (format #f "Exceptions: ~a" (length allowed))
-       #:detail "allowed hosts win over overlapping block rules")
+       #:title (format #f "Exceptions: ~a"
+                       (counted (length allow-rules) "allow rule" "s"))
+       #:detail (format #f "~a allowed by host; allow rules win over blocks"
+                        (counted (length allowed) "host" "s")))
       (make-prompt-row
        #:id "adblock:hidden"
        #:title (format #f "Hidden elements: ~a"
                        (counted (length selectors) "selector" "s"))
-       #:detail "generic selectors compiled into one CSS sheet"))
+       #:detail "selectors compiled into scoped CSS sheets"))
      (map (lambda (entry)
             (let ((reason (car entry))
                   (count (cdr entry)))

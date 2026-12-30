@@ -1061,10 +1061,10 @@
         }
       },
       "policy.set": {
-        "description": "Replace the policy bundle the host executes (M6-01). The core compiles the seven-section bundle from the session and sends it after the handshake and after a configuration reload. The host decodes it strictly with the same decoder --dump-policy uses and applies its intercept rules to every open view and to every view created later; a bundle this host cannot read is malformed and changes nothing. The answer is empty once the rules are installed.",
+        "description": "Replace the policy bundle the host executes (M6-01). The core compiles the eight-section bundle from the session and sends it after the handshake and after a configuration reload. The host decodes it strictly with the same decoder --dump-policy uses and applies its intercept rules to every open view and to every view created later; a bundle this host cannot read is malformed and changes nothing. Version 3 carries allow intercept rules, path, page-domain, party and resource-type matchers on intercept rules, and site scopes on content rules. The answer is empty once the rules are installed.",
         "params": {
           "type": "object",
-          "description": "The whole policy bundle, with version, keys, events, prompt, intercept, chrome, content and capabilities. The bundle is the data, not a wrapper around it, so the params are exactly what --dump-policy prints."
+          "description": "The whole policy bundle, with version, keys, events, prompt, intercept, chrome, content, capabilities and downloads. The bundle is the data, not a wrapper around it, so the params are exactly what --dump-policy prints."
         },
         "result": {
           "type": "object",
@@ -1507,7 +1507,7 @@
         }
       },
       "tab.click": {
-        "description": "The person clicked a tab in the horizontal strip. The host's tab widgets hit-test the click themselves, so the event names the core's tab id and what the click asked for: \"activate\" switches to that tab and \"close\" closes it. The core owns tab order and which tab is active, so the click is a request the core applies through the same tab switch and close paths the keyboard commands use; an id the workspace no longer holds is ignored, because a click can race a strip that changed (README.md, the tabs; M1-09). Reliable, not coalescible: each click names a tab the person chose.",
+        "description": "The person clicked, collapsed or dragged a row in the horizontal strip. The host's tab and group widgets hit-test the gesture themselves, so the event names the core's node id (a tab or a group share one id space) and what the gesture asked for: \"activate\" switches to a tab or toggles a group's collapse, \"close\" closes the node's whole branch, \"collapse\" toggles a tab or group's collapse, and \"move\" re-parents or reorders the dragged branch by target and placement. The core owns the tree, order and which tab is active, so the gesture is a request the core applies through the same rules the keyboard commands use; an id the workspace no longer holds is ignored, because a click can race a strip that changed (README.md, the tabs; M1-09, M2-08). Reliable, not coalescible: each gesture names a row the person chose.",
         "direction": "host-to-core",
         "coalescible": false,
         "type": "object",
@@ -1517,12 +1517,21 @@
           "tab": {
             "type": "integer",
             "minimum": 1,
-            "description": "The core's tab id, the same id the tab.strip row carried. Called tab and not id so it cannot be confused with the request envelope's id."
+            "description": "The core's tab or group node id, the same id the tab.strip row carried. Called tab and not id so it cannot be confused with the request envelope's id."
           },
           "action": {
             "type": "string",
-            "enum": ["activate", "close"],
-            "description": "What the click asked for: a primary click activates the tab, a middle click closes it."
+            "enum": ["activate", "close", "collapse", "move"],
+            "description": "What the gesture asked for: a primary click activates a tab (or toggles a group), the close control or middle click closes the branch, the collapse marker toggles collapse, and a drag moves the branch."
+          },
+          "target": {
+            "anyOf": [{ "type": "integer", "minimum": 1 }, { "type": "null" }],
+            "description": "For action move, the tab or group id the drag landed on; null means the top-level end of the root run. Absent or null for the other actions."
+          },
+          "placement": {
+            "type": "string",
+            "enum": ["before", "after", "into"],
+            "description": "For action move, where the dragged branch goes relative to target: before or after keeps it a sibling, into makes it a child of the target (for example a tab dragged into a group). Absent for the other actions."
           }
         }
       },
@@ -1580,7 +1589,7 @@
         }
       },
       "tab.strip": {
-        "description": "The horizontal strip as the core's workspace currently draws it. The core owns tab order, which tab is active, pinning, depth and each tab's lifecycle; the host draws the rows in a chrome bar and never decides which one is current. Sent only when a rendered row differs from the last snapshot the core sent (a tab added, closed, activated, moved, pinned or unloaded, a crash or recovery, or the text a row draws changed), so a repeated title or a URL hidden under a title does not redraw the strip. Coalescible: the newest strip is the only one a window can show (README.md, the tabs; M1-09, M1-10).",
+        "description": "The horizontal strip as the core's workspace currently draws it. The core owns the tree, order, which tab is active, pinning, collapse, group names and colours, depth and each tab's lifecycle; the host draws the rows in a chrome bar and never decides which one is current. Rows include group headers (kind group) followed by their tabs, and a collapsed tab or group hides its descendants. Sent only when a rendered row differs from the last snapshot the core sent (a tab or group added, closed, activated, moved, re-parented, renamed, collapsed, pinned or unloaded, a crash or recovery, or the text a row draws changed), so a repeated title or a URL hidden under a title does not redraw the strip. Coalescible: the newest strip is the only one a window can show (README.md, the tabs; M1-09, M1-10, M2-08).",
         "direction": "core-to-host",
         "coalescible": true,
         "type": "object",
@@ -1590,11 +1599,11 @@
           "revision": {
             "type": "integer",
             "minimum": 0,
-            "description": "The workspace strip revision this snapshot belongs to. It moves on every tab operation and every row change, and never on a read or on activating the already-active tab; equal revisions name the same strip."
+            "description": "The workspace strip revision this snapshot belongs to. It moves on every node operation and every row change, and never on a read or on activating the already-active tab; equal revisions name the same strip."
           },
           "tabs": {
             "type": "array",
-            "description": "The rows in strip order: pinned roots first, then each root followed by its children, depth giving the nesting the host can indent.",
+            "description": "The rows in tree pre-order: pinned root tabs first, then each root and its descendants, with depth giving the nesting the host can indent. Group nodes are rows of kind group; a collapsed row's descendants are absent from the list.",
             "items": {
               "type": "object",
               "required": ["id", "title", "active", "pinned", "depth"],
@@ -1608,6 +1617,35 @@
                   "type": "string",
                   "enum": ["live", "unloaded", "crashed"],
                   "description": "The tab's engine state when the snapshot was made: live views, views released for the unload policy, or the crash page (M1-10). Optional on the wire so a peer built before the lifecycle field still reads a strip; an absent value is live."
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": ["tab", "group"],
+                  "description": "Whether the row draws a tab or a group header. Optional on the wire; an absent value is tab, so a peer built before groups still reads a strip."
+                },
+                "collapsed": {
+                  "type": "boolean",
+                  "description": "Whether the row's descendants are hidden from the strip. Optional; an absent value is false."
+                },
+                "has-children": {
+                  "type": "boolean",
+                  "description": "Whether the row has at least one child node, so the host can draw a collapse marker. Optional; an absent value is false."
+                },
+                "color": {
+                  "type": "string",
+                  "description": "The group colour name for a group row or a tab inside a group (blue, green, purple, orange, red, teal, yellow or pink), or the empty string outside a group. Optional; an absent value is the empty string."
+                },
+                "group-id": {
+                  "anyOf": [{ "type": "integer", "minimum": 1 }, { "type": "null" }],
+                  "description": "The id of the enclosing group (the row's own id on a group row), or null outside a group. Optional."
+                },
+                "group-name": {
+                  "type": "string",
+                  "description": "The enclosing group's name (the row's own name on a group row), or the empty string outside a group. Optional."
+                },
+                "group-color": {
+                  "type": "string",
+                  "description": "The enclosing group's colour (the row's own colour on a group row), or the empty string outside a group. Optional."
                 }
               }
             }

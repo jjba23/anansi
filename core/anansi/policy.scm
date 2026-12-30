@@ -86,10 +86,10 @@
 ;; The bundle's version.  The schema will validate against this number once the
 ;; host's decoder lands (M3-06's remaining wire); a core and a host that disagree
 ;; about what a section means need a number to say so with.
-(define %policy-version 2)
+(define %policy-version 3)
 
 (define (policy-version)
-  "Return the policy bundle's version: a whole number, 1 today."
+  "Return the policy bundle's version: a whole number, 3 today."
   %policy-version)
 
 ;; ====== What the forwarding set is, and what a mode can add ======

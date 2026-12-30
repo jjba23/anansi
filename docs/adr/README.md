@@ -73,6 +73,9 @@
 | [ADR-102](102-the-distribution-recipes-are-debian-and-void.md) | the distribution recipes are Debian and Void, built by named tasks | accepted | 2026-12-29 | M8-07 (#44), distribution repository packages |
 | [ADR-103](103-adblocking-is-a-filter-list-compiled-by-the-core.md) | ad blocking is a standard filter list compiled by the core into the existing policy bundle | accepted | 2026-12-30 | issue #54, ad blocking |
 | [ADR-104](104-the-start-page-is-configurable-and-the-strip-carries-a-new-tab-button.md) | the start page is configurable and the strip carries a new-tab button | accepted | 2026-12-30 | usability follow-up (v1.1.35) |
+| [ADR-105](105-onepassword-is-a-cli-adapter.md) | 1Password is a CLI adapter that keeps the secret on standard input | accepted | 2026-12-30 | M5-03 (the password adapter), with M6-01 |
+| [ADR-106](106-user-modes-load-from-the-config-directory-and-reload-applies-the-row.md) | user modes load from the config directory, and reload applies the modes row | accepted | 2026-12-30 | the extension path (user mode loading; after ADR-103 and v1.1.35) |
+| [ADR-107](107-the-tab-tree-groups-collapse-rename-and-drag-reparenting.md) | the tab tree: groups, collapse, rename, subtree close/reopen and drag re-parenting | accepted | 2026-12-30 | M2-08 (the tab tree; v1.1.36) |
 
 # The numbers that have no file
 

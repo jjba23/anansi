@@ -47,9 +47,9 @@ Four contracts have a version of their own and they move independently:
 
 | Contract | Version today | Where the constant lives |
 | --- | --- | --- |
-| the policy bundle | 2 | `policy-version` in `(anansi policy)` and `POLICY_VERSION` in `anansi-host` |
+| the policy bundle | 3 | `policy-version` in `(anansi policy)` and `POLICY_VERSION` in `anansi-host` |
 | the window state line | 1 | `WINDOW_STATE_VERSION` in `anansi-chrome` |
-| the engine-control wire | 1 | `ENGINE_WIRE_VERSION` in `anansi-chrome` |
+| the engine-control wire | 2 | `ENGINE_WIRE_VERSION` in `anansi-chrome` |
 | the host/core socket | 1 | `protocol/schema.json` and the handshake's `protocol` |
 
 The rules are the same for each:
@@ -57,7 +57,7 @@ The rules are the same for each:
 - **A version is refused by name when it is not spoken.**
 
   The host answers a bundle of another version with a `PolicyError` sentence
-  naming both numbers (`the bundle is version 2, and this host speaks 1`); the
+  naming both numbers (`the bundle is version 2, and this host speaks 3`); the
   window answers a state of another version with `error ...` naming both numbers
   and the session ends; the socket answers `unsupported-version`.
 
@@ -287,7 +287,7 @@ same two pipes as everything above, and every line carries a prefix so a state
 and a call never share a line:
 
 - `engine <json>`, host to window: one call with its id,
-  `{"version":1,"id":<n>,"call":<verb>,...}`.  The verbs are the engine
+  `{"version":2,"id":<n>,"call":<verb>,...}`.  The verbs are the engine
   contract's calls (`attach`, `destroy`, `focus`, `set-view-rect`, `navigate`,
   `reload`, `stop`, `set-zoom`, `evaluate`, `evaluate-within`,
   `set-preload-scripts`, `find`, `set-intercept-rules`, `set-proxy`,
@@ -335,30 +335,50 @@ a JSON object with `version` and the eight sections in this order.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `version` | number | `2` today.  Required. |
+| `version` | number | `3` today.  Required. |
 | `keys` | object | the compiled keymap: `{mode, bindings: {chord: command}, prefixes: [chord], passthrough: [chord], leader, which-key: {enabled, delay-ms}}` |
 | `events` | array of strings | the host-to-core event names the core listens for, sorted |
 | `prompt` | object or `false` | `false` (or `null`) when no prompt is open; otherwise `{title, input, selected}` |
-| `intercept` | array | request rules: `{action, pattern, mode, to?, headers?}` |
+| `intercept` | array | request rules: `{action, pattern, mode, path?, domains?, exclude-domains?, party?, types?, to?, headers?}` |
 | `chrome` | object | `{theme, light, dark}`: the same value a `faces.changed` event carries |
-| `content` | array | content rules: `{kind, mode, text? , url?, when?}` |
+| `content` | array | content rules: `{kind, mode, text?, url?, when?, sites?, exclude-sites?}` |
 | `capabilities` | array of strings | the capability names the enabled modes declared, sorted |
 | `downloads` | object | `{unsafe-extensions: [name]}`: the extensions the host never opens a download with, which is the core's `(anansi download)` rule (ADR-095).  A list that is empty or missing is refused by name.  The download's safe file name and directory are the host's (ADR-099) |
 
 An **intercept** rule's `action` is one of:
 
 - `block`: refuse the request;
+- `allow`: let a request through that a `block` rule would otherwise match; an
+  `allow` rule wins over every matching `block` rule regardless of order;
 - `upgrade`: rewrite the scheme to `https`;
 - `redirect`: send the request to `to` (required for this action, refused for the
   others);
 - `headers`: set the pairs in `headers` (an object of name/value strings, at
   least one, and only for this action).
 
-Every rule names the `pattern` it matches and the `mode` that asked.
+Every rule names the `pattern` it matches and the `mode` that asked.  A
+`pattern` is a request host and matches that host and its subdomains.  An
+intercept rule also takes optional matchers that all must match:
+
+- `path`: a literal URL path and query prefix starting with `/`, compared
+  against the request's path and query including that leading `/`;
+- `domains` or `exclude-domains`: non-empty arrays of page hostnames; `domains`
+  limits the rule to pages on one of those hosts or their subdomains, and
+  `exclude-domains` exempts pages on one of those hosts or their subdomains;
+- `party`: `first-party` (the request host and page host have the same site:
+  their last two labels, or the host itself for `localhost` and IP addresses)
+  or `third-party` (any other page);
+- `types`: a non-empty array of `script`, `image`, `stylesheet`, `font`,
+  `media`, `subdocument`, `xmlhttprequest` or `ping`.
 
 A **content** rule's `kind` is `css` or `script`; it carries exactly one of `text`
 (inline) and `url` (a file the host reads), and an optional `when` of
-`document-start` or `document-end`.
+`document-start` or `document-end`.  It also takes optional `sites` or
+`exclude-sites` arrays of page hostnames: `sites` limits the rule to pages on one
+of those hosts or their subdomains, and `exclude-sites` removes those pages, with
+an exclusion winning over an inclusion.  A content rule with neither applies to
+every page.  The host checks the page's hostname before applying a scoped sheet,
+script or document-start preload; a generic rule has no host check.
 
 Unknown sections are ignored (a newer core may add one); a missing required
 section or field is refused by name, and so is an unknown action, kind or moment.

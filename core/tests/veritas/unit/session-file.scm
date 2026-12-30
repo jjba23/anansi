@@ -11,8 +11,9 @@
 ;; session makes are the proof of the lazy load: one create and one navigate for
 ;; the active tab, and nothing at all for the tab nobody is looking at.
 ;;
-;; Groups and collapse are not in the tree yet (the README says so), so they are
-;; not in this file either: a restore cannot put back what a session cannot hold.
+;; Version 2 of the session datum also carries groups, custom tab names and
+;; collapse; version 1 datums from older sessions still restore, with those
+;; fields at their defaults.
 
 (define-module (veritas unit session-file)
   #:use-module (veritas veritas)
@@ -81,6 +82,27 @@
     (session-dispatch session 'split-window-right '())
     session))
 
+;; A tree session: a group holding a renamed, collapsed tab.
+(define (a-tree-session recorded)
+  (let ((session (recording-session recorded)))
+    (session-dispatch session 'open-url (list "https://one.example/"))
+    (session-dispatch session 'tab-new (list "https://two.example/"))
+    (session-dispatch session 'tab-group '())
+    (session-prompt-input! session "text" "Work")
+    (session-prompt-input! session "key" "RET")
+    (session-dispatch session 'tab-rename '())
+    (session-prompt-input! session "text" "Inbox")
+    (session-prompt-input! session "key" "RET")
+    (session-dispatch session 'tab-toggle-collapse '())
+    session))
+
+;; Drop the version 2 clauses from a tab entry so a datum reads as version 1.
+(define (v1-tab-entry entry)
+  (cons 'tab
+        (filter (lambda (clause)
+                  (not (memq (car clause) '(name collapsed))))
+                (cdr entry))))
+
 (define session-file-suite
   (suite "a session is a file, and a restart loads one page"
     (test "the tabs, splits, pins and cursors come back"
@@ -143,6 +165,75 @@
                    (assert-false
                      (any window-view (frame-windows (tab-frame inactive)))
                      #:name "and it has no view at all")))))))))
+
+    (test "groups, custom tab names and collapse survive a save and restore"
+      (call-with-temporary-directory
+       (lambda (directory)
+         (let* ((path (string-append directory "/session.scm"))
+                (before (a-tree-session (vector '() '())))
+                (datum (session->sexp before)))
+           (write-session-file! path before)
+           (let ((restored (recording-session (vector '() '()))))
+             (session-restore! restored (read-session-file path))
+             (let* ((workspace (session-workspace restored))
+                    (groups (workspace-groups workspace))
+                    (group (car groups))
+                    (tab (second (workspace-tabs workspace)))
+                    (active (workspace-active-tab workspace)))
+               (assert-equal #:expect 1
+                 #:got (workspace-group-count workspace)
+                 #:name "the group is back")
+               (assert-equal #:expect "Work"
+                 #:got (tab-group-name group)
+                 #:name "with its name")
+               (assert-equal #:expect "blue"
+                 #:got (tab-group-color group)
+                 #:name "with its colour")
+               (assert-true (tab-group-collapsed? group)
+                 #:name "and its collapsed state")
+               (assert-equal #:expect "Inbox"
+                 #:got (tab-name tab)
+                 #:name "the tab's custom name is back")
+               (assert-equal #:expect (tab-group-id group)
+                 #:got (tab-parent tab)
+                 #:name "and the tab hangs inside the group")
+               (assert-equal #:expect "Inbox"
+                 #:got (tab-title active)
+                 #:name "the active tab is still the renamed one")
+               (assert-equal #:expect (tab-group-id group)
+                 #:got (tab-parent active)
+                 #:name "and is still inside the group")
+               (assert-equal #:expect datum
+                 #:got (session->sexp restored)
+                 #:name "the version 2 datum comes back unchanged")))))))
+
+    (test "a version 1 session datum still restores with tree defaults"
+      (let* ((before (a-day-session (vector '() '())))
+             (datum (session->sexp before))
+             (v1 (cons 'anansi-session
+                       (cons (list 'version 1)
+                             (map (lambda (entry)
+                                    (if (eq? (car entry) 'tab)
+                                      (v1-tab-entry entry)
+                                      entry))
+                                  (cddr datum))))))
+        (let ((restored (recording-session (vector '() '()))))
+          (session-restore! restored v1)
+          (let* ((workspace (session-workspace restored))
+                 (tabs (workspace-tabs workspace)))
+            (assert-equal #:expect 2
+              #:got (length tabs)
+              #:name "both version 1 tabs restore")
+            (assert-true (tab-pinned? (car tabs))
+              #:name "with the pin preserved")
+            (assert-equal #:expect #f
+              #:got (tab-name (car tabs))
+              #:name "an unnamed tab has no custom name")
+            (assert-false (tab-collapsed? (car tabs))
+              #:name "and a tab starts expanded")
+            (assert-equal #:expect '(version 2)
+              #:got (cadr (session->sexp restored))
+              #:name "the restored session writes as the current datum")))))
 
     (test "a torn or foreign session is ignored, not restored"
       (call-with-temporary-directory

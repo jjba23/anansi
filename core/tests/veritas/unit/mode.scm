@@ -179,7 +179,7 @@
         #:name "a mode declaring no capability is still a mode"))
 
     ;; ====== The rules a mode compiles for the host (M3-08, M6-01b) ======
-    (test "a mode compiles a block or an upgrade rule, and refuses the rest"
+    (test "a mode compiles a block, allow or upgrade rule, and refuses the rest"
       (let ((block-rules (list (list (cons "action" "block")
                                      (cons "pattern" "ads.example.com"))))
             (upgrade-rules (list (list (cons "action" "upgrade")
@@ -215,6 +215,97 @@
                                              (cons "pattern" "ads.example.com")
                                              (cons "redirect" "https://x.example"))))
         #:name "a key no action reads is refused by name"))
+
+    (test "an intercept rule carries path, domain, party and type matchers"
+      (let* ((rules
+              (list
+               (list (cons "action" "block")
+                     (cons "pattern" "example.com")
+                     (cons "path" "/ads/")
+                     (cons "domains" (vector "example.com" "news.example.com"))
+                     (cons "exclude-domains" (vector "skip.example.com"))
+                     (cons "party" "third-party")
+                     (cons "types" (vector "script" "image")))
+               (list (cons "action" "allow")
+                     (cons "pattern" "example.com")
+                     (cons "types" (vector "script")))))
+             (scoped (make-mode 'scoped
+                                "Block requests with matchers."
+                                #:intercept rules)))
+        (assert-true (mode? scoped)
+          #:name "a rule with every matcher is accepted")
+        (assert-equal #:expect rules
+          #:got (mode-intercept-rules scoped #f #f)
+          #:name "the matchers come back as they were written"))
+      (assert-matches #:pattern (make-regexp "path starts with")
+        #:got (intercept-refusal
+               (list (list (cons "action" "block")
+                           (cons "pattern" "example.com")
+                           (cons "path" "ads/"))))
+        #:name "a path must start with '/'")
+      (assert-matches #:pattern (make-regexp "party is one of")
+        #:got (intercept-refusal
+               (list (list (cons "action" "block")
+                           (cons "pattern" "example.com")
+                           (cons "party" "second-party"))))
+        #:name "the party is first-party or third-party")
+      (assert-matches #:pattern (make-regexp "types is a non-empty vector")
+        #:got (intercept-refusal
+               (list (list (cons "action" "block")
+                           (cons "pattern" "example.com")
+                           (cons "types" (vector "bogus")))))
+        #:name "a resource type outside the closed set is refused")
+      (assert-matches #:pattern (make-regexp "types is a non-empty vector")
+        #:got (intercept-refusal
+               (list (list (cons "action" "block")
+                           (cons "pattern" "example.com")
+                           (cons "types" "script"))))
+        #:name "types must be a vector, not one string")
+      (assert-matches #:pattern (make-regexp "domains is a non-empty vector")
+        #:got (intercept-refusal
+               (list (list (cons "action" "block")
+                           (cons "pattern" "example.com")
+                           (cons "domains" "example.com"))))
+        #:name "domains must be a vector, not one string")
+      (assert-matches #:pattern (make-regexp "exclude-domains is a non-empty")
+        #:got (intercept-refusal
+               (list (list (cons "action" "block")
+                           (cons "pattern" "example.com")
+                           (cons "exclude-domains" "skip.example.com"))))
+        #:name "exclude-domains must be a vector, not one string"))
+
+    (test "a content rule carries site scopes and refuses a bad one"
+      (let* ((rule (list (cons "kind" "css")
+                         (cons "text" "body { background: #101010; }")
+                         (cons "sites" (vector "example.com"))
+                         (cons "exclude-sites" (vector "skip.example.com"))))
+             (scoped (make-mode 'scoped-sheet
+                                "Style example.com but not its skip host."
+                                #:content (list rule))))
+        (assert-true (mode? scoped)
+          #:name "a sheet with sites and exclude-sites is accepted")
+        (assert-equal #:expect (list rule)
+          #:got (mode-content-rules scoped #f #f)
+          #:name "the content scope comes back as it was written"))
+      (let ((refuse-content
+             (lambda (rule)
+               (refusal-message
+                (lambda ()
+                  (make-mode 'bad-sheet
+                             "A sheet with a bad scope."
+                             #:content (list rule)))))))
+        (assert-matches #:pattern (make-regexp "sites is a non-empty vector")
+          #:got (refuse-content
+                 (list (cons "kind" "css")
+                       (cons "text" "body {}")
+                       (cons "sites" "example.com")))
+          #:name "sites must be a vector, not one string")
+        (assert-matches #:pattern (make-regexp "exclude-sites is a non-empty")
+          #:got (refuse-content
+                 (list (cons "kind" "css")
+                       (cons "text" "body {}")
+                       (cons "exclude-sites" "example.com")))
+          #:name "a string exclude-sites is refused")))
 
     (test "a mode compiles a headers rule, and the nested headers come back intact"
       (let* ((rule (list (cons "action" "headers")

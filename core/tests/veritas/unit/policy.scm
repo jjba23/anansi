@@ -100,9 +100,9 @@
 
     (test "the bundle is versioned and lists the eight sections in the spec's order"
       (let ((policy (bundle)))
-        (assert-equal #:expect 2
+        (assert-equal #:expect 3
           #:got (policy-version)
-          #:name "the bundle's version is 2")
+          #:name "the bundle's version is 3")
         (assert-equal #:expect '(keys events prompt intercept chrome content
                                       capabilities downloads)
           #:got (policy-sections)
@@ -293,7 +293,7 @@
         (assert-length #:expect 9
           #:got rows
           #:name "the version and one row per section")
-        (assert-equal #:expect "Policy version 2"
+        (assert-equal #:expect "Policy version 3"
           #:got (car rows)
           #:name "the first row names the version")
         (assert-matches #:pattern (make-regexp "^keys: normal; bindings ")

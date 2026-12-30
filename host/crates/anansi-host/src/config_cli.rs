@@ -40,6 +40,14 @@ use anansi_platform::Platform as _;
 /// expecting the child to guess a platform directory.
 pub const CONFIG_VARIABLE: &str = "ANANSI_CONFIG";
 
+/// The variable that names the configuration directory the launcher resolved.
+///
+/// User mode files live in `modes/` inside this directory (ADR-106).  A run with a
+/// configuration file uses the file's directory; a run without one still has the
+/// platform's configuration directory, so a `modes/` directory works without a
+/// `config.scm` beside it.
+pub const CONFIG_DIR_VARIABLE: &str = "ANANSI_CONFIG_DIR";
+
 /// The variable that asks the core for a diagnostic action instead of a session.
 pub const CONFIG_ACTION_VARIABLE: &str = "ANANSI_CONFIG_ACTION";
 
@@ -495,16 +503,25 @@ pub fn parse(arguments: &[String]) -> Result<Action, String> {
     }
 }
 
+/// The platform's configuration directory, whether or not it exists.
+///
+/// `None` when the platform cannot resolve a config directory at all (no
+/// `HOME`, no `XDG_CONFIG_HOME`, no override): a launcher that invented one
+/// would be a second answer to where a user's file lives.
+pub fn default_dir() -> Option<PathBuf> {
+    platform()
+        .paths()
+        .ok()
+        .map(|paths| paths.config().to_path_buf())
+}
+
 /// The platform's default configuration file, whether or not it exists.
 ///
 /// `None` when the platform cannot resolve a config directory at all (no
 /// `HOME`, no `XDG_CONFIG_HOME`, no override): a launcher that invented one
 /// would be a second answer to where a user's file lives.
 pub fn default_path() -> Option<PathBuf> {
-    platform()
-        .paths()
-        .ok()
-        .map(|paths| paths.config().join(CONFIG_FILE))
+    default_dir().map(|directory| directory.join(CONFIG_FILE))
 }
 
 #[cfg(test)]

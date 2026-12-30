@@ -62,6 +62,7 @@
             make-password-backend
             make-pass-backend
             make-keepassxc-backend
+            make-onepassword-backend
             pass-entry-path
             keepassxc-entry-path
             pass-list-output->names
@@ -747,6 +748,339 @@ entry secret on standard input.  A missing
    "keepassxc"
    (lambda (origin) (keepassxc-list runner database password key-file origin))
    (lambda (credential) (keepassxc-save runner database password key-file credential))))
+
+;; ====== The 1Password backend ======
+
+;; 1Password is a hosted vault behind the `op` CLI.  The adapter keeps the same
+;; origin key as the other backends: a login belongs to one canonical origin and
+;; one user name, and it is stored as a Login item whose website URL is that
+;; origin.  `op` handles sign-in itself -- the desktop app integration, a service
+;; account token in the environment or an `op signin` session -- so the adapter
+;; never reads or stores a 1Password account password.
+;;
+;; A secret must not be visible in a process list.  `op item create` and
+;; `op item edit` accept an item JSON template on standard input, so the item's
+;; password is written to the pipe and never to an argument.  `op item create -`
+;; is the documented stdin form; `op item edit ITEM` reads the piped item JSON.
+;; The adapter lists login items, gets each item's fields, filters by the
+;; canonical website origin and sorts by user name.  The item ID is the
+;; credential's backend name.
+
+(define %onepassword-json-failure (list 'failure))
+
+(define (onepassword-json procedure text subject)
+  (let ((datum (catch #t
+                      (lambda () (json->scm (open-input-string text)))
+                      (lambda arguments %onepassword-json-failure))))
+    (if (eq? datum %onepassword-json-failure)
+      (refuse procedure "the 1Password CLI answered ~a with invalid JSON" subject)
+      datum)))
+
+(define (onepassword-json-object? value)
+  (and (list? value) (every pair? value)))
+
+(define (onepassword-run runner mode arguments stdin)
+  (let ((result (runner mode arguments stdin)))
+    (unless (and (pair? result) (integer? (car result)) (string? (cdr result)))
+      (refuse 'onepassword-run
+              "a 1Password runner answers (status . output), not ~s" result))
+    result))
+
+(define (onepassword-read-refusal procedure subject status)
+  (if (= status 127)
+    (refuse procedure "the op executable was not found")
+    (refuse procedure
+            (string-append "the 1Password CLI could not read ~a (status ~a); "
+                           "it may be locked or not signed in")
+            subject status)))
+
+(define (onepassword-write-refusal procedure status)
+  (if (= status 127)
+    (refuse procedure "the op executable was not found")
+    (refuse procedure
+            (string-append "the 1Password CLI refused to save the login "
+                           "(status ~a); it may be locked or not signed in")
+            status)))
+
+(define (onepassword-vault-args vault)
+  (if vault (list "--vault" vault) '()))
+
+(define (onepassword-item-fields item)
+  (let ((fields (assoc-ref item "fields")))
+    (if (vector? fields) (vector->list fields) '())))
+
+(define (onepassword-field-with-id? field id)
+  (equal? (assoc-ref field "id") id))
+
+(define (onepassword-field-purpose? field purpose)
+  (equal? (assoc-ref field "purpose") purpose))
+
+;; Built-in login fields have a purpose; a field with the matching id is the
+;; fallback for a template or an older item that omitted the purpose.
+(define (onepassword-field item id purpose)
+  (or (find (lambda (field)
+              (and (onepassword-json-object? field)
+                (onepassword-field-purpose? field purpose)))
+            (onepassword-item-fields item))
+      (find (lambda (field)
+              (and (onepassword-json-object? field)
+                (onepassword-field-with-id? field id)))
+            (onepassword-item-fields item))))
+
+(define (onepassword-field-value item id purpose)
+  (let* ((field (onepassword-field item id purpose))
+         (value (and field (assoc-ref field "value"))))
+    (and (string? value) (not (string-null? value))
+      (not (string-contains value "\n"))
+      (not (string-contains value "\r"))
+      value)))
+
+;; An item can carry its websites in the top-level `urls` array or in a
+;; built-in `website` URL field.  Both shapes name the same origin, so a login
+;; saved by anansi or in the 1Password app matches either way.  The item list
+;; summary carries the `urls` array too, which lets the adapter skip an item
+;; whose summary already names another site before reading its fields.
+(define (onepassword-url-hrefs item)
+  (let ((urls (assoc-ref item "urls")))
+    (if (vector? urls)
+      (filter-map (lambda (entry)
+                    (and (onepassword-json-object? entry)
+                      (let ((href (assoc-ref entry "href")))
+                        (and (string? href) href))))
+                  (vector->list urls))
+      '())))
+
+(define (onepassword-extra-url-hrefs item)
+  (filter-map (lambda (field)
+                (and (onepassword-json-object? field)
+                  (equal? (assoc-ref field "type") "URL")
+                  (let ((id (assoc-ref field "id"))
+                        (label (assoc-ref field "label"))
+                        (value (assoc-ref field "value")))
+                    (and (or (equal? id "website")
+                           (and (string? label) (string-ci=? label "website")))
+                      (string? value) value))))
+              (onepassword-item-fields item)))
+
+(define (onepassword-hrefs-match? hrefs canonical)
+  (any (lambda (href)
+         (let ((origin (url-origin href)))
+           (and origin (string=? origin canonical))))
+       hrefs))
+
+(define (onepassword-item-origin? item canonical)
+  (onepassword-hrefs-match? (append (onepassword-url-hrefs item)
+                                   (onepassword-extra-url-hrefs item))
+                             canonical))
+
+;; A summary with no URLs is read in full: older or minimal list output may omit
+;; them.  A summary that names URLs for another site cannot match.
+(define (onepassword-summary-skip? entry canonical)
+  (let ((hrefs (onepassword-url-hrefs entry)))
+    (and (pair? hrefs) (not (onepassword-hrefs-match? hrefs canonical)))))
+
+(define (onepassword-list-entries text)
+  (let ((datum (onepassword-json 'onepassword-list text "the item list")))
+    (unless (vector? datum)
+      (refuse 'onepassword-list
+              "the 1Password CLI answered the item list with JSON that is not a list"))
+    (map (lambda (entry)
+           (let ((id (and (onepassword-json-object? entry)
+                       (assoc-ref entry "id"))))
+             (unless (and (string? id) (not (string-null? id)))
+               (refuse 'onepassword-list
+                       "the 1Password CLI answered an item list entry without an id"))
+             entry))
+         (vector->list datum))))
+
+(define (onepassword-item object-text id)
+  (let ((datum (onepassword-json 'onepassword-list object-text
+                                 (format #f "item ~a" id))))
+    (unless (onepassword-json-object? datum)
+      (refuse 'onepassword-list
+              "the 1Password CLI answered item ~a with JSON that is not an object"
+              id))
+    datum))
+
+(define (onepassword-canonical procedure origin)
+  (or (url-origin origin)
+    (refuse procedure "~s is not an http or https origin" origin)))
+
+;; Return `(ID . ITEM)` pairs for every login item whose website matches CANONICAL.
+;; The item list supplies the IDs and their summary URLs; each non-skipped item's
+;; JSON supplies its fields and URLs.
+(define (onepassword-items runner vault canonical)
+  (let* ((list-args (append (list "item" "list" "--categories" "login"
+                                  "--format" "json")
+                            (onepassword-vault-args vault)))
+         (answer (onepassword-run runner 'read list-args #f))
+         (status (car answer)))
+    (unless (zero? status)
+      (onepassword-read-refusal 'onepassword-list "the login items" status))
+    (filter (lambda (entry)
+              (onepassword-item-origin? (cdr entry) canonical))
+            (filter-map (lambda (entry)
+                          (let ((id (assoc-ref entry "id")))
+                            (and (not (onepassword-summary-skip? entry canonical))
+                              (let* ((args (append
+                                           (list "item" "get" id "--format" "json")
+                                           (onepassword-vault-args vault)))
+                                     (shown (onepassword-run runner 'read args #f)))
+                                (unless (zero? (car shown))
+                                  (onepassword-read-refusal
+                                   'onepassword-list
+                                   (format #f "item ~a" id)
+                                   (car shown)))
+                                (cons id (onepassword-item (cdr shown) id))))))
+                        (onepassword-list-entries (cdr answer))))))
+
+(define (onepassword-list runner vault origin)
+  (let* ((canonical (onepassword-canonical 'onepassword-list origin))
+         (items (onepassword-items runner vault canonical)))
+    (sort (filter-map (lambda (entry)
+                        (let ((username (onepassword-field-value
+                                         (cdr entry) "username" "USERNAME"))
+                              (secret (onepassword-field-value
+                                       (cdr entry) "password" "PASSWORD")))
+                          (and username secret
+                            (%make-credential canonical username secret (car entry)))))
+                      items)
+          (lambda (left right)
+            (string<? (credential-username left) (credential-username right))))))
+
+(define (onepassword-json-set object key value)
+  (if (assoc key object)
+    (map (lambda (pair)
+           (if (and (pair? pair) (equal? (car pair) key))
+             (cons key value)
+             pair))
+         object)
+    (append object (list (cons key value)))))
+
+(define (onepassword-field-predicate id purpose)
+  (lambda (field)
+    (and (onepassword-json-object? field)
+      (or (onepassword-field-purpose? field purpose)
+        (onepassword-field-with-id? field id)))))
+
+(define (onepassword-update-field fields id purpose type label value)
+  (let* ((entries (if (vector? fields) (vector->list fields) '()))
+         (predicate (onepassword-field-predicate id purpose))
+         (found? (any predicate entries))
+         (new-field (list (cons "id" id)
+                          (cons "type" type)
+                          (cons "purpose" purpose)
+                          (cons "label" label)
+                          (cons "value" value)))
+         (next (if found?
+                 (map (lambda (field)
+                        (if (and (onepassword-json-object? field)
+                              (predicate field))
+                          (onepassword-json-set field "value" value)
+                          field))
+                      entries)
+                 (append entries (list new-field)))))
+    (list->vector next)))
+
+(define (onepassword-edited-item item username secret)
+  (let* ((fields (onepassword-update-field
+                  (assoc-ref item "fields")
+                  "username" "USERNAME" "STRING" "username" username))
+         (fields (onepassword-update-field
+                  fields "password" "PASSWORD" "CONCEALED" "password" secret)))
+    (onepassword-json-set item "fields" fields)))
+
+(define (onepassword-create-template origin username secret)
+  (scm->json-string
+   (list (cons "title" (format #f "~a (~a)" origin username))
+         (cons "category" "LOGIN")
+         (cons "fields"
+               (vector
+                (list (cons "id" "username")
+                      (cons "type" "STRING")
+                      (cons "purpose" "USERNAME")
+                      (cons "label" "username")
+                      (cons "value" username))
+                (list (cons "id" "password")
+                      (cons "type" "CONCEALED")
+                      (cons "purpose" "PASSWORD")
+                      (cons "label" "password")
+                      (cons "value" secret))
+                (list (cons "id" "notesPlain")
+                      (cons "type" "STRING")
+                      (cons "purpose" "NOTES")
+                      (cons "label" "notesPlain")
+                      (cons "value" "")))))))
+
+(define (onepassword-save runner vault credential)
+  (let* ((origin (onepassword-canonical 'onepassword-save
+                                        (credential-origin credential)))
+         (username (credential-username credential))
+         (secret (credential-secret credential))
+         (matches (onepassword-items runner vault origin))
+         (existing (find (lambda (entry)
+                           (equal? (onepassword-field-value
+                                    (cdr entry) "username" "USERNAME")
+                                   username))
+                         matches)))
+    (if existing
+      (let* ((id (car existing))
+             (edited (onepassword-edited-item (cdr existing) username secret))
+             (args (append (list "item" "edit" id)
+                           (onepassword-vault-args vault)))
+             (answer (onepassword-run runner 'write-read args
+                                      (scm->json-string edited))))
+        (unless (zero? (car answer))
+          (onepassword-write-refusal 'onepassword-save (car answer)))
+        (%make-credential origin username secret id))
+      (let* ((args (append (list "item" "create" "--format" "json"
+                                 "--url" origin)
+                           (onepassword-vault-args vault)
+                           (list "-")))
+             (answer (onepassword-run runner 'write-read args
+                                      (onepassword-create-template
+                                       origin username secret))))
+        (unless (zero? (car answer))
+          (onepassword-write-refusal 'onepassword-save (car answer)))
+        (let* ((created (onepassword-json 'onepassword-save (cdr answer)
+                                          "the created item"))
+               (id (and (onepassword-json-object? created)
+                     (assoc-ref created "id"))))
+          (unless (and (string? id) (not (string-null? id)))
+            (refuse 'onepassword-save
+                    "the 1Password CLI did not answer the new item's id"))
+          (%make-credential origin username secret id))))))
+
+(define* (make-onepassword-backend runner #:key (vault #f))
+  "Return a password backend over 1Password, using RUNNER for every command.
+
+RUNNER is called as @code{(runner MODE ARGUMENTS STDIN)} and answers
+@code{(STATUS . OUTPUT)}; it supplies the @code{op} executable.  MODE is
+@code{read} for `op item list` and `op item get`, and @code{write-read} for
+`op item create` and `op item edit`, which write an item JSON template on
+standard input and answer with the command's output.  VAULT is an optional vault
+name or ID; @code{#f} lets `op` use the account's default vault.
+
+LIST reads `op item list --categories login --format json`, gets each login
+item, keeps the items whose website matches the canonical origin, and answers
+their credentials sorted by user name.  Each credential's name is the 1Password
+item ID.  SAVE updates the existing item for the same origin and user name, or
+creates a new Login item with the origin as its website; both send the item JSON
+template on standard input, never the secret in an argument.  `op` handles
+sign-in itself, so a missing executable, a locked account and a signed-out CLI
+are named refusals.
+"
+  (unless (procedure? runner)
+    (refuse 'make-onepassword-backend "a 1Password runner is a procedure, not ~s"
+            runner))
+  (when vault
+    (unless (and (string? vault) (not (string-null? vault)))
+      (refuse 'make-onepassword-backend
+              "a 1Password vault is a non-empty string or #f, not ~s" vault)))
+  (%make-password-backend
+   "onepassword"
+   (lambda (origin) (onepassword-list runner vault origin))
+   (lambda (credential) (onepassword-save runner vault credential))))
 
 ;; ====== Filling and reading the page ======
 

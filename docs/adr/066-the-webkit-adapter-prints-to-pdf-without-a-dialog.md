@@ -105,7 +105,8 @@ ended.
   output byte for byte would be a test of WebKit's version rather than of this
   adapter.
 - **Accessibility and request rules are untouched.**  The accessibility tree stays
-  `no`, request rules stay `negotiated` (block only), and the native widget in the
+  `no`, request rules stay `negotiated` (block only in this slice; ADR-068 and its
+  amendment for issue #57 add allow and matchers), and the native widget in the
   chrome window is still follow-up work.
 
 ## What this does not decide

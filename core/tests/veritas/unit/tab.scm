@@ -272,20 +272,33 @@
             #:got (workspace-strip-revision workspace)
             #:name "both the switch and the close moved the revision"))))
 
-    (test "closing a tab with children, or the last tab, is refused by name"
+    (test "closing a parent closes its whole subtree and keeps a survivor"
       (let* ((workspace (workspace-on (page)))
-             (parent (workspace-add! workspace 1 (frame-for (page #:id "b2"))))
+             (second (workspace-add! workspace 1 (frame-for (page #:id "b2"))))
+             (parent (workspace-add! workspace 1 (frame-for (page #:id "b3"))))
              (child (workspace-add! workspace (tab-id parent)
-                                    (frame-for (page #:id "b3")))))
-        (assert-matches #:pattern (make-regexp "has children")
-          #:got (refusal-message
-                 (lambda () (workspace-close! workspace (tab-id parent))))
-          #:name "a parent is not silently closed with its subtree")
-        (workspace-close! workspace (tab-id child))
-        (workspace-close! workspace (tab-id parent))
-        (assert-equal #:expect 1
+                                    (frame-for (page #:id "b4")))))
+        (workspace-activate! workspace (tab-id child))
+        (assert-equal #:expect '(1 2 3 4)
+          #:got (ids (workspace-tabs workspace))
+          #:name "the branch is in tree order before closing")
+        (assert-equal #:expect (tab-id second)
+          #:got (tab-id (workspace-close-survivor workspace (tab-id parent)))
+          #:name "the survivor is the nearest tab before the branch")
+        (let ((active (workspace-close! workspace (tab-id parent))))
+          (assert-equal #:expect 2
+            #:got (tab-id active)
+            #:name "the tab before the branch becomes active")
+          (assert-equal #:expect '(1 2)
+            #:got (ids (workspace-tabs workspace))
+            #:name "the parent and its child are both gone"))
+        (assert-equal #:expect 2
           #:got (workspace-tab-count workspace)
-          #:name "a workspace can get back to one tab")
+          #:name "a workspace can get back to two tabs")
+        (assert-matches #:pattern (make-regexp "closing .* would close every tab")
+          #:got (refusal-message (lambda () (workspace-close! workspace 1)))
+          #:name "closing a branch holding every tab is refused")
+        (workspace-close! workspace (tab-id second))
         (assert-matches #:pattern (make-regexp "one tab")
           #:got (refusal-message (lambda () (workspace-close! workspace 1)))
           #:name "but not to none")))
@@ -373,7 +386,255 @@
           #:name "the tab showing the buffer is the one to touch")
         (assert-equal #:expect #f
           #:got (workspace-tab-of-buffer workspace (page #:id "b9"))
-          #:name "a buffer no tab shows answers #f")))))
+          #:name "a buffer no tab shows answers #f")))
+
+    (test "closing a subtree picks the tab after it when nothing precedes it"
+      (let* ((workspace (workspace-on (page)))
+             (child (workspace-add! workspace 1 (frame-for (page #:id "b2"))))
+             (last (workspace-add! workspace #f (frame-for (page #:id "b3")))))
+        (workspace-activate! workspace (tab-id child))
+        (assert-equal #:expect (tab-id last)
+          #:got (tab-id (workspace-close-survivor workspace 1))
+          #:name "closing the first branch picks the nearest following tab")
+        (let ((active (workspace-close! workspace 1)))
+          (assert-equal #:expect (tab-id last)
+            #:got (tab-id active)
+            #:name "closing the first branch activates that following tab"))
+        (assert-equal #:expect (tab-id last)
+          #:got (tab-id (workspace-active-tab workspace))
+          #:name "the surviving tab is the one shown")))
+
+    (test "a tab name is strip data and a blank name clears it"
+      (let* ((workspace (workspace-on (page)))
+             (tab (workspace-active-tab workspace)))
+        (workspace-rename-tab! workspace (tab-id tab) "  Work  ")
+        (assert-equal #:expect "Work"
+          #:got (tab-title tab)
+          #:name "the custom name is trimmed and becomes the title")
+        (assert-equal #:expect "Work"
+          #:got (strip-row-title (car (workspace-strip workspace)))
+          #:name "the strip row draws the custom name")
+        (workspace-rename-tab! workspace (tab-id tab) "   ")
+        (assert-equal #:expect "Example Domain"
+          #:got (tab-title tab)
+          #:name "a blank name falls back to the page title")))
+
+    (test "a group names, colours and wraps a branch without moving its frame"
+      (let* ((workspace (workspace-on (page)))
+             (tab (workspace-active-tab workspace))
+             (group (workspace-add-group! workspace #f "Work" #:color "purple"))
+             (gid (tab-group-id group)))
+        (workspace-reparent! workspace gid #f)
+        (workspace-reparent! workspace (tab-id tab) gid)
+        (assert-equal #:expect 2
+          #:got gid
+          #:name "the group gets the next shared node id")
+        (assert-equal #:expect "purple"
+          #:got (tab-group-color group)
+          #:name "the colour is the named palette colour")
+        (assert-equal #:expect '(group tab)
+          #:got (map strip-row-kind (workspace-strip workspace))
+          #:name "the strip lists the group row before its child")
+        (let ((rows (workspace-strip workspace)))
+          (assert-equal #:expect '(0 1)
+            #:got (map strip-row-depth rows)
+            #:name "the group is at depth zero and the tab one below")
+          (assert-equal #:expect '("purple" "purple" "purple")
+            #:got (list (strip-row-color (car rows))
+                        (strip-row-color (cadr rows))
+                        (strip-row-group-color (cadr rows)))
+            #:name "the group and child rows carry the colour")
+          (assert-equal #:expect "Work"
+            #:got (strip-row-group-name (cadr rows))
+            #:name "the child row carries the group name")
+          (assert-equal #:expect gid
+            #:got (strip-row-group-id (cadr rows))
+            #:name "the child row carries the group id")
+          (assert-equal #:expect "Work"
+            #:got (strip-row-title (car rows))
+            #:name "the group row title is the group name"))
+        (workspace-rename-group! workspace gid "Reading")
+        (assert-equal #:expect "Reading"
+          #:got (tab-group-name group)
+          #:name "a group can be renamed")
+        (assert-matches #:pattern (make-regexp "needs a name")
+          #:got (refusal-message
+                 (lambda () (workspace-rename-group! workspace gid " ")))
+          #:name "a blank group name is refused")
+        (assert-matches #:pattern (make-regexp "colour is one of")
+          #:got (refusal-message
+                 (lambda ()
+                   (make-tab-group #:id 9 #:name "Bad" #:color "chartreuse")))
+          #:name "a colour outside the palette is refused")))
+
+    (test "collapsing a node hides its descendants from the strip and the walk"
+      (let* ((workspace (workspace-on (page)))
+             (group (workspace-add-group! workspace #f "Work" #:color "blue"))
+             (gid (tab-group-id group))
+             (child (workspace-add! workspace gid
+                                    (frame-for (page #:id "b2" #:title "Child")))))
+        (workspace-activate! workspace (tab-id child))
+        (assert-equal #:expect '(1 3)
+          #:got (ids (workspace-visible-tabs workspace))
+          #:name "the tab inside the group is visible while expanded")
+        (workspace-toggle-collapse! workspace gid)
+        (assert-equal #:expect '(tab group)
+          #:got (map strip-row-kind (workspace-strip workspace))
+          #:name "a collapsed group hides its child row")
+        (assert-equal #:expect #t
+          #:got (strip-row-collapsed? (cadr (workspace-strip workspace)))
+          #:name "the group row says it is collapsed")
+        (assert-equal #:expect #t
+          #:got (strip-row-active? (cadr (workspace-strip workspace)))
+          #:name "the collapsed group row is active when it holds the active tab")
+        (assert-equal #:expect '(1)
+          #:got (ids (workspace-visible-tabs workspace))
+          #:name "the visible walk skips the hidden child")
+        (assert-equal #:expect 2
+          #:got (workspace-tab-count workspace)
+          #:name "the hidden tab still exists in the workspace")
+        (assert-equal #:expect 1
+          #:got (tab-id (workspace-next workspace))
+          #:name "tab-next walks only visible tabs")
+        (workspace-toggle-collapse! workspace gid)
+        (assert-equal #:expect '(1 3)
+          #:got (ids (workspace-visible-tabs workspace))
+          #:name "expanding shows the child again")
+        (workspace-toggle-collapse! workspace (tab-id child))
+        (assert-equal #:expect #t
+          #:got (strip-row-collapsed? (list-ref (workspace-strip workspace) 2))
+          #:name "a tab can be collapsed too")))
+
+    (test "reparenting moves a branch under a group, before or after a sibling"
+      (let* ((workspace (workspace-on (page)))
+             (second (workspace-add! workspace #f (frame-for (page #:id "b2"))))
+             (third (workspace-add! workspace #f (frame-for (page #:id "b3"))))
+             (group (workspace-add-group! workspace #f "Work" #:color "green"))
+             (gid (tab-group-id group)))
+        (workspace-reparent! workspace (tab-id second) gid)
+        (assert-equal #:expect (list (tab-id second))
+          #:got (map tab-id (workspace-subtree-tabs workspace gid))
+          #:name "the dragged tab becomes a child of the group")
+        (assert-equal #:expect gid
+          #:got (tab-parent second)
+          #:name "the tab names the group as its parent")
+        (workspace-reparent! workspace (tab-id third) gid
+                             #:before (tab-id second))
+        (assert-equal #:expect (list (tab-id third) (tab-id second))
+          #:got (map tab-id (workspace-subtree-tabs workspace gid))
+          #:name "before puts the dragged tab ahead of its sibling")
+        (assert-matches #:pattern (make-regexp "inside itself")
+          #:got (refusal-message
+                 (lambda ()
+                   (workspace-reparent! workspace gid (tab-id second))))
+          #:name "a move into the moved branch's own subtree is refused")
+        (workspace-reparent! workspace (tab-id second) #f #:before 1)
+        (assert-equal #:expect (list (tab-id second) 1 gid (tab-id third))
+          #:got (map (lambda (node)
+                       (if (tab? node) (tab-id node) (tab-group-id node)))
+                     (workspace-nodes workspace))
+          #:name "reparenting to the root before a row restores root order")))
+
+    (test "a pinned root cannot be grouped, and groups can be rebuilt whole"
+      (let* ((workspace (workspace-on (page)))
+             (root (workspace-active-tab workspace))
+             (child (workspace-add! workspace #f (frame-for (page #:id "b2"))))
+             (group (workspace-add-group! workspace #f "Work"
+                                          #:color "orange" #:collapsed #t)))
+        (workspace-pin! workspace (tab-id root))
+        (assert-matches #:pattern (make-regexp "pinned tab")
+          #:got (refusal-message
+                 (lambda ()
+                   (workspace-reparent! workspace (tab-id root)
+                                        (tab-group-id group))))
+          #:name "a pinned root stays outside groups")
+        (let* ((nodes (workspace-nodes workspace))
+               (specs (map (lambda (node)
+                             (if (tab? node)
+                               (list 'tab (tab-id node) (tab-parent node)
+                                     (tab-frame node) (tab-pinned? node)
+                                     (tab-lifecycle node) (tab-name node)
+                                     (tab-collapsed? node))
+                               (list 'group (tab-group-id node)
+                                     (tab-group-parent node)
+                                     (tab-group-name node)
+                                     (tab-group-color node)
+                                     (tab-group-collapsed? node))))
+                           nodes))
+               (rebuilt (workspace-rebuild-nodes specs (tab-id root))))
+          (assert-equal #:expect (length nodes)
+            #:got (length (workspace-nodes rebuilt))
+            #:name "rebuild keeps every node")
+          (assert-equal #:expect '("Work" "orange")
+            #:got (list (tab-group-name (workspace-group rebuilt
+                                                         (tab-group-id group)))
+                        (tab-group-color (workspace-group rebuilt
+                                                         (tab-group-id group))))
+            #:name "rebuild keeps the group name and colour")
+          (assert-equal #:expect #t
+            #:got (tab-group-collapsed?
+                   (workspace-group rebuilt (tab-group-id group)))
+            #:name "rebuild keeps the collapse flag")
+          (assert-matches #:pattern (make-regexp "parent loop")
+            #:got (refusal-message
+                   (lambda ()
+                     (workspace-rebuild-nodes
+                      (list (list 'tab 1 2 (frame-for (page)) #f 'live #f #f)
+                            (list 'tab 2 1 (frame-for (page)) #f 'live #f #f))
+                      1)))
+            #:name "a parent loop is refused by name"))
+        (assert-matches #:pattern (make-regexp "holds no tab")
+          #:got (refusal-message
+                 (lambda () (workspace-subtree-nodes workspace 99)))
+          #:name "an unknown node is refused by name")))
+
+    (test "a close survivor can be a tab hidden under a collapsed group"
+      (let* ((workspace (workspace-on (page)))
+             (root (workspace-active-tab workspace))
+             (hidden (workspace-add! workspace #f (frame-for (page #:id "b2"))))
+             (group (workspace-add-group! workspace #f "Hidden" #:color "blue"))
+             (gid (tab-group-id group)))
+        (workspace-reparent! workspace (tab-id hidden) gid)
+        (workspace-toggle-collapse! workspace gid)
+        (workspace-activate! workspace (tab-id root))
+        (assert-equal #:expect (tab-id hidden)
+          #:got (tab-id (workspace-close-survivor workspace (tab-id root)))
+          #:name "the hidden tab is the survivor rather than no tab")
+        (workspace-close! workspace (tab-id root))
+        (assert-equal #:expect (tab-id hidden)
+          #:got (tab-id (workspace-active-tab workspace))
+          #:name "and becomes active when the visible root closes")))
+
+    (test "empty groups are pruned and an empty group can be closed"
+      (let* ((workspace (workspace-on (page)))
+             (root (workspace-active-tab workspace))
+             (tab (workspace-add! workspace #f (frame-for (page #:id "b2"))))
+             (group (workspace-add-group! workspace #f "Work"))
+             (gid (tab-group-id group)))
+        (workspace-reparent! workspace (tab-id tab) gid)
+        (assert-equal #:expect 1
+          #:got (workspace-group-count workspace)
+          #:name "the group holds the tab")
+        (workspace-reparent! workspace (tab-id tab) #f)
+        (assert-equal #:expect 0
+          #:got (workspace-group-count workspace)
+          #:name "moving the only tab out prunes the empty group")
+        (let ((second (workspace-add-group! workspace #f "Second")))
+          (workspace-reparent! workspace (tab-id tab) (tab-group-id second))
+          (workspace-close-check! workspace (tab-id tab))
+          (workspace-remove-subtree! workspace (tab-id tab))
+          (assert-equal #:expect 0
+            #:got (workspace-group-count workspace)
+            #:name "closing the only tab prunes its empty group too"))
+        (let ((empty (workspace-add-group! workspace #f "Empty")))
+          (workspace-close-check! workspace (tab-group-id empty))
+          (workspace-remove-subtree! workspace (tab-group-id empty))
+          (assert-equal #:expect 0
+            #:got (workspace-group-count workspace)
+            #:name "an empty group can be closed on its own")
+          (assert-equal #:expect (list (tab-id root))
+            #:got (ids (workspace-tabs workspace))
+            #:name "leaving the root tab alone"))))))
 
 (define (spec)
   (veritas-run tab-suite))

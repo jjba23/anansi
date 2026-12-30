@@ -138,11 +138,11 @@ pub use page_input::{PageEvent, PageInput};
 pub use repaint::{BoxedChrome, Chrome};
 pub use state::{
     ChromeLayout, ChromeState, Echo, EchoKind, Faces, Interface, ModeLine, Prompt, PromptAnchor,
-    PromptRow, PromptStyle, Span, SpanRole, StripPosition, TabLifecycle, TabRow, TabStrip, Theme,
-    WhichKey, WhichKeyRow,
+    PromptRow, PromptStyle, Span, SpanRole, StripPosition, TabKind, TabLifecycle, TabRow, TabStrip,
+    Theme, WhichKey, WhichKeyRow,
 };
 pub use window::{
-    ChromeWindow, Pane, TabAction, WINDOW_STATE_VERSION, WindowInput, WindowState,
+    ChromeWindow, Pane, TabAction, TabPlacement, WINDOW_STATE_VERSION, WindowInput, WindowState,
     run_window_process,
 };
 pub use window_engine::{HOSTED_ENGINE_NAME, HostedEngine, WindowEngine};

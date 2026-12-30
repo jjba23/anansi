@@ -118,6 +118,8 @@
             define-mode
             mode-registry-ref
             mode-registry-modes
+            mode-registry-snapshot
+            restore-mode-registry!
             compose-modes
             composition?
             composition-keymap
@@ -224,7 +226,16 @@ it by name, and the grant a person gives is asked for by one of these words.
 ;; mode that says `blockd' is refused where it is defined.
 
 ;; The intercept actions a mode may compile.
-(define %intercept-actions '("block" "upgrade" "headers"))
+(define %intercept-actions '("block" "allow" "upgrade" "redirect" "headers"))
+
+;; The party values an intercept rule may name.
+(define %intercept-parties '("first-party" "third-party"))
+
+;; The resource types an intercept rule may name: the closed set both engine
+;; adapters recognise and the host matcher applies.
+(define %intercept-types
+  '("script" "image" "stylesheet" "font" "media"
+    "subdocument" "xmlhttprequest" "ping"))
 
 ;; The content kinds a mode may compile.
 (define %content-kinds '("css" "script"))
@@ -241,19 +252,30 @@ it by name, and the grant a person gives is asked for by one of these words.
 ;; refused by name rather than dropped: a rule whose author meant something the
 ;; host does not read is a policy that silently does nothing.
 ;;
-;; Every entry is a string key and a string value, with one exception: a key in
-;; ALIST-KEYS holds an alist of `(name . value)' pairs instead, which is what an
-;; intercept rule's `headers' key is.  Those entries are the caller's to check --
-;; `check-intercept-rule' refuses a bad one by name -- so the string-pair rule is
-;; loosened for exactly that key and for no other rule.
+;; Every entry is a string key and a string value, with two exceptions: a key
+;; in ALIST-KEYS holds an alist of `(name . value)' pairs instead, and a key in
+;; VECTOR-KEYS holds a non-empty vector of non-empty strings, which is the JSON
+;; array shape the policy bundle carries for domains, types and sites.  Those
+;; entries are the caller's to check -- `check-intercept-rule' and
+;; `check-content-rule' refuse a bad one by name -- so the string-pair rule is
+;; loosened for exactly those keys and for no other rule.
+(define (string-vector-value? value)
+  (and (vector? value)
+    (> (vector-length value) 0)
+    (every (lambda (entry)
+             (and (string? entry) (not (string-null? entry))))
+           (vector->list value))))
+
 (define* (rule-keys procedure slot allowed required rule
-                    #:key (alist-keys '()))
+                    #:key (alist-keys '()) (vector-keys '()))
   (unless (and (list? rule) (every pair? rule))
     (refuse procedure "a mode's ~a rule is an alist, not ~s" slot rule))
   (for-each (lambda (entry)
               (unless (and (string? (car entry))
                         (or (string? (cdr entry))
-                          (member (car entry) alist-keys)))
+                          (member (car entry) alist-keys)
+                          (and (member (car entry) vector-keys)
+                            (string-vector-value? (cdr entry)))))
                 (refuse procedure
                         "a mode's ~a rule holds string keys and string values, not ~s"
                         slot
@@ -306,21 +328,32 @@ it by name, and the grant a person gives is asked for by one of these words.
             headers)
   headers)
 
-;; One intercept rule, refused by name when it is not one of the three shapes:
-;; `block' (a pattern the engine must not fetch), `upgrade' (a pattern whose http
-;; requests go out as https), and `headers' (a pattern whose matching requests the
-;; host adds its own headers to, in its resource handler; M6-01b).  Only the last
-;; one carries a `headers' alist, so a block rule that has one is refused rather
-;; than silently carrying a rewrite nobody applies.
+;; One intercept rule, refused by name when it is not one of the shapes the
+;; host executes: `block' (a pattern the engine must not fetch), `allow' (an
+;; exception that wins over matching blocks), `upgrade' (a pattern whose http
+;; requests go out as https), `redirect' (send matching requests to `to'), and
+;; `headers' (a pattern whose matching requests the host adds its own headers
+;; to, in its resource handler; M6-01b).  Optional matchers are `path',
+;; `domains', `exclude-domains', `party' and `types'.  Only a headers rule
+;; carries `headers', only a redirect rule carries `to', and a key no action
+;; reads is refused rather than silently carried.
 (define (check-intercept-rule procedure rule)
   (rule-keys procedure
              "intercept"
-             '("action" "pattern" "headers")
+             '("action" "pattern" "path" "domains" "exclude-domains"
+               "party" "types" "to" "headers")
              '("action" "pattern")
              rule
-             #:alist-keys '("headers"))
+             #:alist-keys '("headers")
+             #:vector-keys '("domains" "exclude-domains" "types"))
   (let ((action (assoc-ref rule "action"))
         (pattern (assoc-ref rule "pattern"))
+        (path (assoc-ref rule "path"))
+        (domains (assoc-ref rule "domains"))
+        (excludes (assoc-ref rule "exclude-domains"))
+        (party (assoc-ref rule "party"))
+        (types (assoc-ref rule "types"))
+        (to (assoc "to" rule))
         (headers (assoc "headers" rule)))
     (unless (member action %intercept-actions)
       (refuse procedure
@@ -329,15 +362,61 @@ it by name, and the grant a person gives is asked for by one of these words.
               action))
     (when (string-null? pattern)
       (refuse procedure "a mode's intercept rule has an empty pattern"))
+    (when (and path (not (string-prefix? "/" path)))
+      (refuse procedure
+              "a mode's intercept rule's path starts with '/', not ~s" path))
+    (when (and domains (not (string-vector-value? domains)))
+      (refuse procedure
+              "a mode's intercept rule's domains is a non-empty vector of \
+non-empty strings, not ~s"
+              domains))
+    (when (and excludes (not (string-vector-value? excludes)))
+      (refuse procedure
+              "a mode's intercept rule's exclude-domains is a non-empty vector \
+of non-empty strings, not ~s"
+              excludes))
+    (when (and party (not (member party %intercept-parties)))
+      (refuse procedure
+              "a mode's intercept rule's party is one of ~s, not ~s"
+              %intercept-parties
+              party))
+    (when (and types
+               (or (not (string-vector-value? types))
+                 (not (every (lambda (type) (member type %intercept-types))
+                             (vector->list types)))))
+      (refuse procedure
+              "a mode's intercept rule's types is a non-empty vector from ~s, not ~s"
+              %intercept-types
+              types))
     (cond
       [(string=? action "headers")
        (unless headers
          (refuse procedure "a mode's intercept headers rule has no headers key"))
+       (when to
+         (refuse procedure
+                 "a mode's intercept headers rule carries a to key, \
+and only a redirect rule does"))
        (check-intercept-headers procedure (cdr headers))]
-      [headers
-        (refuse procedure
-                "a mode's intercept ~a rule carries a headers key, and only a headers rule does"
-                action)])
+      [(string=? action "redirect")
+       (unless to
+         (refuse procedure "a mode's intercept redirect rule has no to key"))
+       (when (string-null? (cdr to))
+         (refuse procedure "a mode's intercept redirect rule has an empty to"))
+       (when headers
+         (refuse procedure
+                 "a mode's intercept redirect rule carries a headers key, \
+and only a headers rule does"))]
+      [else
+       (when headers
+         (refuse procedure
+                 "a mode's intercept ~a rule carries a headers key, \
+and only a headers rule does"
+                 action))
+       (when to
+         (refuse procedure
+                 "a mode's intercept ~a rule carries a to key, \
+and only a redirect rule does"
+                 action))])
     rule))
 
 ;; One content rule: a sheet or a script, given as text or as the URL of a file
@@ -347,13 +426,16 @@ it by name, and the grant a person gives is asked for by one of these words.
 (define (check-content-rule procedure rule)
   (rule-keys procedure
              "content"
-             '("kind" "text" "url" "when")
+             '("kind" "text" "url" "when" "sites" "exclude-sites")
              '("kind")
-             rule)
+             rule
+             #:vector-keys '("sites" "exclude-sites"))
   (let ((kind (assoc-ref rule "kind"))
         (text (assoc-ref rule "text"))
         (url (assoc-ref rule "url"))
-        (when-value (assoc-ref rule "when")))
+        (when-value (assoc-ref rule "when"))
+        (sites (assoc-ref rule "sites"))
+        (excludes (assoc-ref rule "exclude-sites")))
     (unless (member kind %content-kinds)
       (refuse procedure
               "a mode's content kind is one of ~s, not ~s"
@@ -372,6 +454,15 @@ it by name, and the grant a person gives is asked for by one of these words.
               "a mode's content `when' is one of ~s, not ~s"
               %content-whens
               when-value))
+    (when (and sites (not (string-vector-value? sites)))
+      (refuse procedure
+              "a mode's content rule's sites is a non-empty vector of non-empty strings, not ~s"
+              sites))
+    (when (and excludes (not (string-vector-value? excludes)))
+      (refuse procedure
+              "a mode's content rule's exclude-sites is a non-empty vector \
+of non-empty strings, not ~s"
+              excludes))
     rule))
 
 ;; One element-hint rule: an `include' or `exclude' selector.  The collect
@@ -526,6 +617,17 @@ fails leaves the mode enabled rather than half removed.
            #:intercept (list (list (cons \"action\" \"block\")
                                    (cons \"pattern\" \"ads.example.com\"))))
 @end example
+
+An intercept rule may also carry the optional matchers `path' (a literal URL
+path prefix), `domains' and `exclude-domains' (vectors of page hosts), `party'
+(`first-party' or `third-party' for the page), and `types' (a vector of
+resource types: `script', `image', `stylesheet', `font', `media',
+`subdocument', `xmlhttprequest', `ping').  An `allow' rule is an exception
+that wins over a matching block rule.  A redirect rule names its destination
+in `to`.
+
+A content rule may carry `sites' and `exclude-sites', vectors of page hosts the
+sheet or script applies to and the hosts it excludes.
 
 A headers rule is the one intercept rule that carries a second alist, so a mode
 that rewrites headers spells it as one entry more:
@@ -831,6 +933,21 @@ report reads and what completion lists before a user types.  The result is a fre
 list, so a caller may sort or filter it without changing the registry."
   (check-registry 'mode-registry-modes registry)
   (reverse (map cdr (%mode-registry-entries registry))))
+
+(define (mode-registry-snapshot registry)
+  "Return a snapshot of @var{registry}'s entries for a failed-file rollback.
+
+This is internal machinery for loading a user mode file atomically: a snapshot is
+restored when a later form in the file raises, so a failed file leaves no mode
+definition behind.  A caller does not edit it."
+  (check-registry 'mode-registry-snapshot registry)
+  (append (%mode-registry-entries registry) '()))
+
+(define (restore-mode-registry! registry snapshot)
+  "Restore @var{registry}'s entries from @var{snapshot} and return it."
+  (check-registry 'restore-mode-registry! registry)
+  (%set-mode-registry-entries! registry (append snapshot '()))
+  registry)
 
 ;; ====== Composing the keymaps ======
 

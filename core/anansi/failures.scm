@@ -18,11 +18,14 @@
 (define-module (anansi failures)
   #:declarative? #t
   #:use-module (srfi srfi-9)
+  #:use-module (srfi srfi-1)
+  #:use-module (srfi srfi-13)
   #:export (make-ipc-error
             ipc-error?
             ipc-error-kind
             ipc-error-message
-            ipc-error-reason))
+            ipc-error-reason
+            exception-sentence))
 
 ;; The record's own bindings are private and are named with a `%`: SRFI-9's
 ;; accessors are syntax transformers that close over the record type, and
@@ -86,3 +89,37 @@ would be worse than reporting none."
 a command may raise one too when it is the side that decided something was
 unsupported."
   (%make-ipc-error kind message reason))
+
+;; The sentence an exception raised with KEY and ARGUMENTS reads as, folded to
+;; one line.  A `scm-error' whose message is a format string is rendered with
+;; its arguments first -- that is how the core's own refusals reach a report as
+;; sentences instead of raw `Throw to key ...` data -- and anything else falls
+;; back to `print-exception'.
+(define (exception-sentence key arguments)
+  "Return the one-line sentence for exception KEY and ARGUMENTS.
+
+This is the rendering a finding and a *Messages* row use, so a refusal raised by
+`(anansi command)', `(anansi mode)' or another core layer reads as the sentence
+that layer wrote rather than as raw Guile exception data."
+  (define (formatted)
+    (and (>= (length arguments) 3)
+      (string? (cadr arguments))
+      (list? (caddr arguments))
+      (catch #t
+             (lambda ()
+               (apply format #f (cadr arguments) (caddr arguments)))
+             (lambda _ #f))))
+  (catch #t
+         (lambda ()
+           (or (formatted)
+             (let* ((rendered
+                     (call-with-output-string
+                      (lambda (port) (print-exception port #f key arguments))))
+                    (lines (delete string-null?
+                                   (map string-trim-both
+                                        (string-split rendered #\newline)))))
+               (if (pair? lines)
+                 (car lines)
+                 (format #f "~a" key)))))
+         (lambda _
+           (format #f "~a" key))))

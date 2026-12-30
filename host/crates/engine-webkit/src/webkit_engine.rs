@@ -24,12 +24,15 @@ use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use serde_json::json;
+
 use anansi_view::{
     Bitmap, Cursor, DownloadStatus, DownloadUpdate, Engine, EngineCapabilities, EngineError,
     FindRequest, Frame, FrameSerial, ImeEvent, KeyEvent as ViewKeyEvent, KeyState, LoadState,
     Modifiers, Point, PointerAction, PointerButton, PointerEvent, ProxyConfig, Rect, RequestAction,
-    RequestRule, Scale, ScrollEvent, Size, StorageReport, TabDisposition, ViewEvent, ViewId,
-    WheelEvent, device_size, download_directory, safe_file_name, unique_download_path,
+    RequestParty, RequestResource, RequestRule, Scale, ScrollEvent, Size, StorageReport,
+    TabDisposition, ViewEvent, ViewId, WheelEvent, device_size, download_directory, safe_file_name,
+    unique_download_path,
 };
 
 use crate::input::{
@@ -2155,43 +2158,56 @@ impl Engine for WebKitEngine {
             return Ok(());
         }
         // WebKit's content blocker is the one interface this adapter has that sees every
-        // request a view makes before it leaves, and of the four actions this contract
-        // names it applies exactly one: `block` (ADR-068).  The other three are refused
-        // here, each for its own measured reason, and a set that holds one is refused
-        // whole rather than half-applied -- a person who upgraded or redirected a host
-        // has no way to learn that some of the requests went the way they did not ask.
+        // request a view makes before it leaves.  Of the five actions this contract names
+        // it applies `block` and `allow`, the latter as `ignore-previous-rules` after every
+        // block; `upgrade`, `redirect` and `headers` are refused here, each for its own
+        // measured reason, and a set that holds one is refused whole rather than
+        // half-applied -- a person who upgraded or redirected a host has no way to learn
+        // that some of the requests went the way they did not ask.
         if let Some(refused) = rules
             .iter()
-            .find(|rule| rule.action() != RequestAction::Block)
+            .find(|rule| !matches!(rule.action(), RequestAction::Block | RequestAction::Allow))
         {
             return Err(EngineError::Refused {
                 reason: format!(
-                    "the WebKit adapter applies block rules through WebKitUserContentFilter \
-                     and cannot apply a {} rule: {}",
+                    "the WebKit adapter applies block and allow rules through \
+                     WebKitUserContentFilter and cannot apply a {} rule: {}",
                     refused.action().name(),
                     refusal_of(refused.action())
                 ),
             });
         }
-        let mut source = String::from("[");
-        for rule in rules {
-            let pattern = rule.pattern().trim();
-            if pattern.is_empty() {
-                continue;
+        let mut filter_rules = Vec::new();
+        for wanted in [RequestAction::Block, RequestAction::Allow] {
+            for rule in rules.iter().filter(|rule| rule.action() == wanted) {
+                if rule.pattern().trim().is_empty() {
+                    continue;
+                }
+                let trigger = webkit_trigger(rule).map_err(|reason| EngineError::Refused {
+                    reason: format!(
+                        "the WebKit adapter cannot apply a {} rule for {}: {reason}",
+                        rule.action().name(),
+                        rule.pattern()
+                    ),
+                })?;
+                let action_type = if wanted == RequestAction::Block {
+                    "block"
+                } else {
+                    "ignore-previous-rules"
+                };
+                filter_rules.push(json!({
+                    "trigger": trigger,
+                    "action": { "type": action_type }
+                }));
             }
-            if source.len() > 1 {
-                source.push(',');
-            }
-            let trigger = host_url_filter(pattern);
-            source.push_str(&format!(
-                "{{\"trigger\":{{\"url-filter\":\"{}\"}},\"action\":{{\"type\":\"block\"}}}}",
-                regex_json_escape(&trigger)
-            ));
         }
-        source.push(']');
-        if source == "[]" {
+        if filter_rules.is_empty() {
             return self.set_intercept_rules(&[]);
         }
+        let source =
+            serde_json::to_string(&filter_rules).map_err(|error| EngineError::Refused {
+                reason: format!("the WebKit request-rule filter could not be encoded: {error}"),
+            })?;
 
         let directory = filter_store_directory();
         let _ = std::fs::create_dir_all(&directory);
@@ -2570,23 +2586,6 @@ enum FindAction {
     Previous,
 }
 
-/// Escape a host pattern -- or a header's name or value -- as a JSON string body.
-///
-/// A pattern is a regular expression and a header is text, but inside a JSON string
-/// they need the same three escapes, so one function serves both.
-fn regex_json_escape(pattern: &str) -> String {
-    let mut out = String::with_capacity(pattern.len());
-    for character in pattern.chars() {
-        match character {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            other if other.is_control() => out.push_str(&format!("\\u{:04x}", other as u32)),
-            other => out.push(other),
-        }
-    }
-    out
-}
-
 /// The `url-filter` a rule about one host needs.
 ///
 /// A rule's `pattern` is a host, so the trigger has to say "this request's authority is
@@ -2603,6 +2602,79 @@ fn host_url_filter(pattern: &str) -> String {
     // the normalised one the network layer sees, where an authority always ends in `/`,
     // `?` or `#`.
     format!("^[a-zA-Z][a-zA-Z0-9+.-]*://([^/?#]*\\.)?{host}[:/?#]")
+}
+
+/// The `url-filter` for a rule that also names a literal path prefix.
+fn host_path_url_filter(pattern: &str, path: &str) -> String {
+    let host = regex_escape(pattern.trim().trim_start_matches("*."));
+    format!(
+        "^[a-zA-Z][a-zA-Z0-9+.-]*://([^/?#]*\\.)?{host}(:[0-9]+)?{}",
+        regex_escape(path)
+    )
+}
+
+/// The content-blocker trigger for one request rule: the host and path in the
+/// `url-filter`, the page domain in `if-domain` or `unless-domain`, the party in
+/// `load-type`, and the resource kinds in `resource-type`.
+///
+/// WebKit's parser allows only one condition per trigger, so a rule that names
+/// both included and excluded page domains is refused by name instead of being
+/// widened.  The compiler never emits one.
+fn webkit_trigger(rule: &RequestRule) -> Result<serde_json::Value, String> {
+    let pattern = rule.pattern().trim();
+    let url_filter = match rule.path() {
+        None => host_url_filter(pattern),
+        Some(path) => host_path_url_filter(pattern, path),
+    };
+    let mut trigger = serde_json::Map::new();
+    trigger.insert("url-filter".to_owned(), json!(url_filter));
+    if !rule.domains().is_empty() && !rule.exclude_domains().is_empty() {
+        return Err(
+            "the content-blocker format allows one top-document condition per rule, \
+             so included and excluded page domains cannot be combined"
+                .to_owned(),
+        );
+    }
+    if !rule.domains().is_empty() {
+        let domains: Vec<String> = rule
+            .domains()
+            .iter()
+            .map(|domain| format!("*{}", domain.trim().to_ascii_lowercase()))
+            .collect();
+        trigger.insert("if-domain".to_owned(), json!(domains));
+    } else if !rule.exclude_domains().is_empty() {
+        let domains: Vec<String> = rule
+            .exclude_domains()
+            .iter()
+            .map(|domain| format!("*{}", domain.trim().to_ascii_lowercase()))
+            .collect();
+        trigger.insert("unless-domain".to_owned(), json!(domains));
+    }
+    if let Some(party) = rule.party() {
+        let load_type = match party {
+            RequestParty::FirstParty => "first-party",
+            RequestParty::ThirdParty => "third-party",
+        };
+        trigger.insert("load-type".to_owned(), json!([load_type]));
+    }
+    if !rule.types().is_empty() {
+        let types: Vec<&str> = rule
+            .types()
+            .iter()
+            .map(|kind| match kind {
+                RequestResource::Script => "script",
+                RequestResource::Image => "image",
+                RequestResource::Stylesheet => "style-sheet",
+                RequestResource::Font => "font",
+                RequestResource::Media => "media",
+                RequestResource::Subdocument => "child-document",
+                RequestResource::XmlHttpRequest => "fetch",
+                RequestResource::Ping => "ping",
+            })
+            .collect();
+        trigger.insert("resource-type".to_owned(), json!(types));
+    }
+    Ok(serde_json::Value::Object(trigger))
 }
 
 /// Escape a host pattern so it is a literal inside a regular expression.
@@ -2631,6 +2703,7 @@ fn regex_escape(pattern: &str) -> String {
 const fn refusal_of(action: RequestAction) -> &'static str {
     match action {
         RequestAction::Block => "a block rule is what this adapter applies",
+        RequestAction::Allow => "an allow rule is what this adapter applies",
         RequestAction::Upgrade => {
             "WebKit's content blocker has a make-https action and WebKitGTK 2.50.3 parses \
              it and does not apply it: a load matching an upgrade rule went out as http"

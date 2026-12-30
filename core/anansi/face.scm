@@ -61,6 +61,8 @@
             face-registry-faces
             face-registry-ref
             face-registry-add!
+            face-registry-snapshot
+            restore-face-registry!
             face?
             face-name
             face-documentation
@@ -206,6 +208,20 @@ that redefines a face replaces the row rather than adding a second one."
   "Return every face @var{registry} holds, in the order they were defined."
   (check-registry 'face-registry-faces registry)
   (map cdr (%face-registry-entries registry)))
+
+(define (face-registry-snapshot registry)
+  "Return a snapshot of @var{registry}'s entries for a failed-file rollback.
+
+This is internal machinery for loading a user mode file atomically; a caller does
+not edit the snapshot."
+  (check-registry 'face-registry-snapshot registry)
+  (append (%face-registry-entries registry) '()))
+
+(define (restore-face-registry! registry snapshot)
+  "Restore @var{registry}'s entries from @var{snapshot} and return it."
+  (check-registry 'restore-face-registry! registry)
+  (%set-face-registry-entries! registry (append snapshot '()))
+  registry)
 
 (define (face-registry-ref registry name)
   "Return the face @var{registry} holds under @var{name}, or @code{#f}."
@@ -873,6 +889,56 @@ red in both themes."
            #:class "anansi-tab-crashed"
            #:light '((:foreground . "#b00020") (:weight . bold))
            #:dark '((:foreground . "#ff8a80") (:weight . bold)))
+  (defface registry 'tab-group
+           "A group header row in the tab tree."
+           #:class "anansi-tab-group"
+           #:light '((:foreground . "#1b3a5c") (:weight . bold))
+           #:dark '((:foreground . "#cfe3ff") (:weight . bold)))
+  (defface registry 'tab-collapsed
+           "A tab or group whose children are hidden."
+           #:class "anansi-tab-collapsed"
+           #:light '((:foreground . "#777777"))
+           #:dark '((:foreground . "#999999")))
+  (defface registry 'tab-color-blue
+           "A tab in a blue group."
+           #:class "anansi-tab-color-blue"
+           #:light '((:foreground . "#0b57d0"))
+           #:dark '((:foreground . "#8ab4f8")))
+  (defface registry 'tab-color-green
+           "A tab in a green group."
+           #:class "anansi-tab-color-green"
+           #:light '((:foreground . "#1b7f3b"))
+           #:dark '((:foreground . "#7fd69a")))
+  (defface registry 'tab-color-purple
+           "A tab in a purple group."
+           #:class "anansi-tab-color-purple"
+           #:light '((:foreground . "#6b3fa0"))
+           #:dark '((:foreground . "#c3a6f0")))
+  (defface registry 'tab-color-orange
+           "A tab in an orange group."
+           #:class "anansi-tab-color-orange"
+           #:light '((:foreground . "#b45309"))
+           #:dark '((:foreground . "#ffb86b")))
+  (defface registry 'tab-color-red
+           "A tab in a red group."
+           #:class "anansi-tab-color-red"
+           #:light '((:foreground . "#b00020"))
+           #:dark '((:foreground . "#ff8a80")))
+  (defface registry 'tab-color-teal
+           "A tab in a teal group."
+           #:class "anansi-tab-color-teal"
+           #:light '((:foreground . "#0f766e"))
+           #:dark '((:foreground . "#6ee7de")))
+  (defface registry 'tab-color-yellow
+           "A tab in a yellow group."
+           #:class "anansi-tab-color-yellow"
+           #:light '((:foreground . "#8a6d00"))
+           #:dark '((:foreground . "#ffe066")))
+  (defface registry 'tab-color-pink
+           "A tab in a pink group."
+           #:class "anansi-tab-color-pink"
+           #:light '((:foreground . "#a61b6d"))
+           #:dark '((:foreground . "#f7a8d8")))
   (defface registry 'which-key
            "The keys a half-typed prefix can continue with."
            #:class "anansi-which-key"

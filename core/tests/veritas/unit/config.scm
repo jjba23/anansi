@@ -106,7 +106,8 @@ thread, and the process id keeps two processes apart."
       (assert-equal #:expect '(key-scheme which-key which-key-delay
                                           which-key-max-chars which-key-max-rows
                                           which-key-max-lines
-                                          tab-unload-idle open-new-tab-policy
+                                          tab-unload-idle tab-close-subtree-confirm
+                                          open-new-tab-policy
                                           split-buffer search-engine
                                           strip-position strip-width
                                           strip-title-max-chars strip-close-glyph
@@ -118,7 +119,8 @@ thread, and the process id keeps two processes apart."
                                           modes blocklist adblock-lists adblock-allow
                                           user-css repl client
                                           keepassxc-database keepassxc-key-file
-                                          keepassxc-password-command)
+                                          keepassxc-password-command
+                                          onepassword-vault)
         #:got (map key-spec-name key-specs)
         #:name "the inventory is the documented row order")
       (assert-equal #:expect (length key-specs)

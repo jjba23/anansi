@@ -534,6 +534,12 @@ a mode that bound a key into the shared map would change every later session."
     (define-key keymap "C-x t o" 'tab-next)
     (define-key keymap "C-x t O" 'tab-previous)
     (define-key keymap "C-x t m" 'tab-move)
+    (define-key keymap "C-x t M" 'tab-reparent)
+    (define-key keymap "C-x t RET" 'tab-switch)
+    (define-key keymap "C-x t g" 'tab-group)
+    (define-key keymap "C-x t r" 'tab-rename)
+    (define-key keymap "C-x t R" 'tab-group-rename)
+    (define-key keymap "C-x t TAB" 'tab-toggle-collapse)
     (define-key keymap "C-x t p" 'tab-pin)
     (define-key keymap "C-x t U" 'tab-unload)
     ;; Closing is undoable under the tab prefix, as Emacs's `tab-bar' and every

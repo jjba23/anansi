@@ -568,16 +568,19 @@ impl ProxyConfig {
 
 /// What one request rule does with a matching request.
 ///
-/// The four actions are the policy bundle's (`intercept[].action`): `Block`
-/// refuses the request, `Upgrade` rewrites its scheme to `https`, `Redirect`
-/// sends it to the address in [`RequestRule::to`], and `Headers` sets the
-/// request headers in [`RequestRule::headers`].  They are engine-neutral data:
-/// the core compiles the rule, the host decodes it, and an adapter applies it
-/// without knowing which mode asked for it.
+/// The five actions are the policy bundle's (`intercept[].action`): `Block`
+/// refuses the request, `Allow` is an exception that wins over every matching
+/// block rule, `Upgrade` rewrites its scheme to `https`, `Redirect` sends it to
+/// the address in [`RequestRule::to`], and `Headers` sets the request headers in
+/// [`RequestRule::headers`].  They are engine-neutral data: the core compiles
+/// the rule, the host decodes it, and an adapter applies it without knowing
+/// which mode asked for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RequestAction {
     /// Refuse the request; it never reaches the network.
     Block,
+    /// Allow a request a block rule would otherwise match.
+    Allow,
     /// Rewrite the request's scheme from `http` to `https`.
     Upgrade,
     /// Send the request to another address.
@@ -592,9 +595,94 @@ impl RequestAction {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Block => "block",
+            Self::Allow => "allow",
             Self::Upgrade => "upgrade",
             Self::Redirect => "redirect",
             Self::Headers => "headers",
+        }
+    }
+}
+
+/// Which party a request is relative to its top-level page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RequestParty {
+    /// Same site as the page.
+    FirstParty,
+    /// Another site than the page.
+    ThirdParty,
+}
+
+impl RequestParty {
+    /// The party's name, as a policy bundle spells it.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::FirstParty => "first-party",
+            Self::ThirdParty => "third-party",
+        }
+    }
+
+    /// The party a name on the wire means, or `None`.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "first-party" => Some(Self::FirstParty),
+            "third-party" => Some(Self::ThirdParty),
+            _ => None,
+        }
+    }
+}
+
+/// The resource kinds an intercept rule can match by type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RequestResource {
+    /// A script or JSON request.
+    Script,
+    /// An image.
+    Image,
+    /// A stylesheet.
+    Stylesheet,
+    /// A font.
+    Font,
+    /// Audio or video.
+    Media,
+    /// A child document or frame.
+    Subdocument,
+    /// An XMLHttpRequest or fetch.
+    XmlHttpRequest,
+    /// A beacon or ping.
+    Ping,
+}
+
+impl RequestResource {
+    /// The resource's name, as a policy bundle spells it.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Script => "script",
+            Self::Image => "image",
+            Self::Stylesheet => "stylesheet",
+            Self::Font => "font",
+            Self::Media => "media",
+            Self::Subdocument => "subdocument",
+            Self::XmlHttpRequest => "xmlhttprequest",
+            Self::Ping => "ping",
+        }
+    }
+
+    /// The resource a name on the wire means, or `None`.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "script" => Some(Self::Script),
+            "image" => Some(Self::Image),
+            "stylesheet" => Some(Self::Stylesheet),
+            "font" => Some(Self::Font),
+            "media" => Some(Self::Media),
+            "subdocument" => Some(Self::Subdocument),
+            "xmlhttprequest" => Some(Self::XmlHttpRequest),
+            "ping" => Some(Self::Ping),
+            _ => None,
         }
     }
 }
@@ -606,18 +694,30 @@ impl RequestAction {
 /// `cdn.ads.example` but not `notads.example`.  A rule never matches a URL with
 /// no authority, because a host pattern is a statement about a host.
 ///
+/// The optional matchers narrow that host match: `path` is a literal prefix of
+/// the request URL's path and query, `domains` and `exclude_domains` compare
+/// the top-level page's host, `party` compares the request host's site with the
+/// page's site, and `types` requires the engine's resource kind.  A rule with a
+/// matcher the engine context cannot supply does not match: an unknown page or
+/// resource kind is a refusal to guess, not a wider match.
+///
 /// `to` is the address a redirect sends the request to and is `None` for the
 /// other actions.  An upgrade keeps the rest of the URL and changes only the
 /// scheme.  A headers rule's `headers` are the name/value pairs it sets; an
 /// adapter replaces a header the page or the engine already set rather than
-/// sending both.  The first rule that matches wins, so the core's sorted bundle
-/// order is the order the engine applies.
+/// sending both.  An `Allow` rule wins over any matching rule regardless of
+/// order; among the other actions the first matching rule wins.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RequestRule {
     action: RequestAction,
     pattern: String,
     to: Option<String>,
     headers: Vec<(String, String)>,
+    path: Option<String>,
+    domains: Vec<String>,
+    exclude_domains: Vec<String>,
+    party: Option<RequestParty>,
+    types: Vec<RequestResource>,
 }
 
 impl RequestRule {
@@ -630,6 +730,11 @@ impl RequestRule {
             pattern: pattern.into(),
             to,
             headers: Vec::new(),
+            path: None,
+            domains: Vec::new(),
+            exclude_domains: Vec::new(),
+            party: None,
+            types: Vec::new(),
         }
     }
 
@@ -649,7 +754,47 @@ impl RequestRule {
             pattern: pattern.into(),
             to: None,
             headers: headers.into_iter().collect(),
+            path: None,
+            domains: Vec::new(),
+            exclude_domains: Vec::new(),
+            party: None,
+            types: Vec::new(),
         }
+    }
+
+    /// Add a literal URL path-and-query prefix matcher.
+    #[must_use]
+    pub fn with_path(mut self, path: impl Into<String>) -> Self {
+        self.path = Some(path.into());
+        self
+    }
+
+    /// Require the top-level page to match one of `domains` or a subdomain.
+    #[must_use]
+    pub fn with_domains(mut self, domains: impl IntoIterator<Item = String>) -> Self {
+        self.domains = domains.into_iter().collect();
+        self
+    }
+
+    /// Require the top-level page not to match any of `domains` or a subdomain.
+    #[must_use]
+    pub fn with_exclude_domains(mut self, domains: impl IntoIterator<Item = String>) -> Self {
+        self.exclude_domains = domains.into_iter().collect();
+        self
+    }
+
+    /// Require the request to be from `party` relative to the top-level page.
+    #[must_use]
+    pub fn with_party(mut self, party: RequestParty) -> Self {
+        self.party = Some(party);
+        self
+    }
+
+    /// Require the engine's resource kind to be one of `types`.
+    #[must_use]
+    pub fn with_types(mut self, types: impl IntoIterator<Item = RequestResource>) -> Self {
+        self.types = types.into_iter().collect();
+        self
     }
 
     /// What this rule does with a matching request.
@@ -678,35 +823,174 @@ impl RequestRule {
         &self.headers
     }
 
-    /// Whether this rule matches `url`'s host.
+    /// The literal path-prefix matcher, when the rule has one.
+    #[must_use]
+    pub fn path(&self) -> Option<&str> {
+        self.path.as_deref()
+    }
+
+    /// The page domains the rule includes, empty when it includes every page.
+    #[must_use]
+    pub fn domains(&self) -> &[String] {
+        &self.domains
+    }
+
+    /// The page domains the rule excludes.
+    #[must_use]
+    pub fn exclude_domains(&self) -> &[String] {
+        &self.exclude_domains
+    }
+
+    /// The party matcher, when the rule has one.
+    #[must_use]
+    pub const fn party(&self) -> Option<RequestParty> {
+        self.party
+    }
+
+    /// The resource-type matcher, empty when it matches every type.
+    #[must_use]
+    pub fn types(&self) -> &[RequestResource] {
+        &self.types
+    }
+
+    /// Whether this rule matches `url`'s host alone, with no page or type.
     ///
-    /// The host is the authority of an `http` or `https` URL, without a user
-    /// information part or a port.  A pattern matches the host itself or any
-    /// subdomain of it; an empty pattern matches nothing.  This is the one
-    /// matcher every adapter uses, so two engines cannot disagree about what a
-    /// pattern covers.
+    /// A rule with a domain, party or type matcher does not match without that
+    /// context.  This is the one host matcher every adapter shares, so two
+    /// engines cannot disagree about what a pattern covers.
     #[must_use]
     pub fn matches_url(&self, url: &str) -> bool {
+        self.matches_request(url, None, None)
+    }
+
+    /// Whether this rule matches a request in its page and resource context.
+    ///
+    /// `url` is the request URL, `page_url` the top-level document's URL when
+    /// the engine knows it, and `resource` the engine's resource kind when it
+    /// has one.  A matcher whose context is missing does not match.
+    #[must_use]
+    pub fn matches_request(
+        &self,
+        url: &str,
+        page_url: Option<&str>,
+        resource: Option<RequestResource>,
+    ) -> bool {
         let pattern = self.pattern.trim();
         if pattern.is_empty() {
             return false;
         }
-        let Some(after_scheme) = url
-            .strip_prefix("http://")
-            .or_else(|| url.strip_prefix("https://"))
-        else {
+        let Some((host, rest)) = url_host_and_rest(url) else {
             return false;
         };
-        let authority = after_scheme
-            .split(['/', '?', '#'])
-            .next()
-            .unwrap_or_default();
-        let host = authority.rsplit('@').next().unwrap_or(authority);
-        let host = host.split(':').next().unwrap_or(host);
-        host.eq_ignore_ascii_case(pattern)
-            || host
-                .to_ascii_lowercase()
-                .ends_with(&format!(".{}", pattern.to_ascii_lowercase()))
+        if !host_matches_pattern(&host, pattern) {
+            return false;
+        }
+        if let Some(path) = &self.path
+            && !url_path_and_query(rest).starts_with(path.as_str())
+        {
+            return false;
+        }
+        let page_host = page_url.and_then(|page| url_host_and_rest(page).map(|(host, _)| host));
+        if !self.domains.is_empty() || !self.exclude_domains.is_empty() {
+            let Some(page_host) = page_host.as_deref() else {
+                return false;
+            };
+            if !self.domains.is_empty()
+                && !self
+                    .domains
+                    .iter()
+                    .any(|domain| host_matches_pattern(page_host, domain))
+            {
+                return false;
+            }
+            if self
+                .exclude_domains
+                .iter()
+                .any(|domain| host_matches_pattern(page_host, domain))
+            {
+                return false;
+            }
+        }
+        if let Some(party) = self.party {
+            let Some(page_host) = page_host.as_deref() else {
+                return false;
+            };
+            let first_party = site_of(&host) == site_of(page_host);
+            let wanted = match party {
+                RequestParty::FirstParty => first_party,
+                RequestParty::ThirdParty => !first_party,
+            };
+            if !wanted {
+                return false;
+            }
+        }
+        if !self.types.is_empty() {
+            let Some(resource) = resource else {
+                return false;
+            };
+            if !self.types.contains(&resource) {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+/// Split an `http` or `https` URL into its lower-case host and the part after
+/// the authority.
+fn url_host_and_rest(url: &str) -> Option<(String, &str)> {
+    let after_scheme = url
+        .strip_prefix("http://")
+        .or_else(|| url.strip_prefix("https://"))?;
+    let end = after_scheme
+        .find(['/', '?', '#'])
+        .unwrap_or(after_scheme.len());
+    let authority = &after_scheme[..end];
+    let host_and_port = authority.rsplit('@').next().unwrap_or(authority);
+    let host = host_and_port.split(':').next().unwrap_or(host_and_port);
+    if host.is_empty() {
+        return None;
+    }
+    Some((host.to_ascii_lowercase(), &after_scheme[end..]))
+}
+
+/// Whether a lower-case request host is `domain` or a subdomain of it.
+fn host_matches_pattern(host: &str, domain: &str) -> bool {
+    let domain = domain.trim().to_ascii_lowercase();
+    if domain.is_empty() {
+        return false;
+    }
+    host == domain || host.ends_with(&format!(".{domain}"))
+}
+
+/// The request URL's path and query, without its fragment, with a `/` for an
+/// empty path.
+fn url_path_and_query(rest: &str) -> String {
+    let without_fragment = rest.split('#').next().unwrap_or_default();
+    if without_fragment.is_empty() {
+        "/".to_owned()
+    } else if without_fragment.starts_with('/') {
+        without_fragment.to_owned()
+    } else {
+        format!("/{without_fragment}")
+    }
+}
+
+/// The site a host belongs to: the host itself for `localhost` and an IP
+/// address, and the last two labels of a domain name otherwise.
+fn site_of(host: &str) -> String {
+    if host.contains(':') {
+        return host.to_owned();
+    }
+    let labels: Vec<&str> = host.split('.').collect();
+    if labels.len() <= 2
+        || labels
+            .iter()
+            .all(|label| !label.is_empty() && label.chars().all(|c| c.is_ascii_digit()))
+    {
+        host.to_owned()
+    } else {
+        format!("{}.{}", labels[labels.len() - 2], labels[labels.len() - 1])
     }
 }
 
@@ -1212,7 +1496,7 @@ pub fn device_size(rect: Rect, scale: Scale) -> Size {
 
 #[cfg(test)]
 mod request_rule_tests {
-    use super::{RequestAction, RequestRule};
+    use super::{RequestAction, RequestParty, RequestResource, RequestRule};
 
     fn rule(pattern: &str) -> RequestRule {
         RequestRule::new(RequestAction::Block, pattern, None)
@@ -1270,5 +1554,125 @@ mod request_rule_tests {
     #[test]
     fn only_a_headers_rule_carries_headers() {
         assert!(rule("ads.example").headers().is_empty());
+    }
+
+    #[test]
+    fn an_allow_rule_names_itself_and_carries_no_headers() {
+        let allow = RequestRule::new(RequestAction::Allow, "ads.example", None);
+        assert_eq!(allow.action(), RequestAction::Allow);
+        assert_eq!(allow.action().name(), "allow");
+        assert!(allow.headers().is_empty());
+        assert!(allow.matches_url("https://ads.example/a.js"));
+    }
+
+    #[test]
+    fn a_path_matcher_is_a_literal_path_and_query_prefix() {
+        let path = rule("ads.example").with_path("/ads/");
+        assert!(path.matches_url("https://ads.example/ads/a.js"));
+        assert!(path.matches_url("https://ads.example/ads/a.js?x=1"));
+        assert!(!path.matches_url("https://ads.example/other/ads/a.js"));
+        assert!(!path.matches_url("https://ads.example/AdS/a.js"));
+        assert!(!path.matches_url("https://ads.example/ads"));
+        let query = rule("ads.example").with_path("/ads?x=1");
+        assert!(query.matches_url("https://ads.example/ads?x=1&y=2"));
+        assert!(!query.matches_url("https://ads.example/ads?x=2"));
+        let root = rule("ads.example").with_path("/");
+        assert!(root.matches_url("https://ads.example"));
+        assert!(root.matches_url("https://ads.example?x=1"));
+    }
+
+    #[test]
+    fn domain_matchers_read_the_top_level_page_and_fail_closed_without_one() {
+        let included = rule("ads.example").with_domains(["site.example".to_owned()]);
+        assert!(included.matches_request(
+            "https://ads.example/a.js",
+            Some("https://site.example/page"),
+            None
+        ));
+        assert!(included.matches_request(
+            "https://ads.example/a.js",
+            Some("https://cdn.site.example/page"),
+            None
+        ));
+        assert!(!included.matches_request(
+            "https://ads.example/a.js",
+            Some("https://other.example/page"),
+            None
+        ));
+        assert!(!included.matches_request("https://ads.example/a.js", None, None));
+        let excluded = rule("ads.example").with_exclude_domains(["site.example".to_owned()]);
+        assert!(excluded.matches_request(
+            "https://ads.example/a.js",
+            Some("https://other.example/page"),
+            None
+        ));
+        assert!(!excluded.matches_request(
+            "https://ads.example/a.js",
+            Some("https://sub.site.example/page"),
+            None
+        ));
+        assert!(!excluded.matches_request("https://ads.example/a.js", None, None));
+    }
+
+    #[test]
+    fn party_compares_sites_and_requires_a_page() {
+        let third = rule("ads.example").with_party(RequestParty::ThirdParty);
+        assert!(third.matches_request(
+            "https://ads.example/a.js",
+            Some("https://site.example/page"),
+            None
+        ));
+        assert!(!third.matches_request(
+            "https://ads.example/a.js",
+            Some("https://other.ads.example/page"),
+            None
+        ));
+        assert!(!third.matches_request("https://ads.example/a.js", None, None));
+        let first = rule("ads.example").with_party(RequestParty::FirstParty);
+        assert!(first.matches_request(
+            "https://cdn.ads.example/a.js",
+            Some("https://site.ads.example/page"),
+            None
+        ));
+        assert!(!first.matches_request(
+            "https://ads.example/a.js",
+            Some("https://site.example/page"),
+            None
+        ));
+        let ip = rule("127.0.0.1").with_party(RequestParty::FirstParty);
+        assert!(ip.matches_request(
+            "http://127.0.0.1:8080/a.js",
+            Some("http://127.0.0.1:7070/page"),
+            None
+        ));
+        assert!(!ip.matches_request(
+            "http://127.0.0.1:8080/a.js",
+            Some("http://localhost:7070/page"),
+            None
+        ));
+    }
+
+    #[test]
+    fn a_resource_type_matcher_requires_the_engine_kind() {
+        let script = rule("ads.example").with_types([RequestResource::Script]);
+        assert!(script.matches_request(
+            "https://ads.example/a.js",
+            None,
+            Some(RequestResource::Script)
+        ));
+        assert!(!script.matches_request(
+            "https://ads.example/a.js",
+            None,
+            Some(RequestResource::Image)
+        ));
+        assert!(!script.matches_request("https://ads.example/a.js", None, None));
+        assert_eq!(
+            RequestResource::from_name("xmlhttprequest"),
+            Some(RequestResource::XmlHttpRequest)
+        );
+        assert_eq!(
+            RequestParty::from_name("third-party"),
+            Some(RequestParty::ThirdParty)
+        );
     }
 }

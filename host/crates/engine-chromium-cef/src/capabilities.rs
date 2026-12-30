@@ -88,7 +88,7 @@ pub fn answer(row: Section36) -> Answer {
         Section36::RequestBlockingHeaderRewrite => Answer {
             row,
             support: Support::Yes,
-            evidence: "the M6-01 check stops an image before its listener sees it and proves a headers rule sets its pair on a navigation request and replaces the page's own value exactly once; upgrade and redirect are the same handler's other actions, decoded and tested by the policy suite",
+            evidence: "the M6-01 check stops an image before its listener sees it, proves path, page-domain, party and resource-type matchers and an allow rule change what reaches a local listener, and proves a headers rule sets its pair on a navigation request and replaces the page's own value exactly once; upgrade and redirect are the same handler's other actions, decoded and tested by the policy suite",
         },
         Section36::Downloads => Answer {
             row,
