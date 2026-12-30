@@ -1,3 +1,16 @@
+anansi (1.1.34-1) unstable; urgency=medium
+
+  * Ad blocking from standard filter lists: the adblock mode and core
+    filter-list compiler compile Adblock Plus/EasyList, hosts-file and
+    bare-hostname lists into engine-neutral block intercept rules and one
+    generic CSS element-hiding sheet, with compile-time exception subtraction,
+    a named skip report and a per-buffer file-stamp cache (ADR-103).
+  * New adblock-lists and adblock-allow config rows, adblock-toggle (C-c A)
+    and adblock-prompt (C-c L) commands, and the compiler vocabulary in
+    (anansi api).
+
+ -- Josep Bigorra <jjbigorra@gmail.com>  Wed, 30 Dec 2026 12:00:00 +0100
+
 anansi (1.1.33-1) unstable; urgency=medium
 
   * The chrome gains a UI scale: the ui-scale row (50-300%, default 100) and

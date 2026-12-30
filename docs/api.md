@@ -21,6 +21,83 @@ command refuses with that sentence (the engine capability matrix).
 (accessibility-tree session)
 ```
 
+## `adblock-allow-hosts`
+
+Return the allowed host patterns `compilation` compiled from its lists.
+
+The list is sorted and duplicate-free; its entries are the `@@||host^' rules
+plus the `adblock-allow' patterns the caller passed to `adblock-compile`.
+
+## `adblock-block-hosts`
+
+Return the effective host patterns `compilation` compiles to block rules.
+
+The list is sorted, duplicate-free, lower-cased, and has lost every host an
+exception overlaps and every subdomain a broader block already covers.
+
+## `adblock-compilation?`
+
+Return `#t` when `value` is a compiled adblock rule set.
+
+## `adblock-compile`
+
+Compile filter-list `texts` into one engine-neutral rule set.
+
+`texts` is a list of strings in Adblock Plus (EasyList) syntax, hosts-file
+syntax, or bare hostnames per line.  The compiler keeps only the rules the
+policy bundle can enforce without guessing: host-anchored block rules
+(`||host^`), host-level exceptions (`@@||host^`), hosts-file entries,
+bare hostnames, and generic element-hiding rules (`##selector`).
+Exceptions -- including the host patterns in `allow`, such as the
+`adblock-allow` row -- win over every block rule whose host pattern
+overlaps them (equal, parent or subdomain), because a host-only block rule
+cannot carve a hole in a broader one.
+
+Rules this compiler cannot apply faithfully are counted by reason in
+`adblock-skipped` instead of being widened: `option` (a rule with
+`$options`), `path` (a URL path), `pattern` (another network
+pattern, wildcard or regular expression), `cosmetic-scoped` (a site-only
+element-hiding rule), `cosmetic-exception`, `cosmetic-extended`,
+`scriptlet`, and `invalid` (a malformed hosts entry or selector).
+
+```
+(adblock-compile (list "||ads.example.com^\n##.ad-banner\n"))
+```
+
+## `adblock-content-rules`
+
+Return the content rules `compilation` contributes: one CSS sheet, or none.
+
+The sheet has one `display: none !important` rule per generic selector, so
+one selector the engine cannot parse does not take the others down with it.
+When the compilation has no selectors the answer is the empty list, because a
+mode with no element-hiding rules must add no empty sheet.
+
+## `adblock-hide-selectors`
+
+Return the generic CSS selectors `compilation` compiles to hide.
+
+The list is sorted and duplicate-free.  Each selector came from a `##selector'
+element-hiding rule; site-scoped rules are not here because the content
+contract applies a sheet to every page, not to one site.
+
+## `adblock-intercept-rules`
+
+Return the intercept rules `compilation` contributes: one `block` per host.
+
+Each rule is the policy bundle's mode-rule shape, an alist of string keys
+`action` and `pattern`, ready for a mode's `#:intercept`
+producer.
+
+## `adblock-skipped`
+
+Return the rules `compilation` could not enforce, as a `(reason . count)' alist.
+
+The reasons are the symbols `option`, `path`, `pattern`,
+`cosmetic-scoped`, `cosmetic-exception`, `cosmetic-extended`,
+`scriptlet` and `invalid`; a reason with no rules is omitted.  The
+alist is in that fixed order, so two compiles of the same lists compare equal.
+
 ## `add-hook-handler!`
 
 Add `handler` to the hook `name` in `registry`, and return the hook.

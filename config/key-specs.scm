@@ -317,9 +317,10 @@ config module is what interprets these values; a row only states them."
      "spacing, borders, radii and shadows."))
    ;; M3-08's rows.  They are settings a mode reads, not settings the core acts on
    ;; by itself: the blocklist mode compiles `blocklist' into the policy bundle's
-   ;; intercept rules, the user CSS mode compiles `user-css' into its content
-   ;; rules, and `modes' is what a session enables on the start buffer.  A mode
-   ;; that is not enabled has no effect, so an unset row costs nothing.
+   ;; intercept rules, the adblock mode compiles the files in `adblock-lists'
+   ;; with `adblock-allow' exempt, the user CSS mode compiles `user-css' into its
+   ;; content rules, and `modes' is what a session enables on the start buffer.
+   ;; A mode that is not enabled has no effect, so an unset row costs nothing.
    (make-key-spec
     #:name 'modes
     #:type 'string-list
@@ -332,6 +333,20 @@ config module is what interprets these values; a row only states them."
     #:default '()
     #:documentation
     "Host patterns the blocklist mode refuses to fetch, such as (\"ads.example.com\").")
+   (make-key-spec
+    #:name 'adblock-lists
+    #:type 'string-list
+    #:default '()
+    #:documentation
+    (string-append
+     "Filter-list files the adblock mode reads and compiles, such as "
+     "(\"/home/me/easylist.txt\")."))
+   (make-key-spec
+    #:name 'adblock-allow
+    #:type 'string-list
+    #:default '()
+    #:documentation
+    "Host patterns the adblock mode always allows, with their subdomains.")
    (make-key-spec
     #:name 'user-css
     #:type 'string

@@ -1,3 +1,50 @@
+# v1.1.34 -- ad blocking from standard filter lists, compiled by the core
+
+This is `v1.1.34`.  Anansi now blocks ads and hides their elements from the
+community's standard filter lists.  The core compiles the list text into the
+engine-neutral policy bundle the host already enforces, so every engine gets
+the same blocking without an extension API or a per-engine parser (ADR-103).
+
+## The adblock mode
+
+- A new shipped mode `adblock` reads the filter-list files in the
+  `adblock-lists` row and the allowed host patterns in `adblock-allow`.
+  `adblock-toggle` on `C-c A` turns it on or off for the focused buffer and
+  `adblock-prompt` on `C-c L` opens its report.  The mode declares `network`
+  and `filesystem` capabilities and is prompted for them like any mode.
+- The compiler in `core/anansi/adblock.scm` reads Adblock Plus/EasyList text
+  (`||host^`, `@@||host^`, generic `##selector`, comments), hosts-file lines and
+  bare hostnames.  Effective block hosts become existing `block` intercept
+  rules; generic selectors become one CSS content rule.  A bundle with no
+  selectors adds no empty sheet.
+- Exceptions win at compile time: every `@@||host^` and `adblock-allow` pattern
+  drops each block host whose pattern overlaps it (equal, parent or subdomain),
+  and a subdomain of an already blocked parent collapses into the parent.
+
+## An honest subset, with a report
+
+- The request contract matches by host and the content contract applies a
+  sheet page-wide, so the compiler does not widen rules it cannot apply
+  faithfully.  Site-only element hiding, `$` options, URL paths, other network
+  patterns, extended cosmetic filters and scriptlets are counted in
+  `adblock-skipped` by reason, and `adblock-prompt` lists every nonzero count.
+- A filter list that cannot be read compiles to no rules and is named in the
+  prompt.  The per-buffer cache keys the compilation on each list file's
+  modification time and size and on `adblock-allow`, so an unchanged list costs
+  a `stat` and a changed file or row recompiles on the next policy compile.
+- `(anansi api)` gains the compiler vocabulary: `adblock-compile`,
+  `adblock-compilation?`, `adblock-block-hosts`, `adblock-allow-hosts`,
+  `adblock-hide-selectors`, `adblock-skipped`, `adblock-intercept-rules` and
+  `adblock-content-rules`, re-exported through `(anansi api)` per ADR-100.
+
+## What is still not here
+
+Rules that need path, option or site-scoped matching, scriptlets and an allow
+action in the bundle are left out and reported, not guessed.  The engine-neutral
+policy bundle grows those matchers in later work, and the list format and mode
+stay the same when it does.  The demo film is not re-recorded: the demo config
+does not enable `adblock`, so the film's default chrome and pages are unchanged.
+
 # v1.1.33 -- a UI scale, reports in their own buffers, and a film at 125%
 
 This is `v1.1.33`.  The chrome can now be scaled with one setting (`ui-scale`,

@@ -41,6 +41,7 @@ Severity is about who has to act to reach the asset:
 | The privacy store (permission grants, certificate exceptions) | `$XDG_STATE_HOME/anansi/privacy.scm`, 0600 | the user and the core |
 | Passwords | the injected backend (pass/keepassxc); never a browser file | the user's password store |
 | Config and modes | the user's config file and mode files | the user |
+| Filter lists | the local files the `adblock-lists` row names | the user |
 | The IPC socket and its token | the runtime directory, socket 0600, token 64 hex chars | the host and the core of one session |
 | The engine process | CEF's or WebKitGTK's own sandboxed process tree | the engine |
 
@@ -268,6 +269,20 @@ recorded for the session.
 
 See finding R-3 (closed in `v0.54.0`), which also says what a grant does not
 pretend to be: a record of consent, not an OS sandbox.
+
+**Ad blocking is data compiled in the core (ADR-103).**  The `adblock` mode
+reads the local filter-list files named in `adblock-lists`; it declares
+`filesystem` and is prompted for it like any other mode.  The compiler in
+`core/anansi/adblock.scm` never opens a file, starts a process or evaluates
+list content: it parses a bounded subset of Adblock Plus/EasyList and hosts-file
+syntax into the same engine-neutral `block` intercept rules and one CSS sheet
+the blocklist and user CSS modes already use.  It widens no rule the request
+contract cannot match: path, option, wildcard, site-scoped cosmetic, extended
+cosmetic and scriptlet rules are counted in `adblock-skipped` and shown by
+`adblock-prompt`, and a list file that cannot be read compiles to no rules and
+is named there.  An exception (`@@||host^` or `adblock-allow`) wins over any
+overlapping block.  No scriptlet language, remote fetch or extension API is
+added.
 
 ## Background jobs (trusted code, untrusted network)
 

@@ -1231,9 +1231,9 @@ the same `define-key` a user uses, a whole-number priority, the events it wants
 delivered, the capabilities it may ask for, the rules it compiles for the host,
 and optional `enable` and `disable` procedures.
 
-Seven modes ship -- blocklist, dark, force-HTTPS, reader, small web, user CSS
-and zoom -- and each is a file under `core/anansi/modes/`.  This section is what
-a mode file uses and what `M-x describe-mode` shows.
+Eight modes ship -- adblock, blocklist, dark, force-HTTPS, reader, small web,
+user CSS and zoom -- and each is a file under `core/anansi/modes/`.  This
+section is what a mode file uses and what `M-x describe-mode` shows.
 
 ```scheme
 (define keys (make-keymap 'blocklist))
@@ -1388,6 +1388,22 @@ their documentation, declared events and capabilities, the capabilities the
 session has granted each one, the keys each claims and the conflicts composition
 resolved; the report opens in the `*Mode*` buffer (`anansi:mode`).  **The modes
 that ship.**
+
+`adblock` reads the filter-list files named in `adblock-lists`, compiles them in
+the core to host-pattern `block` rules and at most one generic CSS sheet
+(`##selector`), and subtracts `@@||host^` exceptions and every host pattern in
+`adblock-allow` from overlapping blocks before the bundle is compiled (ADR-103).
+It reads the standard Adblock Plus/EasyList network and generic element-hiding
+rules, hosts-file lines and bare hostnames; it runs no scriptlet and no remote
+code.  `C-c A` runs `adblock-toggle` and `C-c L` runs `adblock-prompt`, which
+shows the list files, the compiled host and selector counts, each rule class the
+engine-neutral contract cannot apply (`option`, `path`, `pattern`,
+`cosmetic-scoped`, `cosmetic-exception`, `cosmetic-extended`, `scriptlet`,
+`invalid`) with its count, and any list file that cannot be read.  The
+compilation is cached per buffer by each file's modification time and size and
+by `adblock-allow`, so an unchanged list costs only a stat on the next policy
+compile, while a changed list, a changed row or `M-x reload-config` recompiles.
+A file that cannot be read compiles to no rules and is named in the prompt.
 
 `blocklist` compiles one `block` rule per pattern in the `blocklist` row (a list
 of host patterns) and opens its own prompt with those patterns.  `dark` injects
@@ -2202,6 +2218,8 @@ never hang on a config.  docs/security.md records what the sandbox still is not
 | `ui-scale` | integer 50-300 | `100` | the chrome's UI scale as a percentage: text, spacing, borders, radii and shadows scale together |
 | `modes` | a list of names | `()` | modes to enable at start-up |
 | `blocklist` | a list of host patterns | `()` | what the blocklist mode refuses |
+| `adblock-lists` | a list of file paths | `()` | the filter-list files the adblock mode reads and compiles |
+| `adblock-allow` | a list of host patterns | `()` | hosts the adblock mode always allows, with their subdomains |
 | `user-css` | a string (a file path) | `""` | the sheet the user CSS mode injects |
 | `repl` | `off`, `on` | `off` | whether the core listens for `anansi repl` |
 | `client` | `off`, `on` | `off` | whether the core listens for an editor client on its own socket |
@@ -2218,8 +2236,9 @@ split-buffer policy and theme take effect now: a changed theme picks the
 stylesheet the window installs (see **Faces and the theme** below), and a reload
 republishes the keymap with the new which-key setting.
 
-The three mode rows are read by the modes that own them (see **Modes**), and
-`modes` is what a session enables before its first keymap.  `repl` is read at
+The blocklist, adblock and user CSS rows are read by the modes that own them
+(see **Modes**), and `modes` is what a session enables before its first keymap.
+`repl` is read at
 start-up only: the socket is bound once, and a reload cannot move it.
 
 `client` is the same: the editor client socket is bound at start-up only, and a
@@ -2575,6 +2594,7 @@ Intercept rules and content scripts come from the enabled modes (M3-08): each
 rule names the mode that compiled it, so `--dump-policy` answers "who wanted
 this request blocked?", duplicates are compiled once, and a section with no
 producer stays empty rather than promising what the host cannot execute.
+`adblock` compiles standard filter lists into the same two rule kinds (ADR-103).
 
 A reload names the bundle sections its rows changed in `*Messages*`, such as
 `policy changed: keys`.  That is how the hot swap reports itself: the keymap
@@ -3050,9 +3070,11 @@ The record lives in the privacy file above, so a decision survives a restart and
 is shared by every engine and view.
 
 The blocklist mode's rules reach the policy bundle and its prompt lists the
-configured patterns; the core sends that decoded bundle to the host after the
-handshake, and again when a config reload, mode change or focus move changes the
-request or content rules.
+configured patterns; the adblock mode's compiled host rules and CSS sheet reach
+the same bundle, and its prompt lists the configured filter files and what they
+compiled; the core sends that decoded bundle to the host after the handshake,
+and again when a config reload, mode change or focus move changes the request
+or content rules.
 
 The host applies the request rules to open, new and resumed views before their
 first navigation, and the content rules after a document finishes.  Storage

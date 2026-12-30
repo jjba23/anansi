@@ -4,7 +4,8 @@
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 
 ;; M3-08's *done when* is five modes, each a file that loads in a headless core,
-;; plus M6-05's reader and small-web modes.  Seven files, seven modes.
+;; plus M6-05's reader and small-web modes, and ADR-103's adblock mode.  Eight
+;; files, eight modes.
 ;; with its own tests.  So this file starts a session with no host, no display and
 ;; no engine -- a `view.create' that answers a made-up handle, a `send' that
 ;; records nothing -- installs the shipped modes the way the program does, and
@@ -51,6 +52,19 @@
     (if (and from-environment (> (string-length from-environment) 0))
       from-environment
       "/tmp")))
+
+;; Run THUNK with a real filter-list file holding TEXT, and remove it after.
+(define (call-with-filter-list text thunk)
+  (set! %config-files (+ %config-files 1))
+  (let* ((now (gettimeofday))
+         (nanoseconds (+ (* (car now) 1000000) (cdr now)))
+         (path (format #f "~a/anansi-adblock-~a-~a-~a.txt"
+                       (temporary-directory) (getpid) nanoseconds %config-files)))
+    (call-with-output-file path (lambda (port) (display text port)))
+    (dynamic-wind*
+     (lambda () #t)
+     (lambda () (thunk path))
+     (lambda () (when (file-exists? path) (delete-file path))))))
 
 ;; Run THUNK with a real configuration file holding TEXT, and remove it after.
 ;; The rows are the point: a mode's rules come from the configuration, so a test
@@ -132,12 +146,13 @@
 
 (define modes-suite
   (suite "the shipped modes are files, and a mode is a file"
-    (test "the seven modes install into a headless session, each with its commands"
+    (test "the eight modes install into a headless session, each with its commands"
       (let* ((session (mode-session))
              (registry (session-modes session)))
-        (assert-equal #:expect '(blocklist dark force-https reader small-web user-css zoom)
+        (assert-equal #:expect '(adblock blocklist dark force-https reader
+                                         small-web user-css zoom)
           #:got (map mode-name (mode-registry-modes registry))
-          #:name "installing the shipped modes defines the seven, in file order")
+          #:name "installing the shipped modes defines the eight, in file order")
         (assert-equal #:expect (shipped-mode-names)
           #:got (map mode-name (mode-registry-modes registry))
           #:name "and the catalogue's names are the registry's")
@@ -150,7 +165,7 @@
                                              "-toggle")))))
              (assert-true (and command (command? command))
                #:name (format #f "~a defined its toggle command" name))))
-         '(blocklist dark force-https reader small-web user-css))
+         '(adblock blocklist dark force-https reader small-web user-css))
         (assert-equal #:expect "(mode-documentation mode) is never blank"
           #:got (if (every (lambda (mode)
                              (> (string-length (mode-documentation mode)) 0))
@@ -233,6 +248,119 @@
         (assert-equal #:expect '()
           #:got (intercept-rules session)
           #:name "a mode with no patterns blocks nothing, not everything")))
+
+    (test "the adblock mode compiles a filter list into intercept and content rules"
+      (call-with-filter-list
+       (string-append
+        "! test list\n"
+        "||ads.example.com^\n"
+        "||tracker.example.org^\n"
+        "@@||allowed.example.com^\n"
+        "||allowed.example.com^\n"
+        "||metrics.example.com^$third-party\n"
+        "##.ad-banner\n")
+       (lambda (filter-path)
+         (let* ((config (config-with
+                         (string-append
+                          (format #f "(anansi! 'adblock-lists '~s)\n"
+                                  (list filter-path))
+                          "(anansi! 'modes '(\"adblock\"))\n")))
+                (session (mode-session #:config config))
+                (rules (intercept-rules session))
+                (content (content-rules session))
+                (json (scm->json-string (policy->alist (session-policy session)))))
+           (assert-equal #:expect '(adblock)
+             #:got (buffer-modes (session-buffer session))
+             #:name "the mode is enabled by the modes row")
+           (assert-equal #:expect '("ads.example.com" "tracker.example.org")
+             #:got (map (lambda (rule) (assoc-ref rule "pattern")) rules)
+             #:name "one block rule per host, with the exception applied")
+           (assert-equal #:expect '("block" "block")
+             #:got (map (lambda (rule) (assoc-ref rule "action")) rules)
+             #:name "both are block rules")
+           (assert-equal #:expect '("adblock" "adblock")
+             #:got (map (lambda (rule) (assoc-ref rule "mode")) rules)
+             #:name "each rule names the adblock mode")
+           (assert-equal #:expect 1
+             #:got (length content)
+             #:name "the generic selector compiles to one content rule")
+           (assert-equal #:expect "css"
+             #:got (assoc-ref (car content) "kind")
+             #:name "a stylesheet")
+           (assert-equal #:expect "adblock"
+             #:got (assoc-ref (car content) "mode")
+             #:name "attributed to the adblock mode")
+           (assert-true
+             (and (string-contains (assoc-ref (car content) "text")
+                                   ".ad-banner { display: none !important; }")
+               #t)
+             #:name "whose text hides the selector")
+           (assert-true (and (string-contains json "\"mode\":\"adblock\"") #t)
+             #:name "the rules survive the policy bundle's JSON encoding")
+           (let ((prompt (session-dispatch session 'adblock-prompt '())))
+             (assert-true
+               (any (lambda (row)
+                      (and (string-contains (prompt-row-title row)
+                                            "Blocked hosts: 2")
+                        #t))
+                    (prompt-rows prompt))
+               #:name "the prompt reports the compiled block count")
+             (assert-true
+               (any (lambda (row)
+                      (and (string-contains (prompt-row-title row)
+                                            "Skipped option rules: 1")
+                        #t))
+                    (prompt-rows prompt))
+               #:name "and counts the rules the contract cannot apply"))))))
+
+    (test "the adblock allow row wins, and an unreadable list compiles nothing"
+      (call-with-filter-list
+       (string-append
+        "||example.com^\n"
+        "||ads.example.com^\n"
+        "||keep.example.net^\n"
+        "@@||sub.example.com^\n")
+       (lambda (filter-path)
+         (let* ((config (config-with
+                         (string-append
+                          (format #f "(anansi! 'adblock-lists '~s)\n"
+                                  (list filter-path))
+                          "(anansi! 'adblock-allow '(\"sub.example.com\"))\n"
+                          "(anansi! 'modes '(\"adblock\"))\n")))
+                (session (mode-session #:config config)))
+           (assert-equal #:expect '("ads.example.com" "keep.example.net")
+             #:got (map (lambda (rule) (assoc-ref rule "pattern"))
+                        (intercept-rules session))
+             #:name "the exception removes the parent block and keeps the siblings")
+           (assert-equal #:expect '()
+             #:got (content-rules session)
+             #:name "no generic selector means no empty sheet"))))
+      (let* ((missing (format #f "~a/anansi-missing-adblock-~a.txt"
+                              (temporary-directory) (getpid)))
+             (config (config-with
+                      (format #f
+                              "(anansi! 'adblock-lists '~s)\n(anansi! 'modes '(\"adblock\"))\n"
+                              (list missing))))
+             (session (mode-session #:config config))
+             (prompt (session-dispatch session 'adblock-prompt '())))
+        (assert-equal #:expect '()
+          #:got (intercept-rules session)
+          #:name "an unreadable list compiles to no block rules")
+        (assert-true
+          (any (lambda (row)
+                 (and (string=? "cannot be read" (prompt-row-detail row))
+                   (string=? missing (prompt-row-title row))
+                   #t))
+               (prompt-rows prompt))
+          #:name "and the prompt names the list it could not read"))
+      (let ((session (mode-session)))
+        (enable-mode session 'adblock #:grant #t)
+        (assert-equal #:expect '()
+          #:got (intercept-rules session)
+          #:name "a mode with no lists blocks nothing")
+        (assert-equal #:expect '()
+          #:got (content-rules session)
+          #:name "and injects no sheet")))
 
     (test "the dark mode compiles one sheet into the content section"
       (let ((session (mode-session)))

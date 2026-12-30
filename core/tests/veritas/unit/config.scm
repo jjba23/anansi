@@ -113,7 +113,8 @@ thread, and the process id keeps two processes apart."
                                           theme
                                           interface context-menu ui-preset frosted-glass blur
                                           chrome-opacity accent-color ui-scale
-                                          modes blocklist user-css repl client
+                                          modes blocklist adblock-lists adblock-allow
+                                          user-css repl client
                                           keepassxc-database keepassxc-key-file
                                           keepassxc-password-command)
         #:got (map key-spec-name key-specs)
@@ -224,6 +225,31 @@ thread, and the process id keeps two processes apart."
                (assert-equal #:expect ""
                  #:got (config-value defaults 'user-css)
                  #:name "and injects no stylesheet")))))))
+
+    (test "the adblock rows are lists a mode can read (ADR-103)"
+      (call-with-config-directory
+       (lambda (directory)
+         (let ((path (in-vicinity directory "config.scm")))
+           (write-text path
+                       (string-append
+                        "(anansi! 'adblock-lists '(\"/tmp/easylist.txt\" \"/tmp/extra.txt\")\n"
+                        "             'adblock-allow '(\"example.com\"))\n"))
+           (let ((config (load-config-file path))
+                 (defaults (load-config-file #f)))
+             (assert-true (config-ok? config)
+               #:name "both rows take a list of strings")
+             (assert-equal #:expect '("/tmp/easylist.txt" "/tmp/extra.txt")
+               #:got (config-value config 'adblock-lists)
+               #:name "the filter-list paths keep their order")
+             (assert-equal #:expect '("example.com")
+               #:got (config-value config 'adblock-allow)
+               #:name "and so do the allowed hosts")
+             (assert-equal #:expect '()
+               #:got (config-value defaults 'adblock-lists)
+               #:name "no file configures no filter lists")
+             (assert-equal #:expect '()
+               #:got (config-value defaults 'adblock-allow)
+               #:name "and allows nothing"))))))
 
     (test "a string-list of something that is not a name is a finding"
       (call-with-config-directory

@@ -283,7 +283,12 @@ the set, not the walk."
     make-policy policy? policy-keys policy-events policy-prompt
     policy-intercept policy-chrome policy-content policy-capabilities
     policy-downloads policy-sections policy-section policy->alist
-    policy-diff policy-changed? policy-report))
+    policy-diff policy-changed? policy-report
+    ;; ADR-103: the ad-block filter-list compiler's vocabulary, re-exported from
+    ;; (anansi adblock) so a mode compiles standard lists through (anansi api).
+    adblock-compile adblock-compilation? adblock-block-hosts adblock-allow-hosts
+    adblock-hide-selectors adblock-skipped adblock-intercept-rules
+    adblock-content-rules))
 
 (define (core-module)
   "Return the module @code{(anansi api)}, or @code{#f} when it does not load."

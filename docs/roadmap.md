@@ -21,7 +21,7 @@ The [milestone list](https://github.com/jjba23/anansi/milestones) is the
 progress view.  A tracking issue opens with the goal, the task checklist and
 the exit criteria; each task issue holds its scope and its "done when".
 
-# The active plan (2026-12-29, v1.1.33)
+# The active plan (2026-12-30, v1.1.34)
 
 M9 is closed; the Linux 1.0 blockers in M6/M7/M8 are what stands between this
 tree and 1.0.0.
@@ -141,6 +141,19 @@ the frosted-glass surfaces; `protocol/fixtures/keys-emacs.json` and
 
 `maak reshot` re-recorded the demo film and doc clips with the solid prompt
 panel.
+
+## Settled in v1.1.34: ad blocking from standard filter lists
+
+Issue [#54](https://github.com/jjba23/anansi/issues/54) settles with the
+`adblock` mode (ADR-103): the core compiles standard Adblock Plus/EasyList
+filter lists, hosts-file lines and bare hostnames into the existing
+engine-neutral policy bundle -- host-pattern `block` intercept rules and at most
+one generic CSS content rule -- with compile-time exception subtraction and a
+named skip report for the rule classes the contract cannot apply yet.  Two new
+config rows (`adblock-lists`, `adblock-allow`), two commands (`adblock-toggle`
+on `C-c A`, `adblock-prompt` on `C-c L`) and the compiler's public vocabulary
+join `(anansi api)`.  The mode is not enabled in the demo config, so the film is
+unchanged.
 
 ## Settled in v1.1.33: a UI scale, reports in their own buffers, and a film at 125%
 
@@ -621,6 +634,7 @@ control rather than a renderer; its first slice is `v1.1.9`'s).
 
 | Tag | What it is | Installable |
 | --- | --- | --- |
+| `1.1.34` | ad blocking from standard filter lists: the `adblock` mode and core compiler turn Adblock Plus/EasyList, hosts-file and bare-hostname lists into engine-neutral `block` intercept rules and a generic CSS element-hiding sheet, with compile-time exception subtraction, a named skip report and a per-buffer file-stamp cache (ADR-103); `adblock-lists` and `adblock-allow` rows, `adblock-toggle` on `C-c A`, `adblock-prompt` on `C-c L`, and eight compiler names join `(anansi api)`; `docs/api.md` is regenerated and the film is unchanged because the demo config does not enable `adblock` | yes |
 | `1.1.33` | a UI scale and reports as buffers: the `ui-scale` row (50-300%) and `M-x set-ui-scale` scale every px length in the faces (ADR-071's update); `describe-face`, `list-faces`, `describe-bindings`, `describe-key`, `describe-mode` and `describe-policy` open `*Face*`, `*Faces*`, `*Bindings*`, `*Key*`, `*Mode*` and `*Policy*` instead of the echo area (ADR-051's update); `history-list` opens `*History*`; the film's typist waits for Alt+x's release and `maak reshot` re-recorded the film and clips with `ui-scale 125` | yes |
 | `1.1.32` | the chrome moves and carries depth: the face vocabulary gains `:transition` and the default tab, close mark and prompt row ease (ADR-071's update), `:backdrop-blur` renders `blur(...) saturate(1.4)`, the floating surfaces carry radii and shadows, the bottom prompt floats as an inset card, a horizontal strip's tabs keep their natural width beside their close marks with a pointer cursor, and the `hint-label` font is the shorthand GTK parses (ADR-094's update); `protocol/fixtures/policy.json`, the chrome goldens and `docs/api.md` are regenerated | yes |
 | `1.1.31` | a responsive website and two shell fixes: the site's header, documentation sidebar/menu and table of contents adapt to phones and wide screens, `site.css` joins the pruned stylesheet, the landing page reads the workspace version, README and the repository homepage link to <https://jointhefreeworld.org/anansi/>, and `.github/workflows/site.yml` deploys through Byggsteg while GitHub Pages stays disabled; WebKit tasks canonicalize `GUIX_LOCPATH`, `LOCPATH` and `LIBVA_DRIVERS_PATH` so bubblewrap does not mount onto a symlink destination in a Guix shell (#53); CEF builds pass `-Wl,-rpath-link` through `RUSTFLAGS` for every library libcef.so names and add `at-spi2-core`, `dbus` and `alsa-lib` to the Guix manifest and Nix dev shell (#52) | yes |

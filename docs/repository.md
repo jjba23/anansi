@@ -34,6 +34,8 @@ docs/
 core/                       Guile 3 (anansi-core)
   anansi/
     api.scm                 the only stable import
+    adblock.scm             the filter-list compiler: standard lists to
+                            engine-neutral block and CSS rules (ADR-103)
     buffer.scm window.scm frame.scm mode.scm modes.scm command.scm keys.scm
     hook.scm prompt.scm session.scm session-file.scm download.scm privacy.scm
     ipc.scm config.scm repl.scm find.scm orderless.scm marginalia.scm
@@ -55,8 +57,9 @@ core/                       Guile 3 (anansi-core)
     file.scm sha256.scm     file helpers and content addressing
     core.scm                the program the launcher starts: connect, handshake,
                             and hand the loop to the modules above
-    modes/                  the modes this tree ships, one file each: blocklist, dark,
-                            force-https, reader, small-web, user-css, zoom
+    modes/                  the modes this tree ships, one file each: adblock,
+                            blocklist, dark, force-https, reader, small-web,
+                            user-css, zoom
     internal/
       lenkesamler.scm       one wrapper over the lenkesamler modules we consume
       araneola.scm          one wrapper over the araneola modules we consume

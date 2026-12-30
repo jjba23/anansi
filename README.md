@@ -41,7 +41,7 @@
 core that owns the browser state and reloads from source while the window stays
 up, and a Rust host that owns the platform.
 
-The last tag is `v1.1.31`; the [release notes](docs/release-notes.md) say what
+The last tag is `v1.1.34`; the [release notes](docs/release-notes.md) say what
 each tag added and the [roadmap](docs/roadmap.md) says what is next.
 
 ### What works today
@@ -56,10 +56,14 @@ each tag added and the [roadmap](docs/roadmap.md) says what is next.
   the page's outline (`jump-heading`), `C-x 8` character and emoji pickers, and
   `describe-` commands, `describe-bindings` among them, that answer from the
   live browser.
-- **Hack it live**: modes are Guile files (reader, small-web, user-css,
-  blocklist, dark, force-https, zoom); the core reloads from source without the
-  window disappearing, and `M-x reload-config` applies an edit to `config.scm` at
-  once.
+- **Hack it live**: modes are Guile files (adblock, reader, small-web,
+  user-css, blocklist, dark, force-https, zoom); the core reloads from source
+  without the window disappearing, and `M-x reload-config` applies an edit to
+  `config.scm` at once.
+- **Block ads**: the `adblock` mode compiles standard filter lists (Adblock
+  Plus/EasyList, hosts files, bare hostnames) in the core into host-pattern
+  blocks and a generic element-hiding sheet, with a report of the rule classes
+  the engine-neutral contract cannot apply yet (ADR-103).
 - **From Emacs**: an opt-in editor client endpoint on `client.sock` (mode 0600,
   token-checked, its own protocol version) projects the session and runs
   commands by name.

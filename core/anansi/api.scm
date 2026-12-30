@@ -218,6 +218,7 @@
   #:use-module (anansi config)
   #:use-module (anansi face)
   #:use-module (anansi policy)
+  #:use-module (anansi adblock)
   #:use-module (anansi session)
   #:use-module (anansi keys)
   #:export (anansi-version)
@@ -714,25 +715,18 @@
                ;; M3-08 (ADR-100): the compiled policy bundle as the core's value
                ;; -- its sections, its wire shape, its diff and its report -- so a
                ;; mode or a test reads a bundle through the documented surface.
-               policy-version
-               policy-forwarded-events
-               policy-declared-capabilities
-               make-policy
-               policy?
-               policy-keys
-               policy-events
-               policy-prompt
-               policy-intercept
-               policy-chrome
-               policy-content
-               policy-capabilities
-               policy-downloads
-               policy-sections
-               policy-section
-               policy->alist
-               policy-diff
-               policy-changed?
-               policy-report))
+               policy-version policy-forwarded-events policy-declared-capabilities
+               make-policy policy? policy-keys policy-events policy-prompt
+               policy-intercept policy-chrome policy-content policy-capabilities
+               policy-downloads policy-sections policy-section policy->alist
+               policy-diff policy-changed? policy-report
+               ;; ADR-103: the ad-block filter-list compiler's vocabulary.  A
+               ;; mode compiles lists into intercept and content rules through
+               ;; (anansi api), and its accessors report what was enforced and
+               ;; what was skipped by name.
+               adblock-compile adblock-compilation?
+               adblock-block-hosts adblock-allow-hosts adblock-hide-selectors
+               adblock-skipped adblock-intercept-rules adblock-content-rules))
 
 ;; The version of the checkout, written once for the core.
 ;;
@@ -772,6 +766,10 @@
 ;;          slice adds `context-menu': a right click's event opens the command's
 ;;          prompt, `M-x context-menu' opens it from the keyboard, and the click
 ;;          point adds a link row and a selected-text row when the page has them.
+;;   ad blocking (ADR-103)  the filter-list compiler's vocabulary: `adblock-compile'
+;;          with its accessors and the two rule builders are re-exported here so
+;;          the adblock mode, and any mode compiling a standard list, imports
+;;          only `(anansi api)'.
 ;;   M6-07   a site's sitemap as one command.  `sitemap' names the outline file
 ;;          `(anansi outline-file)' derives for the focused page, starts the
 ;;          host's `crawl' job with `sitemap-first', and offers the pages the
@@ -781,7 +779,7 @@
 ;;          the command and nothing else.
 
 (define %version
-  "1.1.33")
+  "1.1.34")
 
 (define (anansi-version)
   "Return the version of this checkout as a string.
