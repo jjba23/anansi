@@ -172,7 +172,7 @@ program their browser than fill in a settings page.
 | --- | --- | --- |
 | Linux (tier 1) | the 1.0 platform | [Wayland](https://wayland.freedesktop.org/), or [X11](https://www.x.org/) with a performance caveat |
 | Rust 1.92+, edition 2024 | the host, the adapter, the tests | `rustup` or the Guix manifest |
-| Guile 3 with [`guile-json`](https://github.com/aconchillo/guile-json) | the core | the gate picks an interpreter that can `(use-modules (json))` |
+| Guile 3 with [`guile-json`](https://github.com/aconchillo/guile-json), and its development files | the core, and the host's `libguile` boundary | the gate picks an interpreter that can `(use-modules (json))`; `host/crates/guile-safe` links `libguile` through `pkg-config`, so a build needs `pkg-config --modversion guile-3.0` to answer |
 | GTK 4.18 or newer, with its development files | the browser window, and the `anansi-chrome` crate every workspace build compiles | `gtk4-devel` on Void and Fedora, `libgtk-4-dev` on Debian, `gtk4` on Arch; 4.16 is too old for `gtk4-rs`' `v4_18` feature. Build-time only, no display is needed to compile it |
 | A CEF distribution | only for the real engine | the Guix and Nix packages carry it as `anansi-cef` (M8-06, ADR-088); `maak install` links a cached distribution; a checkout fetches and checksum-verifies the pinned one with `maak cef-fetch`; see below |
 | [WebKitGTK 6.0](https://webkitgtk.org/) development files ([pkg-config](https://pkg-config.freedesktop.org/) file `webkitgtk-6.0.pc`), optional | only for the WebKit engine | `webkitgtk6.0-devel` on Void and Fedora, `libwebkitgtk-6.0-dev` on Debian, `webkitgtk-6.0` on Arch; `maak ci` and `maak build` never need it, and `maak conformance-webkit` prints a named skip when the file is absent. It is also what `ANANSI_ENGINE=webkit maak browse` and `ANANSI_ENGINE=webkit maak window` need |
@@ -268,29 +268,37 @@ it and runs the same four smoke questions.
 The Flatpak is one sandboxed app, id `org.jointhefreeworld.anansi`, built
 against the GNOME 51 runtime with the WebKitGTK 6.0 engine compiled in
 ([ADR-108](docs/adr/108-the-flatpak-is-a-manifest-that-builds-into-the-gnome-runtime.md)).
-From a checkout, four commands — the first once per machine:
+It needs no `maak`: the manifest is the recipe, and `flatpak-builder` builds and
+installs it from a clone — the first command once per machine:
 
 ```shell
 flatpak install --user flathub org.gnome.Sdk//51 \
   org.freedesktop.Sdk.Extension.rust-stable//26.08   # the SDK the build uses
-maak flatpak-package                                 # build, smoke, write the bundle
-flatpak install --user reports/packaging/flatpak/anansi-1.1.38.flatpak
+flatpak-builder --user --install --force-clean --default-branch=stable \
+  reports/flatpak-build packaging/flatpak/org.jointhefreeworld.anansi.yml
 flatpak run org.jointhefreeworld.anansi
 ```
 
-`maak flatpak-package` builds `packaging/flatpak/org.jointhefreeworld.anansi.yml`
-with `flatpak-builder` (or with Flathub's `org.flatpak.Builder` app when the
-program is not on `PATH`), asks the built app its version, the host's version,
-`--doctor` and `--engines` in a sandbox with the runtime it declares, and writes
-the bundle `reports/packaging/flatpak/anansi-<version>.flatpak`.  It prints a
-named skip when neither builder is installed.
-
-The same build without the bundle is two commands:
+`flatpak-builder` is a package of its own on most distributions.  Flathub's
+`org.flatpak.Builder` app is the same program in a sandbox, and builds it where
+the program is not installed — run it from the clone's directory, since a
+sandbox cannot see `/tmp`:
 
 ```shell
-flatpak-builder --user --install --force-clean reports/flatpak-build \
+flatpak install --user flathub org.flatpak.Builder
+flatpak run --filesystem=host org.flatpak.Builder --user --install --force-clean \
+  --default-branch=stable --disable-rofiles-fuse reports/flatpak-build \
   packaging/flatpak/org.jointhefreeworld.anansi.yml
-flatpak run org.jointhefreeworld.anansi
+```
+
+With `maak` (this tree's task runner, which nothing above needs), one command
+does the same build, asks the built app its version, the host's version,
+`--doctor` and `--engines` in a sandbox with the runtime it declares, and writes
+a single-file bundle you can copy to another machine:
+
+```shell
+maak flatpak-package    # → reports/packaging/flatpak/anansi-1.1.39.flatpak
+flatpak install --user reports/packaging/flatpak/anansi-1.1.39.flatpak
 ```
 
 Inside the sandbox your configuration is
@@ -317,6 +325,26 @@ tests against.
 Any shell with Rust 1.92+, Guile 3 plus `guile-json`, and the tools above works.
 The gate asks the interpreter whether it can load `(json)` rather than assuming
 the first `guile` on `PATH` is the right one.
+
+Nothing in the build needs `maak` — it is this tree's task runner, not a
+prerequisite, and a checkout builds and installs with `cargo` and the installer
+the recipes share:
+
+```shell
+cargo build --release --locked --features anansi-host/webkit-runtime
+guile scripts/install.scm --prefix "$HOME/.local" --build-dir target/release \
+  --guile "$(command -v guile)"
+"$HOME/.local/bin/anansi" --version
+```
+
+`--features anansi-host/webkit-runtime` is the WebKitGTK engine; leave the
+feature out for a build with no engine, or use `cef-runtime` with a CEF
+distribution (below).  `scripts/install.scm` is the script the Guix, Nix,
+Debian, Void and Flatpak recipes call: it writes the launcher and its wrapper,
+the core and its compiled cache, the configuration vocabulary, the desktop
+entry, icon and AppStream metadata, and the documents under the prefix.  The
+host links `libguile`, so a build of your own needs Guile 3's development files
+on `pkg-config`'s path (`pkg-config --modversion guile-3.0`).
 
 ### Choosing engines for a build
 

@@ -221,7 +221,11 @@ any shell with the same tools.  The tasks, one line each:
   its version, the host's version, `--doctor` and `--engines` inside the build
   sandbox, and writes
   `reports/packaging/flatpak/anansi-<version>.flatpak` (M8-08, ADR-108).  It
-  prints a named skip when `flatpak` or a builder is absent.
+  prints a named skip when `flatpak` or a builder is absent.  The manifest is a
+  `flatpak-builder` recipe on its own, and `scripts/install.scm` runs without
+  `maak` too: a clone, `flatpak-builder --user --install --force-clean` — or
+  `cargo build` and the script — build the browser with no task runner
+  (ADR-108's update).
 - `maak api-docs` regenerates `docs/api.md` from the live module.
 - `maak site` renders the website into `website/dist/`: the front page,
   README.md, every chapter under `docs/` and every ADR record, with

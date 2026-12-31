@@ -1,3 +1,16 @@
+anansi (1.1.39-1) unstable; urgency=medium
+
+  * Building without maak: the README and the manual now lead with the routes
+    that need no task runner -- flatpak-builder (or Flathub's
+    org.flatpak.Builder app) with packaging/flatpak's manifest, and cargo plus
+    scripts/install.scm for a checkout -- and name maak as the convenience that
+    also smokes the build and writes the bundle.
+  * The manual's toolchain section names the build-time prerequisite that was
+    implied rather than stated: Guile 3's development files on pkg-config's
+    path, because host/crates/guile-safe links libguile.
+
+ -- Josep Bigorra <jjbigorra@gmail.com>  Thu, 31 Dec 2026 15:00:00 +0100
+
 anansi (1.1.38-1) unstable; urgency=medium
 
   * The Flatpak (M8-08, ADR-108): packaging/flatpak holds

@@ -1,3 +1,50 @@
+# v1.1.39 -- building anansi without maak
+
+This is `v1.1.39`.  Building the browser no longer looks like it needs `maak`:
+the README and the manual lead with the routes that need only `flatpak-builder`
+and a clone — or `cargo` and `scripts/install.scm` — and name `maak` for what it
+is, the tree's task runner that also smokes the build and writes the bundle
+(ADR-108's update).
+
+## The Flatpak route without `maak`
+
+- The manifest never needed a task runner, and the docs now say so: the SDK once
+  per machine, then
+
+  ```shell
+  flatpak-builder --user --install --force-clean --default-branch=stable \
+    reports/flatpak-build packaging/flatpak/org.jointhefreeworld.anansi.yml
+  flatpak run org.jointhefreeworld.anansi
+  ```
+
+- Where `flatpak-builder` is not installed, Flathub's `org.flatpak.Builder` app
+  is the same program in a sandbox: `flatpak run --filesystem=host
+  org.flatpak.Builder --user --install --force-clean --default-branch=stable
+  --disable-rofiles-fuse` with the same manifest.  `--disable-rofiles-fuse` is
+  what a sandboxed builder needs, and the command runs from the clone's
+  directory, because a sandbox cannot see `/tmp` — both are in the manual now,
+  and that path was walked from a clean clone with no `maak` involved.
+
+- `maak flatpak-package` keeps its job (build, smoke the app tree, write
+  `anansi-<version>.flatpak`) and is documented as the convenience rather than
+  the way in.
+
+## A checkout without `maak`
+
+- The local install is two commands, and they are what the Flatpak's `anansi`
+  module runs:
+
+  ```shell
+  cargo build --release --locked --features anansi-host/webkit-runtime
+  guile scripts/install.scm --prefix "$HOME/.local" --build-dir target/release \
+    --guile "$(command -v guile)"
+  ```
+
+- The manual's toolchain section now names the build-time prerequisite that was
+  implied rather than stated: Guile 3's development files on `pkg-config`'s
+  path, because the host links `libguile` through `host/crates/guile-safe`.  The
+  README's requirements table says the same.
+
 # v1.1.38 -- a Flatpak: one manifest, one task, one bundle
 
 This is `v1.1.38`.  anansi now has a Flatpak.  `packaging/flatpak/` holds a

@@ -188,6 +188,19 @@ across buffers; the manual, extensions chapter, core chapter, repository map
 and ADR index describe the path.  The tree's version stays `v1.1.35` until a
 release cuts it.
 
+## Settled in v1.1.39: building anansi without maak
+
+The Flatpak manifest never needed the tree's task runner, and neither did a
+checkout build, but the README and the manual made `maak` look like the way in.
+Both now lead with the routes that need only `flatpak-builder` (or Flathub's
+`org.flatpak.Builder` app, with `--disable-rofiles-fuse` and from the clone's
+directory because a sandbox cannot see `/tmp`) and, for a checkout, `cargo build
+--release --locked --features anansi-host/webkit-runtime` followed by `guile
+scripts/install.scm`; `maak flatpak-package` and `maak install` are documented as
+the conveniences that also smoke and bundle.  The manual's toolchain section
+names Guile 3's development files on `pkg-config`'s path as the build-time
+prerequisite the host's `libguile` link implies.  ADR-108 carries the update.
+
 ## Settled in v1.1.38: a Flatpak, and the recipe that builds and smokes it
 
 `packaging/flatpak/org.jointhefreeworld.anansi.yml` is a Flatpak manifest for
@@ -728,6 +741,7 @@ control rather than a renderer; its first slice is `v1.1.9`'s).
 
 | Tag | What it is | Installable |
 | --- | --- | --- |
+| `1.1.39` | building without maak: the README and the manual lead with the routes that need no task runner -- `flatpak-builder` (or Flathub's `org.flatpak.Builder` app, with `--disable-rofiles-fuse` and from the clone's directory) over `packaging/flatpak`'s manifest, and `cargo build --release --locked --features anansi-host/webkit-runtime` plus `guile scripts/install.scm` for a checkout -- with `maak flatpak-package`/`maak install` documented as the conveniences that also smoke and bundle; the manual names Guile 3's development files on `pkg-config`'s path as the build-time prerequisite `host/crates/guile-safe` implies (ADR-108's update) | yes |
 | `1.1.38` | the Flatpak (M8-08, ADR-108): `packaging/flatpak/org.jointhefreeworld.anansi.yml` builds bdw-gc 8.2.12, Guile 3.0.11 and guile-json 4.8.0 into the GNOME 51 runtime and installs this workspace with the WebKitGTK engine through `scripts/install.scm`; an appdata module renames the desktop entry, icon and AppStream metadata to `org.jointhefreeworld.anansi`; `maak flatpak-package` builds, smokes (`--version`, `--doctor`, `--engines` in the build sandbox) and bundles it, skipping by name without flatpak or a builder; `maak release-check` reads the metadata's newest release and the packaging CI job runs the task | yes |
 | `1.1.37` | a patch for the strip a tab outside a group sends: `tab.strip` rows write an absent `group-id` as the wire's `null` instead of `#f`, which the host refused as "invalid type: boolean `false`, expected u64" and answered by disconnecting the core; a Veritas test asserts the encoding inside and outside a group, and the demo film and manual clips are re-recorded with `ui-scale 140` and the frosted glass on | yes |
 | `1.1.36` | the tab tree (M2-08, ADR-107): named coloured groups, custom tab names, collapse, `tab-switch`, keyboard `tab-reparent` and drag re-parenting in the strip, subtree `tab-close` with confirmation (`tab-close-subtree-confirm`) and full-shape `tab-reopen`, session datum version 2 with version 1 compatibility, new `tab.strip` group/collapse fields and `tab.click` collapse/move actions, GTK group rows/drag gestures, tree readers and six commands in `(anansi api)`, regenerated `docs/api.md` and `protocol/fixtures/policy.json` | yes |

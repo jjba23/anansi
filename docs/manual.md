@@ -113,32 +113,50 @@ formats.
 
 `packaging/flatpak/org.jointhefreeworld.anansi.yml` builds anansi as a Flatpak
 app — id `org.jointhefreeworld.anansi` — against the GNOME 51 runtime, with the
-WebKitGTK 6.0 engine compiled in (ADR-108).  From a checkout, installing it
-takes the runtime and SDK it builds against, one task, and one install:
+WebKitGTK 6.0 engine compiled in (ADR-108).  The manifest is the recipe and it
+needs no `maak`: `flatpak-builder` and a clone are enough.  The SDK it builds
+against is installed once:
 
 ```shell
 flatpak install --user flathub org.gnome.Sdk//51 \
   org.freedesktop.Sdk.Extension.rust-stable//26.08     # once, for the build
-maak flatpak-package                                   # build, smoke, write the bundle
-flatpak install --user reports/packaging/flatpak/anansi-1.1.38.flatpak
+flatpak-builder --user --install --force-clean --default-branch=stable \
+  reports/flatpak-build packaging/flatpak/org.jointhefreeworld.anansi.yml
 flatpak run org.jointhefreeworld.anansi
 ```
 
-`maak flatpak-package` builds the manifest with `flatpak-builder`, smokes the
-built app tree, and writes `reports/packaging/flatpak/anansi-<version>.flatpak`
-(a single file you can copy to another machine).  It prints a named skip when
-`flatpak` is missing, and when neither `flatpak-builder` nor Flathub's
-`org.flatpak.Builder` app is installed — that app is `flatpak-builder` in a
-sandbox, and the task uses it when the program itself is not on `PATH`.  The
-packaging CI job runs it beside the Guix, Nix, Debian and Void tasks.
-
-The same build without the bundle, straight from the manifest:
+`flatpak-builder` is a separate package on most distributions.  Flathub's
+`org.flatpak.Builder` app is the same program in a sandbox, and builds it where
+the program is not installed; `--disable-rofiles-fuse` is what a sandboxed
+builder needs (it cannot mount the read-only FUSE view of `/app`), and it must
+be run from the clone's directory, because a sandbox cannot see `/tmp`:
 
 ```shell
-flatpak-builder --user --install --force-clean reports/flatpak-build \
+flatpak install --user flathub org.flatpak.Builder
+flatpak run --filesystem=host org.flatpak.Builder --user --install --force-clean \
+  --default-branch=stable --disable-rofiles-fuse reports/flatpak-build \
   packaging/flatpak/org.jointhefreeworld.anansi.yml
+```
+
+`--default-branch=stable` is the ref the app is installed under — the same
+branch `maak flatpak-package` exports and bundles.
+
+With `maak` — this tree's task runner, which nothing above needs — one command
+does that build, smokes the built app tree and writes a bundle you can copy to
+another machine:
+
+```shell
+maak flatpak-package                                   # build, smoke, write the bundle
+flatpak install --user reports/packaging/flatpak/anansi-1.1.39.flatpak
 flatpak run org.jointhefreeworld.anansi
 ```
+
+`maak flatpak-package` builds the manifest with `flatpak-builder` (or with
+`org.flatpak.Builder`, as above), asks the built app its version, the host's
+version, `--doctor` and `--engines` in a sandbox with the runtime it declares,
+and writes `reports/packaging/flatpak/anansi-<version>.flatpak`.  It prints a
+named skip when `flatpak` is missing, and when neither builder is installed.
+The packaging CI job runs it beside the Guix, Nix, Debian and Void tasks.
 
 What is inside is the layout every other recipe installs, under `/app`: the
 browser (host and window), the Guile 3 core and its compiled cache,
@@ -187,7 +205,31 @@ guile -c '(use-modules (json))' && echo "this guile is fine"
 
 If it is not, name the one that is: `export ANANSI_GUILE`/path/to/guile=.
 
+The host links `libguile`, so a build also needs Guile 3's development files on
+`pkg-config`'s path — `pkg-config --modversion guile-3.0` answers, or
+`host/crates/guile-safe`'s build script says so by name.  Nothing in a build
+needs `maak`: it is this tree's task runner, not a prerequisite.
+
 ## Install from a checkout (no Guix or Nix)
+
+### Without `maak`
+
+A checkout builds and installs with `cargo` and the installer every recipe
+shares — the same two steps `maak install` runs:
+
+```shell
+cargo build --release --locked --features anansi-host/webkit-runtime
+guile scripts/install.scm --prefix "$HOME/.local" --build-dir target/release \
+  --guile "$(command -v guile)"
+"$HOME/.local/bin/anansi" --version
+```
+
+`--features anansi-host/webkit-runtime` compiles the WebKitGTK engine in (drop
+it for a build with no engine, or use `cef-runtime` beside a CEF distribution,
+below); `--prefix` is any absolute prefix, `/usr/local` included.  The Flatpak
+is the same story with one manifest instead of two commands — see above.
+
+### With `maak`
 
 `maak install` builds a release with the engines this machine can build and
 installs the same layout the package recipes write into `$HOME/.local`, or into

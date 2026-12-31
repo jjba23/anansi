@@ -450,12 +450,11 @@ members = ["host/crates/*"]
 # view has its own request context and proxy, and block, upgrade and redirect
 # rules are applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-# 1.1.38 is the Flatpak (M8-08, ADR-108): packaging/flatpak holds a manifest that
-# builds bdw-gc, Guile 3, guile-json and this workspace with the WebKitGTK engine
-# into the GNOME runtime, installs the shared layout through scripts/install.scm,
-# names the desktop entry, icon and AppStream metadata after the app id, and is
-# built, smoked and bundled by `maak flatpak-package`.
-version = "1.1.38"
+# 1.1.39 documents the build for people without `maak`: the Flatpak manifest is
+# built by `flatpak-builder` alone and a checkout by `cargo` plus
+# scripts/install.scm, and both routes are now what the README and the manual
+# lead with (ADR-108's update).
+version = "1.1.39"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

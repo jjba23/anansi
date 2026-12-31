@@ -167,3 +167,28 @@ bundles it.**
 - **Add a second install path for the Flatpak.**  A small `install-flatpak.sh`
   or a second layout would drift from `scripts/install.scm` on the first change.
   The manifest calls the script the other four recipes call.
+
+## Update (v1.1.39): the recipe needs no `maak`
+
+`maak flatpak-package` was the only way this record described building the
+Flatpak, and that made the tree's own task runner look like a prerequisite for
+building the browser — it is not one.  The manifest's `anansi` module runs
+`cargo build` and `guile scripts/install.scm`, and nothing else it names is
+`maak`'s: `flatpak-builder --user --install --force-clean` builds and installs
+the app from a clone, and Flathub's `org.flatpak.Builder` app does the same
+where `flatpak-builder` is not installed (with `--disable-rofiles-fuse`, and
+from the clone's directory, because a sandbox cannot see `/tmp`).  `maak
+flatpak-package` stays what it was — the task that also smokes the app and
+writes the bundle — and the README and the manual now lead with the two-command
+route and name the task as the convenience.
+
+The same correction applies to the local install: `cargo build --release
+--locked --features anansi-host/webkit-runtime` followed by `guile
+scripts/install.scm --prefix ... --build-dir target/release --guile ...` is the
+whole of `maak install` — it is, word for word, what the manifest's `anansi`
+module runs.  The Flatpak path was walked from a clean clone through
+`org.flatpak.Builder` with no `maak` involved; the two local commands are the
+ones every build of this release ran inside that module.  The manual's toolchain
+section now also names the one build-time prerequisite that was implied rather
+than stated: Guile 3's development files, because the host links `libguile`
+through `pkg-config` (`host/crates/guile-safe`).
