@@ -530,6 +530,7 @@
     ("--lib" . "cargo")
     ("--locked" . "cargo")
     ("--no-default-features" . "cargo")
+    ("--release" . "cargo")
     ("--test" . "cargo")
     ("--workspace" . "cargo")
     ;; Guix.
@@ -555,6 +556,25 @@
     ("--only-failed" . "veritas")
     ("--webkit" . "scripts/budget-gate.scm")
     ("--webkit-native" . "scripts/budget-gate.scm")
+    ;; Flatpak and flatpak-builder (ADR-108): the commands the manual and the
+    ;; record show, and the sandbox keys the manifest passes to `finish-args'.
+    ("--command" . "flatpak")
+    ("--delete-data" . "flatpak")
+    ("--disable-rofiles-fuse" . "flatpak-builder")
+    ("--device" . "flatpak")
+    ("--filesystem" . "flatpak")
+    ("--force-clean" . "flatpak-builder")
+    ("--from" . "flatpak")
+    ("--install" . "flatpak-builder")
+    ("--repo" . "flatpak-builder")
+    ("--run" . "flatpak-builder")
+    ("--runtime" . "flatpak")
+    ("--host" . "flatpak-spawn")
+    ("--share" . "flatpak")
+    ("--socket" . "flatpak")
+    ("--state-dir" . "flatpak-builder")
+    ("--talk-name" . "flatpak")
+    ("--user" . "flatpak")
     ;; The local install script (ADR-097): `maak install' passes these, and the
     ;; manual shows them for a build that already exists.
     ("--build-dir" . "scripts/install.scm")

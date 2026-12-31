@@ -1,3 +1,72 @@
+# v1.1.38 -- a Flatpak: one manifest, one task, one bundle
+
+This is `v1.1.38`.  anansi now has a Flatpak.  `packaging/flatpak/` holds a
+manifest that builds the browser into the GNOME 51 runtime with the WebKitGTK
+6.0 engine compiled in, `maak flatpak-package` builds it, smokes it and writes a
+bundle, and the manual and README say how to install and run it (ADR-108).
+
+## The recipe
+
+- `packaging/flatpak/org.jointhefreeworld.anansi.yml` -- the app id is
+  `org.jointhefreeworld.anansi`, the runtime is `org.gnome.Platform//51` with the
+  `org.freedesktop.Sdk.Extension.rust-stable` SDK extension for the Rust
+  toolchain.  Three modules come before the workspace because the runtime
+  carries none of them: `bdw-gc` 8.2.12, `guile` 3.0.11 and `guile-json` 4.8.0,
+  each from its upstream tarball with that tarball's sha256.
+
+- The `anansi` module builds this checkout with
+  `cargo build --release --locked --features anansi-host/webkit-runtime` and
+  installs it through `scripts/install.scm --prefix=/app --no-cef`, so the
+  Flatpak carries the layout Guix, Nix, Debian, Void and `maak install` write:
+  the three binaries and their wrappers, the core and its compiled cache, the
+  configuration vocabulary, the siblings record, the desktop entry, the icon,
+  the AppStream metadata and the documents.  That module is the one place the
+  recipe asks for the network (`build-args: --share=network`), because
+  flatpak-builder's build sandbox has none and cargo fetches the crates.
+
+- The sandbox grants the network, a display socket, audio, the GPU and the
+  download directory, and nothing else: no home directory, no host programs, no
+  session bus name.  Configuration, history, bookmarks and sessions live in the
+  sandbox's own `~/.var/app/org.jointhefreeworld.anansi`, which the user edits
+  from outside -- the core reloads from source as it always does.
+
+## The metadata, the task and the version copy
+
+- `packaging/flatpak/org.jointhefreeworld.anansi.metainfo.xml` is the AppStream
+  metadata under the app id: the `<releases>` entry AppStream validation asks
+  for, the developer element, and the site's own screenshots.  A small
+  `anansi-appdata` module renames the desktop entry, the icon and the metadata to
+  the app id and rewrites the entry's `Icon=` key, so `resources/anansi.desktop`
+  stays the one desktop entry.
+
+- `maak flatpak-package` builds the manifest with `flatpak-builder` -- or with
+  Flathub's `org.flatpak.Builder` app when the program is not on `PATH` -- checks
+  the app tree's layout, asks the built `anansi` its `--version`, the host's
+  `--version`, `--doctor` and `--engines` (WebKitGTK available) through
+  `flatpak build --runtime` (the app at `/app`, the runtime it declares, no
+  network and no home directory), and writes
+  `reports/packaging/flatpak/anansi-<version>.flatpak`.  A machine with no
+  `flatpak`, or with neither builder, gets a named skip, and the packaging CI
+  job runs the task beside the Guix, Nix, Debian and Void ones.
+
+- `maak release-check` reads the Flatpak metadata's newest release as one more
+  version copy, beside Cargo.toml, the core, `guix.scm`, `default.nix`, the
+  Debian changelog, the Void template and `docs/release-notes.md`.
+
+## What the Flatpak deliberately does not carry
+
+- **No Chromium.**  The engine is the runtime's WebKitGTK 6.0, so
+  `anansi --engines` inside the Flatpak answers WebKitGTK available and names
+  Chromium's reason; the pinned CEF distribution is a package of its own
+  (ADR-088), not something a Flatpak bundles.
+- **No Flathub submission, and no `generated-sources.json`.**  The manifest
+  builds this checkout and fetches the crates from crates.io at build time; a
+  Flathub submission would add the vendored sources and swap the one `dir`
+  source for the tagged release archive (ADR-108).
+- **No host programs inside the sandbox.**  A password backend that runs
+  `keepassxc-cli` or `op` on the host needs `flatpak-spawn --host` and the
+  sandbox granted `--talk-name=org.freedesktop.Flatpak`; the manual says so.
+
 # v1.1.37 -- the strip a tab outside a group sends, and a film at 140%
 
 This is `v1.1.37`, a patch release.  A tab outside a group published its

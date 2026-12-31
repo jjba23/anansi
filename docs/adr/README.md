@@ -76,6 +76,7 @@
 | [ADR-105](105-onepassword-is-a-cli-adapter.md) | 1Password is a CLI adapter that keeps the secret on standard input | accepted | 2026-12-30 | M5-03 (the password adapter), with M6-01 |
 | [ADR-106](106-user-modes-load-from-the-config-directory-and-reload-applies-the-row.md) | user modes load from the config directory, and reload applies the modes row | accepted | 2026-12-30 | the extension path (user mode loading; after ADR-103 and v1.1.35) |
 | [ADR-107](107-the-tab-tree-groups-collapse-rename-and-drag-reparenting.md) | the tab tree: groups, collapse, rename, subtree close/reopen and drag re-parenting | accepted | 2026-12-30 | M2-08 (the tab tree; v1.1.36) |
+| [ADR-108](108-the-flatpak-is-a-manifest-that-builds-into-the-gnome-runtime.md) | the Flatpak is a manifest that builds the browser into the GNOME runtime | accepted | 2026-12-31 | M8-08 (#44), the Flatpak distribution channel |
 
 # The numbers that have no file
 

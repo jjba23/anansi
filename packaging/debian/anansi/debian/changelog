@@ -1,3 +1,19 @@
+anansi (1.1.38-1) unstable; urgency=medium
+
+  * The Flatpak (M8-08, ADR-108): packaging/flatpak holds
+    org.jointhefreeworld.anansi.yml, a manifest that builds bdw-gc, Guile 3.0.11
+    and guile-json 4.8.0 from their tarballs into the GNOME 51 runtime and
+    installs this workspace with the WebKitGTK engine through
+    scripts/install.scm, plus the AppStream metadata that names the desktop
+    entry, icon and metadata after the app id.
+  * maak flatpak-package builds the manifest, checks the app tree, asks the app
+    --version, anansi-host --version, --doctor and --engines inside the build
+    sandbox, writes anansi-<version>.flatpak, and skips by name when flatpak or
+    a flatpak-builder is absent; maak release-check reads the Flatpak metadata's
+    newest release as a version copy, and the packaging CI job runs the task.
+
+ -- Josep Bigorra <jjbigorra@gmail.com>  Thu, 31 Dec 2026 12:00:00 +0100
+
 anansi (1.1.37-1) unstable; urgency=medium
 
   * tab.strip rows outside a group publish group-id as the wire's null instead

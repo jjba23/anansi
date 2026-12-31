@@ -132,7 +132,15 @@ packaging/                  the distribution packages: debian/anansi/debian/ (th
                             the same layout the store recipes install, and
                             `maak debian-package`/`maak void-package` build and
                             check them where their tools are available (ADR-102).
-                            No RPM spec, Arch PKGBUILD or Flatpak manifest exists
+                            flatpak/ is the Flatpak (ADR-108):
+                            flatpak/org.jointhefreeworld.anansi.yml is the
+                            manifest that builds bdw-gc, Guile 3 and guile-json
+                            into the GNOME runtime and then this checkout through
+                            scripts/install.scm, and
+                            flatpak/org.jointhefreeworld.anansi.metainfo.xml is
+                            the AppStream metadata under the app id, whose
+                            newest release is one of the release's version
+                            copies.  No RPM spec or Arch PKGBUILD exists
 guix.scm default.nix        the package, one recipe for each of the two package
                             managers (M8-01): the same tree under $out, the
                             launcher wrapped, a smoke test each
@@ -207,6 +215,13 @@ any shell with the same tools.  The tasks, one line each:
   default checkout) and checks the package's version.  Each prints a named skip
   when its tool or checkout is absent; the Debian and Void recipes are the
   supported distribution formats (M8-07, ADR-102).
+- `maak flatpak-package` builds `packaging/flatpak/org.jointhefreeworld.anansi.yml`
+  with `flatpak-builder` (or Flathub's `org.flatpak.Builder` app when the
+  program is absent), checks the app tree under the app id, asks the built `anansi`
+  its version, the host's version, `--doctor` and `--engines` inside the build
+  sandbox, and writes
+  `reports/packaging/flatpak/anansi-<version>.flatpak` (M8-08, ADR-108).  It
+  prints a named skip when `flatpak` or a builder is absent.
 - `maak api-docs` regenerates `docs/api.md` from the live module.
 - `maak site` renders the website into `website/dist/`: the front page,
   README.md, every chapter under `docs/` and every ADR record, with

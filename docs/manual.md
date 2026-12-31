@@ -105,8 +105,74 @@ named skip when its tool is absent.  `maak release-check` reads the Debian
 changelog's upstream version and the Void template's `version=` line beside the
 other version copies.
 
-No RPM spec, Arch Linux `PKGBUILD` or Flatpak manifest exists in the tree, and
-none is promised: Debian and Void are the supported distribution formats.
+No RPM spec or Arch Linux `PKGBUILD` exists in the tree, and neither is
+promised: Debian, Void and the Flatpak below are the supported distribution
+formats.
+
+## Flatpak (the sandboxed app)
+
+`packaging/flatpak/org.jointhefreeworld.anansi.yml` builds anansi as a Flatpak
+app — id `org.jointhefreeworld.anansi` — against the GNOME 51 runtime, with the
+WebKitGTK 6.0 engine compiled in (ADR-108).  From a checkout, installing it
+takes the runtime and SDK it builds against, one task, and one install:
+
+```shell
+flatpak install --user flathub org.gnome.Sdk//51 \
+  org.freedesktop.Sdk.Extension.rust-stable//26.08     # once, for the build
+maak flatpak-package                                   # build, smoke, write the bundle
+flatpak install --user reports/packaging/flatpak/anansi-1.1.38.flatpak
+flatpak run org.jointhefreeworld.anansi
+```
+
+`maak flatpak-package` builds the manifest with `flatpak-builder`, smokes the
+built app tree, and writes `reports/packaging/flatpak/anansi-<version>.flatpak`
+(a single file you can copy to another machine).  It prints a named skip when
+`flatpak` is missing, and when neither `flatpak-builder` nor Flathub's
+`org.flatpak.Builder` app is installed — that app is `flatpak-builder` in a
+sandbox, and the task uses it when the program itself is not on `PATH`.  The
+packaging CI job runs it beside the Guix, Nix, Debian and Void tasks.
+
+The same build without the bundle, straight from the manifest:
+
+```shell
+flatpak-builder --user --install --force-clean reports/flatpak-build \
+  packaging/flatpak/org.jointhefreeworld.anansi.yml
+flatpak run org.jointhefreeworld.anansi
+```
+
+What is inside is the layout every other recipe installs, under `/app`: the
+browser (host and window), the Guile 3 core and its compiled cache,
+`guile-json`, the configuration vocabulary, the siblings record, the desktop
+entry, icon and AppStream metadata, and the documents.  The interpreter, the
+collector and `guile-json` are built from their tarballs into the same `/app`,
+because the GNOME runtime carries none of them.
+
+What it renders with is the runtime's **WebKitGTK 6.0**: `anansi --engines`
+inside the Flatpak answers WebKitGTK available, and Chromium is not compiled in
+— the pinned CEF distribution is a package of its own (ADR-088), and the
+Flatpak does not carry a second browser stack.
+
+Your configuration is the sandbox's own directory, which you edit from your
+shell while anansi runs — the core reloads from source as it always does:
+
+```shell
+~/.var/app/org.jointhefreeworld.anansi/config/anansi   # config.scm, modes/
+~/.var/app/org.jointhefreeworld.anansi/data/anansi     # history, bookmarks, sessions, outlines
+```
+
+The sandbox grants the network, Wayland or X11, audio, the GPU and your
+download directory (`~/Downloads`), and nothing else: no home directory, no
+host programs, no session bus name.  A password backend that runs
+`keepassxc-cli` or `op` therefore does not find them inside the sandbox; grant
+it `--talk-name=org.freedesktop.Flatpak` (Flatseal does that in two clicks) and
+name `flatpak-spawn --host` before the program.  The same four questions the
+package smokes ask are answered inside the sandbox:
+
+```shell
+flatpak run org.jointhefreeworld.anansi --version
+flatpak run org.jointhefreeworld.anansi --doctor
+flatpak run org.jointhefreeworld.anansi --engines
+```
 
 ## With your own toolchain
 
@@ -363,6 +429,7 @@ the binaries, so an installed `anansi` starts and reports Chromium with no
 | `maak install-smoke` | installs `target/debug` into `reports/packaging/install-smoke` and asks the installed version, host version and `--doctor` (part of `maak ci`) | no | no |
 | `maak debian-package` | builds `packaging/debian/anansi/debian` with debhelper and smokes the `.deb`'s extracted tree (M8-07) | no | no |
 | `maak void-package` | builds `packaging/void/anansi/template` through xbps-src and checks its version (M8-07) | no | no |
+| `maak flatpak-package` | builds `packaging/flatpak/org.jointhefreeworld.anansi.yml`, smokes the app tree and writes `anansi-<version>.flatpak` (M8-08) | no | no |
 | `maak unit` | both test suites | no | no |
 | `maak bench` | the walking-skeleton benchmark artifact | no | no |
 | `maak bench-memory` | the real 20-tab memory artifact, with CEF | yes | no (offscreen) |

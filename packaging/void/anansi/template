@@ -19,7 +19,7 @@
 # would name contains; a packaging copy pins the SHA-256 of the release tag once
 # it is published.
 pkgname=anansi
-version=1.1.37
+version=1.1.38
 revision=1
 build_style=cargo
 configure_args="--features anansi-host/webkit-runtime"

@@ -199,6 +199,21 @@ whose filename names another version than the launcher inside it."
                        (string-split text #\newline)))))
     (and line (string-trim-both (substring line (string-length "version="))))))
 
+(define (flatpak-version)
+  "Return the release version the Flatpak's AppStream metadata names, or #f.
+
+`packaging/flatpak/org.jointhefreeworld.anansi.metainfo.xml' lists the release
+a catalogue shows in its `<releases>' element; a bump that forgot this copy is a
+Flatpak whose metadata describes an older browser than the bundle carries, and
+AppStream's validation asks for the newest release to be the installed version.
+The first `<release version=\"...\">' line is the newest one."
+  (let* ((text (read-text (repo-path "packaging/flatpak/org.jointhefreeworld.anansi.metainfo.xml")))
+         ;; The value has to begin with a digit: the file's own commentary
+         ;; spells the element out with a `...' placeholder, and a reader that
+         ;; took any value would report the comment as the release.
+         (match (and text (regexp-exec (make-regexp "<release version=\"([0-9][^\"]*)\"") text))))
+    (and match (match:substring match 1))))
+
 (define (git-head)
   "Return the full object name of HEAD, or #f when this is not a git checkout."
   (let-values (((status text) (capture "git" "-C" %repo "rev-parse" "HEAD")))
@@ -250,7 +265,8 @@ the tag exists, and a release task should not print an error it expects."
         (guix (guix-version))
         (nix (nix-version))
         (debian (debian-version))
-        (void (void-version)))
+        (void (void-version))
+        (flatpak (flatpak-version)))
     (cond
       [(not cargo)
        (list "Cargo.toml names no version in [workspace.package]")]
@@ -280,6 +296,12 @@ the tag exists, and a release task should not print an error it expects."
                              "packaging/void/anansi/template "
                              "names ~a and Cargo.toml names ~a")
                          (or void "no version") cargo)))
+         (if (equal? flatpak cargo)
+           '()
+           (list (format #f (string-append
+                             "packaging/flatpak/org.jointhefreeworld.anansi.metainfo.xml "
+                             "names release ~a and Cargo.toml names ~a")
+                         (or flatpak "no version") cargo)))
          (if (release-notes-heading cargo)
            '()
            (list (format #f "docs/release-notes.md has no entry for v~a" cargo)))
@@ -307,7 +329,8 @@ the tag exists, and a release task should not print an error it expects."
     (format #t (string-append "release: version ~a agrees in Cargo.toml, "
                               "core/anansi/api.scm, guix.scm, default.nix, "
                               "packaging/debian/anansi/debian/changelog, "
-                              "packaging/void/anansi/template and "
+                              "packaging/void/anansi/template, "
+                              "packaging/flatpak/org.jointhefreeworld.anansi.metainfo.xml and "
                               "docs/release-notes.md~%")
             version)
     version))

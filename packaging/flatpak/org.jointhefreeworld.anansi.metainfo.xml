@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  anansi: AppStream metadata for the Flatpak (M8-08, ADR-108).
+
+  SPDX-License-Identifier: MIT
+  Copyright © Josep Bigorra <jjbigorra@gmail.com>
+
+  This is `resources/anansi.metainfo.xml' under the id a Flatpak requires: the
+  app id is `org.jointhefreeworld.anansi', so its metadata file, its desktop
+  entry and its icon are all named after it, and AppStream asks that the
+  component id be the desktop entry's file name.
+
+  The `<releases>' entry is a version copy: `maak release-check' reads the first
+  `<release version="...">' beside Cargo.toml, the core, guix.scm, default.nix,
+  the Debian changelog and the Void template, so a bump that forgot this file is
+  refused before a tag exists.  The screenshots are the site's own clips of the
+  browser at https://jointhefreeworld.org/anansi/, which the pages render from
+  `resources/docs/'.
+-->
+<component type="desktop-application">
+  <id>org.jointhefreeworld.anansi.desktop</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>anansi</name>
+  <summary>A keyboard-driven, hackable browser that lets a real engine render</summary>
+  <developer id="org.jointhefreeworld">
+    <name>Josep Bigorra</name>
+  </developer>
+  <description>
+    <p>
+      anansi puts a real rendering engine behind an Emacs-shaped command loop:
+      WebKitGTK renders the page, and Guile Scheme owns everything a user can
+      change -- buffers, windows, tabs, commands, keys, history, bookmarks and
+      the session itself.
+    </p>
+    <p>
+      The core is Guile, the host and the engine adapters are Rust, and the two
+      speak a JSON protocol over a local socket.  A missing engine is a runtime
+      error with a reason, never emulated.
+    </p>
+    <p>
+      The core reloads from source while the window stays up, so the browser's
+      behaviour is a file you edit -- in this Flatpak, one under
+      ~/.var/app/org.jointhefreeworld.anansi/config/anansi -- and not a
+      settings page you click through.
+    </p>
+  </description>
+  <launchable type="desktop-id">org.jointhefreeworld.anansi.desktop</launchable>
+  <url type="homepage">https://jointhefreeworld.org/anansi/</url>
+  <url type="bugtracker">https://github.com/jjba23/anansi/issues</url>
+  <url type="vcs-browser">https://github.com/jjba23/anansi</url>
+  <provides>
+    <binary>anansi</binary>
+    <mediatype>text/html</mediatype>
+    <mediatype>x-scheme-handler/http</mediatype>
+    <mediatype>x-scheme-handler/https</mediatype>
+    <mediatype>x-scheme-handler/anansi</mediatype>
+  </provides>
+  <categories>
+    <category>Network</category>
+    <category>WebBrowser</category>
+  </categories>
+  <screenshots>
+    <screenshot type="default">
+      <caption>A page in the window, with the mode line under it</caption>
+      <image type="source">https://jointhefreeworld.org/anansi/resources/docs/web.gif</image>
+    </screenshot>
+    <screenshot>
+      <caption>Tabs as a tree, with named groups and collapse</caption>
+      <image type="source">https://jointhefreeworld.org/anansi/resources/docs/tabs.gif</image>
+    </screenshot>
+    <screenshot>
+      <caption>One buffer per report: faces, bindings and policy</caption>
+      <image type="source">https://jointhefreeworld.org/anansi/resources/docs/buffers.gif</image>
+    </screenshot>
+    <screenshot>
+      <caption>Split panes over one session</caption>
+      <image type="source">https://jointhefreeworld.org/anansi/resources/docs/vertical.gif</image>
+    </screenshot>
+  </screenshots>
+  <releases>
+    <release version="1.1.38" date="2026-12-31"/>
+  </releases>
+  <content_rating type="oars-1.1"/>
+</component>

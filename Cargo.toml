@@ -450,10 +450,12 @@ members = ["host/crates/*"]
 # view has its own request context and proxy, and block, upgrade and redirect
 # rules are applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-# 1.1.37 is a patch for the strip a tab outside a group sends: a `tab.strip`
-# row's absent `group-id` went out as JSON `false` instead of the wire's `null`,
-# which the host refused and answered by disconnecting the core (M1-09, M2-08).
-version = "1.1.37"
+# 1.1.38 is the Flatpak (M8-08, ADR-108): packaging/flatpak holds a manifest that
+# builds bdw-gc, Guile 3, guile-json and this workspace with the WebKitGTK engine
+# into the GNOME runtime, installs the shared layout through scripts/install.scm,
+# names the desktop entry, icon and AppStream metadata after the app id, and is
+# built, smoked and bundled by `maak flatpak-package`.
+version = "1.1.38"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

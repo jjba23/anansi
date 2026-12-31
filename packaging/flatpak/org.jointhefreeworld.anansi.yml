@@ -1,0 +1,172 @@
+# anansi -- a Flatpak manifest for the browser (M8-08, ADR-108)
+#
+# SPDX-License-Identifier: MIT
+# Copyright © Josep Bigorra <jjbigorra@gmail.com>
+#
+# anansi is a GTK 4 browser window around a Guile Scheme core: the host and the
+# engine adapters are Rust, the core is Guile and the two speak one JSON
+# protocol over a local socket.  This manifest builds all of it into /app for
+# the GNOME runtime, which is the Flatpak base that already carries GTK 4.18+
+# and WebKitGTK 6.0 -- the engine this build compiles in
+# (`anansi-host/webkit-runtime`), so the sandboxed browser renders pages with
+# no Chromium runtime to download and no CEF distribution to pin.
+#
+# What the modules are:
+#
+#   bdw-gc, guile        the collector and the interpreter the core runs in;
+#                         neither is in the GNOME runtime, and the host links
+#                         libguile through pkg-config (host/crates/guile-safe)
+#   guile-json           the core's `(json)' module, the one dependency the
+#                         core imports that Guile does not ship
+#   anansi               this checkout's workspace, built with the WebKit
+#                         feature and installed through scripts/install.scm --
+#                         the same layout Guix, Nix, Debian and Void install
+#   anansi-appdata       the desktop entry, icon and AppStream metadata under
+#                         the app id Flatpak requires (`org.jointhefreeworld.anansi'),
+#                         with the `Icon=' key the renamed icon is found by
+#
+# Why the sources are `dir': this manifest builds the checkout it lives in, as
+# `maak debian-package' builds the checkout beside its `debian/' directory and
+# `scripts/install.scm' installs it.  A Flathub submission would replace the
+# `anansi' module's single source with the tagged release archive and its
+# sha256 (and the crates with a `generated-sources.json'); ADR-108 says what is
+# deliberately left out of this recipe.
+#
+# Usage (from the repository root):
+#
+#   flatpak-builder --user --install --force-clean reports/flatpak-build \
+#     packaging/flatpak/org.jointhefreeworld.anansi.yml
+#   flatpak run org.jointhefreeworld.anansi
+#
+#   maak flatpak-package      build, smoke and write anansi-<version>.flatpak
+#
+# The SDK and the runtime are named by the version below; on a fresh machine:
+#
+#   flatpak install --user flathub org.gnome.Sdk//51 \
+#     org.freedesktop.Sdk.Extension.rust-stable//26.08
+
+app-id: org.jointhefreeworld.anansi
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: anansi
+
+# What the sandbox grants, and why:
+#
+#   --share=network            a browser without the network renders nothing
+#   --socket=wayland, fallback-x11, --share=ipc   the window, on Wayland or X11
+#   --socket=pulseaudio        audio and video the page plays
+#   --device=dri               the GPU WebKitGTK renders and composites with
+#   --filesystem=xdg-download  where a download is written ($XDG_DOWNLOAD_DIR)
+#
+# Nothing else is granted: no home directory, no host binaries, no session bus
+# name.  A password backend that shells out to `keepassxc-cli' or `op' on the
+# host needs `flatpak-spawn --host' and `--talk-name=org.freedesktop.Flatpak',
+# which the user grants (Flatseal does it in two clicks); docs/manual.md names
+# the limit and what the reader's own configuration looks like inside the
+# sandbox.
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --socket=pulseaudio
+  - --device=dri
+  - --filesystem=xdg-download
+
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+
+modules:
+  # The collector Guile allocates through.  Guile 3.0 does not bundle one, and
+  # the GNOME runtime carries no libgc; Void ships this same 8.2.12.
+  - name: bdw-gc
+    buildsystem: autotools
+    config-opts:
+      - --disable-static
+    sources:
+      - type: archive
+        url: https://github.com/bdwgc/bdwgc/releases/download/v8.2.12/gc-8.2.12.tar.gz
+        sha256: 42e5194ad06ab6ffb806c83eb99c03462b495d979cda782f3c72c08af833cd4e
+
+  # The interpreter that runs the core, and the `guild' that compiles it ahead
+  # of time into /app/lib/guile/3.0/site-ccache (scripts/compile-core.sh).
+  - name: guile
+    buildsystem: autotools
+    config-opts:
+      - --disable-static
+    sources:
+      - type: archive
+        url: https://ftp.gnu.org/gnu/guile/guile-3.0.11.tar.xz
+        sha256: 818c79d236657a7fa96fb364137cc7b41b3bdee0d65c6174ca03769559579460
+
+  # The core's only third-party Scheme dependency.
+  - name: guile-json
+    buildsystem: autotools
+    sources:
+      - type: archive
+        url: https://download.savannah.gnu.org/releases/guile-json/guile-json-4.8.0.tar.gz
+        sha256: 9c919688afeed0cc65f16144fd9ae7babd820eafe510c8902596002d84fd184d
+
+  # anansi itself: the workspace with the WebKitGTK engine compiled in, then
+  # the shared layout scripts/install.scm writes (the three binaries and their
+  # wrappers, the core and its compiled cache, the configuration vocabulary,
+  # the siblings record, the documents, the desktop entry, icon and metadata).
+  # `--no-cef' is the same choice Debian and Void make: the pinned CEF
+  # distribution is a package of its own (ADR-088), not a build-time download.
+  - name: anansi
+    buildsystem: simple
+    # The registry lands in the module's own build directory: flatpak-builder
+    # gives each module a writable `/run/build/<name>' and nothing outlives it.
+    #
+    # `--share=network' is what lets `cargo build' reach crates.io: a
+    # flatpak-builder build sandbox has no network by default.  It is the one
+    # deliberate non-hermetic step in this recipe -- the tarballs above are
+    # fetched by flatpak-builder with their sha256, and the workspace's crates
+    # are not vendored (ADR-108 says why, and what a Flathub submission would
+    # add: a generated-sources.json and no network at all).
+    build-options:
+      build-args:
+        - --share=network
+      env:
+        CARGO_HOME: /run/build/anansi/cargo
+    build-commands:
+      - cargo build --release --locked --features anansi-host/webkit-runtime
+      - >
+        guile scripts/install.scm
+        --prefix=/app
+        --build-dir=target/release
+        --guile=/app/bin/guile
+        --guild=/app/bin/guild
+        --no-cef
+    sources:
+      - type: dir
+        path: ../..
+        skip:
+          - .git
+          - target
+          - reports
+          - website/dist
+
+  # Flatpak looks for the desktop entry, the icon and the AppStream metadata
+  # under the app id, and the icon the entry names has to be that name too:
+  # hence the rename and the `Icon=' key.  The distribution packages' metadata
+  # (`anansi.metainfo.xml', the component `anansi.desktop') is dropped, because
+  # one app tree describes one component and this Flatpak's is the app id's.
+  - name: anansi-appdata
+    buildsystem: simple
+    build-commands:
+      - install -Dm644 org.jointhefreeworld.anansi.metainfo.xml
+        /app/share/metainfo/org.jointhefreeworld.anansi.metainfo.xml
+      - rm -f /app/share/metainfo/anansi.metainfo.xml
+      - mv /app/share/applications/anansi.desktop
+        /app/share/applications/org.jointhefreeworld.anansi.desktop
+      - sed -i 's/^Icon=anansi$/Icon=org.jointhefreeworld.anansi/'
+        /app/share/applications/org.jointhefreeworld.anansi.desktop
+      - mv /app/share/icons/hicolor/256x256/apps/anansi.png
+        /app/share/icons/hicolor/256x256/apps/org.jointhefreeworld.anansi.png
+    sources:
+      - type: file
+        path: org.jointhefreeworld.anansi.metainfo.xml

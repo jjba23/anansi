@@ -227,14 +227,22 @@ jobs:
       # extracted tree, and `maak void-package' builds
       # `packaging/void/anansi/template' through xbps-src (with `ANANSI_XBPS_SRC'
       # naming the void-packages checkout) and checks the package it wrote.
+      #
+      # M8-08's Flatpak (ADR-108): `maak flatpak-package' builds
+      # `packaging/flatpak/org.jointhefreeworld.anansi.yml' with flatpak-builder
+      # (or Flathub's `org.flatpak.Builder' app), smokes the app tree inside the
+      # build sandbox and writes the .flatpak bundle.
+      #
       # Each task prints a named skip when its tool is absent from the image, so
-      # a runner with none of guix, nix, dpkg-buildpackage/debhelper or xbps-src
-      # is green with a sentence saying no package was built -- never a silent
-      # pass.  An image that means to exercise this job needs `guix' (with the
-      # channels.scm pin cached), `nix' with flakes enabled, `dpkg-buildpackage'
-      # with debhelper (and the Debian build dependencies), or an xbps-src
-      # checkout named by `ANANSI_XBPS_SRC'.
-      tasks: maak-guix-package maak-nix-package maak-debian-package maak-void-package
+      # a runner with none of guix, nix, dpkg-buildpackage/debhelper, xbps-src or
+      # flatpak/flatpak-builder is green with a sentence saying no package was
+      # built -- never a silent pass.  An image that means to exercise this job
+      # needs `guix' (with the channels.scm pin cached), `nix' with flakes
+      # enabled, `dpkg-buildpackage' with debhelper (and the Debian build
+      # dependencies), an xbps-src checkout named by `ANANSI_XBPS_SRC', or
+      # `flatpak' with `flatpak-builder' (or the `org.flatpak.Builder' app) and
+      # the GNOME 51 SDK with the rust-stable SDK extension.
+      tasks: maak-guix-package maak-nix-package maak-debian-package maak-void-package maak-flatpak-package
       poll-limit: "1500"
       timeout-minutes: 180
     secrets: inherit

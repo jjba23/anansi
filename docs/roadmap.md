@@ -61,7 +61,7 @@ the milestone's release is 1.1.0.
 | [#11](https://github.com/jjba23/anansi/issues/11) | M7-04: IME, scaling, monitors, bidi | Settled (ADR-084): two-pass composition in a page (the host sends the core's claimed chords with every window state; the window's `GtkIMMulticontext` sees only unclaimed keys and WebKit draws the pre-edit and inserts the commit through a page-owned `WebKitInputMethodContext`), the window reports its surface's scale and monitors (`display <json>`) so pages render at device pixels, the monitor model, and `resources/fixtures/bidi.html` |
 | [#42](https://github.com/jjba23/anansi/issues/42) | M7-06: security follow-ups | Settled in `v0.54.0` (ADR-079): the socket reads `SO_PEERCRED` through `anansi-platform` and refuses a peer from another user before the hello (R-2); a mode's capabilities are the closed five, a prompt on first enable and a session grant `describe-mode` prints (R-3); the configuration language is a positive allow-list and its evaluation has a wall-clock bound (R-1). R-4's client-wire half is tracked in #22 (M13); module-level capability enforcement stays a later decision |
 | [#43](https://github.com/jjba23/anansi/issues/43) | M8-06: package the pinned CEF runtime | Settled in `v1.1.13` (ADR-088): `anansi-cef` in `cef.scm` and `cef.nix` pins the archive by SHA-256, unpacks it into the layout `cef-dll-sys` reads, and both browser packages link `cef-runtime`, install the runtime's resources beside the binaries and name it as `ANANSI_CEF`, so an installed `anansi --engines` answers chromium available with no cache and no network -- proved by the extended `maak guix-package`/`nix-package` smoke and by `maak packaged-conformance` |
-| [#44](https://github.com/jjba23/anansi/issues/44) | M8-07: distribution repository package | Debian and Void recipes are in `packaging/`, `maak debian-package` builds and smokes the extracted `.deb` tree, `maak void-package` builds and checks the `.xbps` version, both skip by name when their tool or checkout is absent, `maak release-check` reads both versions, and the manual names them; a real package build remains gated on an image that carries debhelper or xbps-src, and the Void task does not unpack or smoke the `.xbps` yet (ADR-102).  RPM, Arch and Flatpak are absent |
+| [#44](https://github.com/jjba23/anansi/issues/44) | M8-07: distribution repository package | Debian and Void recipes are in `packaging/`, `maak debian-package` builds and smokes the extracted `.deb` tree, `maak void-package` builds and checks the `.xbps` version, both skip by name when their tool or checkout is absent, `maak release-check` reads both versions, and the manual names them; a real package build remains gated on an image that carries debhelper or xbps-src, and the Void task does not unpack or smoke the `.xbps` yet (ADR-102).  The Flatpak landed in `v1.1.38` (M8-08, ADR-108): `packaging/flatpak/org.jointhefreeworld.anansi.yml` builds the browser into the GNOME 51 runtime with WebKitGTK, `maak flatpak-package` builds, smokes and bundles it, and `maak release-check` reads its metadata's newest release; RPM and Arch are absent, and there is no Flathub submission |
 
 ## Follow-ups filed after v1.1.1
 
@@ -187,6 +187,27 @@ config-directory fallback, the launcher's environment variable and reload
 across buffers; the manual, extensions chapter, core chapter, repository map
 and ADR index describe the path.  The tree's version stays `v1.1.35` until a
 release cuts it.
+
+## Settled in v1.1.38: a Flatpak, and the recipe that builds and smokes it
+
+`packaging/flatpak/org.jointhefreeworld.anansi.yml` is a Flatpak manifest for
+the app id `org.jointhefreeworld.anansi` on the GNOME 51 runtime with the
+WebKitGTK 6.0 engine compiled in (M8-08, ADR-108).  `bdw-gc` 8.2.12, `guile`
+3.0.11 and `guile-json` 4.8.0 are built from their tarballs into `/app` because
+the runtime carries none of them, and the `anansi` module builds this checkout
+and installs it through `scripts/install.scm --prefix=/app --no-cef` -- the same
+layout Guix, Nix, Debian, Void and `maak install` write.  An `anansi-appdata`
+module renames the desktop entry, the icon and the AppStream metadata to the app
+id and rewrites the entry's `Icon=` key, and
+`packaging/flatpak/org.jointhefreeworld.anansi.metainfo.xml` carries the
+`<releases>` entry AppStream asks for.  `maak flatpak-package` builds the
+manifest with `flatpak-builder` or with Flathub's `org.flatpak.Builder` app,
+checks the app tree's layout, asks the built app `--version`, the host's
+`--version`, `--doctor` and `--engines` (WebKitGTK available) inside the build
+sandbox through `flatpak-builder --run`, and writes
+`reports/packaging/flatpak/anansi-<version>.flatpak`; a machine with no
+`flatpak` or no builder gets a named skip, the packaging CI job runs the task,
+and `maak release-check` reads the metadata's newest release as a version copy.
 
 ## Settled in v1.1.37: the strip a tab outside a group sends
 
@@ -707,6 +728,7 @@ control rather than a renderer; its first slice is `v1.1.9`'s).
 
 | Tag | What it is | Installable |
 | --- | --- | --- |
+| `1.1.38` | the Flatpak (M8-08, ADR-108): `packaging/flatpak/org.jointhefreeworld.anansi.yml` builds bdw-gc 8.2.12, Guile 3.0.11 and guile-json 4.8.0 into the GNOME 51 runtime and installs this workspace with the WebKitGTK engine through `scripts/install.scm`; an appdata module renames the desktop entry, icon and AppStream metadata to `org.jointhefreeworld.anansi`; `maak flatpak-package` builds, smokes (`--version`, `--doctor`, `--engines` in the build sandbox) and bundles it, skipping by name without flatpak or a builder; `maak release-check` reads the metadata's newest release and the packaging CI job runs the task | yes |
 | `1.1.37` | a patch for the strip a tab outside a group sends: `tab.strip` rows write an absent `group-id` as the wire's `null` instead of `#f`, which the host refused as "invalid type: boolean `false`, expected u64" and answered by disconnecting the core; a Veritas test asserts the encoding inside and outside a group, and the demo film and manual clips are re-recorded with `ui-scale 140` and the frosted glass on | yes |
 | `1.1.36` | the tab tree (M2-08, ADR-107): named coloured groups, custom tab names, collapse, `tab-switch`, keyboard `tab-reparent` and drag re-parenting in the strip, subtree `tab-close` with confirmation (`tab-close-subtree-confirm`) and full-shape `tab-reopen`, session datum version 2 with version 1 compatibility, new `tab.strip` group/collapse fields and `tab.click` collapse/move actions, GTK group rows/drag gestures, tree readers and six commands in `(anansi api)`, regenerated `docs/api.md` and `protocol/fixtures/policy.json` | yes |
 | `1.1.35` | a friendlier, customizable start page and mouse-friendly new tab: the four `start-page-*` config rows shape the heading, message, clickable quick links and keyboard list (ADR-104); `new-tab` opens a fresh tab on it, CUA binds `C-t`, and the GTK strip's `+` button sends a `new-tab` line that becomes the existing `command` event; the `tab-new` face styles the button, `protocol/fixtures/policy.json` is regenerated, and `docs/extensions.md` tells the Lisp extension story with adblock as the worked example | yes |

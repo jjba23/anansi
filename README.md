@@ -41,7 +41,7 @@
 core that owns the browser state and reloads from source while the window stays
 up, and a Rust host that owns the platform.
 
-The last tag is `v1.1.37`; the [release notes](docs/release-notes.md) say what
+The last tag is `v1.1.38`; the [release notes](docs/release-notes.md) say what
 each tag added and the [roadmap](docs/roadmap.md) says what is next.
 
 ### What works today
@@ -223,8 +223,9 @@ The chapters are cited by name rather than by number: a comment that says
 
 ## Install
 
-anansi is packaged for Guix and for Nix (M8-01), and it is not in a
-distribution's repositories yet: "install" means one of these three.
+anansi is packaged for Guix and for Nix (M8-01), as a Flatpak app, and for
+Debian and Void (M8-07): "install" means one of these, or one of the two ways to
+install a checkout below.
 
 ### As a Guix package
 
@@ -261,6 +262,43 @@ nix flake check                    # the smoke check of the installed launcher
 it as `packages.<system>.anansi` and `apps`.`anansi`, with the pinned CEF
 runtime as `packages.<system>.anansi-cef` (`cef.nix`). `maak nix-package` builds
 it and runs the same four smoke questions.
+
+### As a Flatpak
+
+The Flatpak is one sandboxed app, id `org.jointhefreeworld.anansi`, built
+against the GNOME 51 runtime with the WebKitGTK 6.0 engine compiled in
+([ADR-108](docs/adr/108-the-flatpak-is-a-manifest-that-builds-into-the-gnome-runtime.md)).
+From a checkout, four commands — the first once per machine:
+
+```shell
+flatpak install --user flathub org.gnome.Sdk//51 \
+  org.freedesktop.Sdk.Extension.rust-stable//26.08   # the SDK the build uses
+maak flatpak-package                                 # build, smoke, write the bundle
+flatpak install --user reports/packaging/flatpak/anansi-1.1.38.flatpak
+flatpak run org.jointhefreeworld.anansi
+```
+
+`maak flatpak-package` builds `packaging/flatpak/org.jointhefreeworld.anansi.yml`
+with `flatpak-builder` (or with Flathub's `org.flatpak.Builder` app when the
+program is not on `PATH`), asks the built app its version, the host's version,
+`--doctor` and `--engines` in a sandbox with the runtime it declares, and writes
+the bundle `reports/packaging/flatpak/anansi-<version>.flatpak`.  It prints a
+named skip when neither builder is installed.
+
+The same build without the bundle is two commands:
+
+```shell
+flatpak-builder --user --install --force-clean reports/flatpak-build \
+  packaging/flatpak/org.jointhefreeworld.anansi.yml
+flatpak run org.jointhefreeworld.anansi
+```
+
+Inside the sandbox your configuration is
+`~/.var/app/org.jointhefreeworld.anansi/config/anansi` — a file you edit, with
+the core reloading from source while the window stays up.  The sandbox grants
+the network, Wayland or X11, audio, the GPU and `~/Downloads`, and nothing else.
+[the manual](docs/manual.md) says what the Flatpak carries and what it does not
+(no Chromium; a host CLI password backend needs `flatpak-spawn --host`).
 
 ### With Guix, as the environment the gate itself uses
 

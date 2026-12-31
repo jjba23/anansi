@@ -20,6 +20,7 @@
 ;;   maak nix-package   build default.nix through the flake and smoke it (M8-01)
 ;;   maak debian-package  build packaging/debian/anansi and smoke the .deb (M8-07)
 ;;   maak void-package    build packaging/void/anansi through xbps-src and check it (M8-07)
+;;   maak flatpak-package build packaging/flatpak, smoke it and write its .flatpak bundle (M8-08)
 ;;   maak install       build a release and install it into a prefix, no Guix/Nix
 ;;   maak install-smoke install target/debug into a temporary prefix and smoke it
 ;;   maak demo      the pipeline, run once end to end with the scripted double
@@ -77,7 +78,7 @@
            build-all-engines build-chromium build-servo build-webkit cef
            cef-fetch cef-stop ci conformance conformance-chromium conformance-webkit debian-package demo docs
            docs-consistency emacs
-           doc-gifs film fmt fmt-check gif guix-package install install-smoke lint
+           doc-gifs film flatpak-package fmt fmt-check gif guix-package install install-smoke lint
            nix-package packaged-conformance reshot
            release release-check
            release-dry-run release-publish servo servo-probe site site-deploy
@@ -2552,8 +2553,8 @@ unit tests."
 ;;
 ;;   maak release-check     the version copies agree (Cargo.toml, the core,
 ;;                           guix.scm, default.nix, the Debian changelog, the
-;;                           Void template, the notes) and a tag points where it
-;;                           should
+;;                           Void template, the Flatpak's AppStream metadata,
+;;                           the notes) and a tag points where it should
 ;;   maak release-dry-run   write the artifacts twice and require identical bytes
 ;;   maak release           check, dry-run, and create the annotated tag and notes
 ;;   maak release-publish   push the trunk and the tag and create the GitHub release
@@ -2576,8 +2577,9 @@ unit tests."
 The copies are @code{Cargo.toml}'s @code{[workspace.package]} version, the core's
 @code{anansi-version}, @code{guix.scm}'s and @code{default.nix}'s package
 versions, the Debian changelog's upstream version, the Void template's
-@code{version=} line and the release-notes entry; a tag for the version, when it
-exists, must point at @code{HEAD}.  A mismatch names the file and both values."
+@code{version=} line, the Flatpak's AppStream metadata's newest release and the
+release-notes entry; a tag for the version, when it exists, must point at
+@code{HEAD}.  A mismatch names the file and both values."
   (release-step "check"))
 
 (define (release-dry-run)
@@ -3134,6 +3136,240 @@ without it."
                             #:hint (string-append "The build log is " build-log
                                                   "; the package lands under the checkout's hostdir/binpkgs.")))
               (log-info "void package: ~a (version ~a matches Cargo.toml)~%" found expected))))))))
+
+;; ====== The Flatpak (M8-08, ADR-108) ======
+;;
+;; `packaging/flatpak/org.jointhefreeworld.anansi.yml' is the Flatpak recipe:
+;; the GNOME runtime (which carries GTK 4.18+ and WebKitGTK 6.0), bdw-gc, Guile
+;; 3 and guile-json built from their tarballs, and this checkout installed
+;; through `scripts/install.scm' with the WebKit feature compiled in -- the same
+;; layout Debian and Void stage.  `maak flatpak-package' builds it, checks the
+;; app tree, asks the app the smoke's four questions inside the build sandbox,
+;; and writes the single-file bundle
+;; `reports/packaging/flatpak/anansi-<version>.flatpak' that a machine installs
+;; with `flatpak install --user'.  A machine with no `flatpak' on PATH, or with
+;; neither `flatpak-builder' on PATH nor Flathub's `org.flatpak.Builder' app
+;; installed, gets a named skip.
+
+(define %flatpak-manifest
+  "packaging/flatpak/org.jointhefreeworld.anansi.yml")
+
+(define %flatpak-metainfo
+  "packaging/flatpak/org.jointhefreeworld.anansi.metainfo.xml")
+
+(define %flatpak-app-id
+  "org.jointhefreeworld.anansi")
+
+;; The layout a built Flatpak app tree carries, relative to the tree's root:
+;; the shared layout `scripts/install.scm' writes, under the app id Flatpak
+;; requires for the desktop entry, the icon and the AppStream metadata.  A
+;; missing entry is an app that would not start, or would start with no icon.
+(define %flatpak-layout
+  '("bin/anansi" "bin/anansi.real" "bin/anansi-host" "bin/anansi-host.real"
+    "bin/anansi-window" "bin/anansi-window.real"
+    "bin/guile" "bin/guild"
+    "share/guile/site/3.0/anansi/api.scm"
+    "share/guile/site/3.0/config/key-specs.scm"
+    "share/guile/site/3.0/config/budgets.scm"
+    "share/guile/site/3.0/siblings/pins.scm"
+    "share/guile/site/3.0/json.scm"
+    "lib/guile/3.0/site-ccache/anansi/api.go"
+    "share/applications/org.jointhefreeworld.anansi.desktop"
+    "share/icons/hicolor/256x256/apps/org.jointhefreeworld.anansi.png"
+    "share/metainfo/org.jointhefreeworld.anansi.metainfo.xml"
+    "share/doc/anansi/README.md"
+    "share/doc/anansi/LICENSE"
+    "share/doc/anansi/manual.md"))
+
+;; The `release version' the Flatpak's AppStream metadata names, or #f.
+;;
+;; It is one of the version copies `maak release-check' reads, and the reason is
+;; AppStream's rather than this task's: a catalogue shows the newest `<release>'
+;; the metadata lists, so metadata that forgot a bump describes an older browser
+;; than the bundle carries.
+(define (flatpak-metainfo-version)
+  (let* ((text (and (file-exists? %flatpak-metainfo)
+                    (call-with-input-file %flatpak-metainfo get-string-all)))
+         (marker "<release version=\""))
+    ;; The value has to begin with a digit: the file's own commentary spells
+    ;; the element out with a `...' placeholder, and a reader that took any
+    ;; value would report the comment as the release.
+    (and text
+         (let loop ((offset 0))
+           (let ((at (string-contains text marker offset)))
+             (and at
+                  (let* ((start (+ at (string-length marker)))
+                         (close (string-index text #\" start)))
+                    (if (and close (> close start)
+                             (char-numeric? (string-ref text start)))
+                      (substring text start close)
+                      (loop (+ at 1))))))))))
+
+;; The command prefix that runs flatpak-builder, or #f when this machine has
+;; neither.  Flathub's `org.flatpak.Builder' app is flatpak-builder itself inside
+;; a sandbox, which is how a machine with no system package for it builds a
+;; Flatpak at all; `--filesystem=host' lets it read the checkout under test, and
+;; `--disable-rofiles-fuse' is what the builder needs there, because a sandboxed
+;; build cannot mount the read-only FUSE view of `/app' it would otherwise use.
+(define (flatpak-builder-command)
+  (cond
+    [(program-on-path? "flatpak-builder") (list "flatpak-builder")]
+    [(and (program-on-path? "flatpak")
+          (string=? "yes"
+                    (string-trim-both
+                     (captured-output "sh" "-c"
+                                      "flatpak info \"$1\" >/dev/null 2>&1 && echo yes || echo no"
+                                      "sh" "org.flatpak.Builder"))))
+     (list "flatpak" "run" "--filesystem=host" "org.flatpak.Builder"
+           "--disable-rofiles-fuse")]
+    [else #f]))
+
+;; Run COMMAND inside the built Flatpak app tree at BUILD-DIR and return its
+;; whole output and its exit status, as two values.
+;;
+;; `flatpak build' puts the app tree at `/app` with the runtime the app declares
+;; (`--runtime`: the GNOME platform, as a user runs it, not the SDK the build
+;; ran in), so this asks the built browser its questions without installing
+;; anything into the user's Flatpak installation.  Nothing is shared with the
+;; host that the questions do not need: no network, no home directory, no
+;; display.
+(define (flatpak-run build-dir command)
+  (let* ((port (apply open-pipe* OPEN_READ "flatpak" "build" "--runtime"
+                      build-dir command))
+         (text (get-string-all port))
+         (status (close-pipe port)))
+    (values text (status:exit-val status))))
+
+;; Run COMMAND inside the built Flatpak app tree and refuse when it exits
+;; non-zero; return its output when it did not.
+(define (flatpak-run-check build-dir package command)
+  (call-with-values
+   (lambda () (flatpak-run build-dir command))
+   (lambda (text status)
+     (unless (zero? status)
+       (task-error (format #f "~a: `~a` refused inside the Flatpak sandbox (exit ~a)"
+                           package (string-join command " ") status)
+                   #:hint (string-append "Its output was:\n" text)))
+     text)))
+
+(define (flatpak-package)
+  "Build packaging/flatpak, smoke the app tree, and write the Flatpak bundle.
+
+The recipe is `packaging/flatpak/org.jointhefreeworld.anansi.yml': the GNOME 51
+runtime, bdw-gc, Guile 3.0.11 and guile-json 4.8.0 from their tarballs, and this
+checkout built with `anansi-host/webkit-runtime' and installed through
+`scripts/install.scm'.  The build log is `reports/packaging/flatpak/build.log';
+the build directory, the OSTree repository and the state are under
+`reports/packaging/flatpak' too.
+
+What the smoke asks, through `flatpak build --runtime' (the built app tree at
+`/app` with the runtime the app declares, nothing installed into the user's
+Flatpak installation):
+
+ * the layout, under the app id Flatpak requires for the desktop entry, the icon
+   and the AppStream metadata (`org.jointhefreeworld.anansi');
+ * `anansi --version' and `anansi-host --version', both naming the version
+   Cargo.toml declares;
+ * `anansi --doctor';
+ * `anansi --engines' reporting WebKitGTK available -- the engine this build
+   compiles in, out of the GNOME runtime it links against.
+
+The metadata's `<release version=\"...\">' must name the same version, and the
+bundle is written to `reports/packaging/flatpak/anansi-<version>.flatpak'.
+
+`flatpak-builder' on PATH is used when it is there, else Flathub's
+`org.flatpak.Builder' app through `flatpak run'.  A machine with neither, or
+with no `flatpak', gets a named skip, so `maak ci' stays green without them."
+  (let ((builder (flatpak-builder-command))
+        (expected (declared-version)))
+    (cond
+      [(not (program-on-path? "flatpak"))
+       (log-info "skipped: flatpak is not on PATH, so no Flatpak was built here (the recipe is packaging/flatpak/org.jointhefreeworld.anansi.yml)~%")]
+      [(not builder)
+       (log-info "skipped: flatpak-builder is not on PATH and the Flathub org.flatpak.Builder app is not installed, so no Flatpak was built here (the recipe is packaging/flatpak/org.jointhefreeworld.anansi.yml)~%")]
+      [else
+        (unless expected
+          (task-error "Cargo.toml names no version in [workspace.package]"
+                      #:hint "The Flatpak smoke compares the built launcher's version with it."))
+        (let ((named (flatpak-metainfo-version)))
+          (unless (equal? named expected)
+            (task-error (format #f "~a names release ~a and Cargo.toml names ~a"
+                                %flatpak-metainfo (or named "no release") expected)
+                        #:hint "Bump packaging/flatpak's AppStream metadata with the rest of the release copies; maak release-check reads it.")))
+        (let* ((root "reports/packaging/flatpak")
+               (build-dir (string-append root "/build"))
+               (state-dir (string-append root "/state"))
+               (repo-dir (string-append root "/repo"))
+               (build-log (string-append root "/build.log")))
+          (when (file-exists? root) (run (list "rm" "-rf" root) #:verbose? #t))
+          (run (list "mkdir" "-p" root) #:verbose? #t)
+          (let* ((port (open-output-file build-log))
+                 (status (parameterize ((current-output-port port)
+                                        (current-error-port port))
+                           (apply system*
+                                  (append builder
+                                          (list "--force-clean"
+                                                ;; The branch a Flatpak is installed
+                                                ;; under: Flathub's is `stable', and
+                                                ;; a bundle keeps whatever branch it
+                                                ;; was exported with, so the ref a
+                                                ;; machine ends up with is the
+                                                ;; conventional one.
+                                                "--default-branch=stable"
+                                                (string-append "--repo=" repo-dir)
+                                                (string-append "--state-dir=" state-dir)
+                                                build-dir %flatpak-manifest))))))
+            (close-output-port port)
+            (unless (zero? status)
+              (task-error "the Flatpak did not build"
+                          #:hint (string-append "The whole build log is " build-log
+                                                "; flatpak-builder builds Guile and the workspace from their tarballs, so it needs the network, the GNOME 51 SDK and the rust-stable SDK extension installed."))))
+          (for-each
+           (lambda (relative)
+             (unless (file-exists? (string-append build-dir "/files/" relative))
+               (task-error (string-append "the Flatpak app tree is missing " relative)
+                           #:hint "scripts/install.scm stages the shared layout; the manifest's anansi-appdata module renames the desktop entry, icon and AppStream metadata to the app id and rewrites the entry's Icon= key.")))
+           %flatpak-layout)
+          ;; One app tree describes one AppStream component.  The distribution
+          ;; packages' metadata names `anansi.desktop'; an app id's Flatpak
+          ;; installs the metadata named after the app id instead, and the other
+          ;; file beside it would be a second component under a desktop entry
+          ;; the app does not carry.
+          (when (file-exists? (string-append build-dir "/files/share/metainfo/anansi.metainfo.xml"))
+            (task-error "the Flatpak app tree carries share/metainfo/anansi.metainfo.xml beside the app id's metadata"
+                        #:hint "The manifest's anansi-appdata module drops the distribution packages' metadata; its component is `anansi.desktop', not `org.jointhefreeworld.anansi.desktop'."))
+          (let* ((package "the Flatpak")
+                 (version (flatpak-run-check build-dir package
+                                             (list "anansi" "--version")))
+                 (host-version (flatpak-run-check build-dir package
+                                                  (list "anansi-host" "--version")))
+                 (doctor (flatpak-run-check build-dir package
+                                            (list "anansi" "--doctor")))
+                 (engines (flatpak-run-check build-dir package
+                                             (list "anansi" "--engines"))))
+            (unless (string-contains (first-line version) expected)
+              (task-error (format #f "~a: `anansi --version` said ~s and this tree is ~a"
+                                  package (first-line version) expected)
+                          #:hint "The installed launcher could not load the core the manifest installed; the wrapper's ANANSI_CORE_DIR, ANANSI_GUILE or load paths are wrong."))
+            (unless (string-contains (first-line host-version) expected)
+              (task-error (format #f "~a: `anansi-host --version` said ~s and this tree is ~a"
+                                  package (first-line host-version) expected)
+                          #:hint "anansi-host.real is installed beside the launcher from the same build; check the manifest's install step."))
+            (unless (engine-available? engines "webkit")
+              (task-error "the Flatpak's `anansi --engines` does not report WebKitGTK available"
+                          #:hint (string-append "The manifest compiles `anansi-host/webkit-runtime' in and the GNOME runtime carries WebKitGTK 6.0; the report was:\n" engines)))
+            (let ((bundle (string-append root "/anansi-" expected ".flatpak")))
+              (run (list "flatpak" "build-bundle" repo-dir bundle %flatpak-app-id)
+                   #:verbose? #t)
+              (unless (file-exists? bundle)
+                (task-error (format #f "flatpak build-bundle wrote no ~a" bundle)
+                            #:hint "The build exported the app into reports/packaging/flatpak/repo; a missing bundle is that export that did not happen."))
+              (log-info (string-append "flatpak package: ~a (org.jointhefreeworld.anansi "
+                                       "~a; --version, --doctor and WebKitGTK available "
+                                       "answered inside the sandbox)~%")
+                        bundle expected)
+              (log-info "flatpak package: install it with `flatpak install --user ~a`~%"
+                        bundle))))]))) 
 
 ;; ====== Installing from a checkout (M8-01, ADR-097) ======
 ;;
