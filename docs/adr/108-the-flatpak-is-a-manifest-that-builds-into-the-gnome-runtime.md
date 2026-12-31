@@ -98,8 +98,12 @@ bundles it.**
   user modes still load from that directory's `modes/`.
 
 - **`maak flatpak-package` builds it, smokes it and writes the bundle.**  The
-  build runs `flatpak-builder --force-clean --repo=... --state-dir=...` with the
-  log in `reports/packaging/flatpak/build.log`.  The smoke is the four questions
+  build runs `flatpak-builder --force-clean --default-branch=stable --repo=...
+  --state-dir=...` with the log in `reports/packaging/flatpak/build.log`.  The
+  branch is `stable`, the ref a Flatpak is installed under; the state directory,
+  flatpak-builder's own cache, sits in `reports/packaging/flatpak-state` outside
+  the directory each run wipes, so Guile is rebuilt when its tarball changes and
+  restored in seconds when it has not.  The smoke is the four questions
   the other package tasks ask, put to the built app tree through
   `flatpak build --runtime` — the app at `/app`, the GNOME platform runtime the
   app declares, no network, no home directory and no display:

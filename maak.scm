@@ -3258,9 +3258,15 @@ without it."
 The recipe is `packaging/flatpak/org.jointhefreeworld.anansi.yml': the GNOME 51
 runtime, bdw-gc, Guile 3.0.11 and guile-json 4.8.0 from their tarballs, and this
 checkout built with `anansi-host/webkit-runtime' and installed through
-`scripts/install.scm'.  The build log is `reports/packaging/flatpak/build.log';
-the build directory, the OSTree repository and the state are under
-`reports/packaging/flatpak' too.
+`scripts/install.scm'.  The build log is `reports/packaging/flatpak/build.log',
+and the build directory and the OSTree repository are under
+`reports/packaging/flatpak' too; the task wipes that directory on every run, so
+what it builds is this checkout and nothing kept from an older one.
+
+flatpak-builder's own cache stays in `reports/packaging/flatpak-state', outside
+the wipe: it is keyed by each module's source, so Guile and guile-json are
+rebuilt when their tarballs change and restored in seconds when they have not --
+without it every run of this task would recompile Guile 3 from scratch.
 
 What the smoke asks, through `flatpak build --runtime' (the built app tree at
 `/app` with the runtime the app declares, nothing installed into the user's
@@ -3298,7 +3304,7 @@ with no `flatpak', gets a named skip, so `maak ci' stays green without them."
                         #:hint "Bump packaging/flatpak's AppStream metadata with the rest of the release copies; maak release-check reads it.")))
         (let* ((root "reports/packaging/flatpak")
                (build-dir (string-append root "/build"))
-               (state-dir (string-append root "/state"))
+               (state-dir "reports/packaging/flatpak-state")
                (repo-dir (string-append root "/repo"))
                (build-log (string-append root "/build.log")))
           (when (file-exists? root) (run (list "rm" "-rf" root) #:verbose? #t))
@@ -3359,7 +3365,11 @@ with no `flatpak', gets a named skip, so `maak ci' stays green without them."
               (task-error "the Flatpak's `anansi --engines` does not report WebKitGTK available"
                           #:hint (string-append "The manifest compiles `anansi-host/webkit-runtime' in and the GNOME runtime carries WebKitGTK 6.0; the report was:\n" engines)))
             (let ((bundle (string-append root "/anansi-" expected ".flatpak")))
-              (run (list "flatpak" "build-bundle" repo-dir bundle %flatpak-app-id)
+              ;; The branch is the one the build exported (`stable', passed to
+              ;; flatpak-builder as --default-branch): `build-bundle' defaults to
+              ;; `master', and naming a branch the repository does not hold is
+              ;; the "Refspec not found" it refuses with.
+              (run (list "flatpak" "build-bundle" repo-dir bundle %flatpak-app-id "stable")
                    #:verbose? #t)
               (unless (file-exists? bundle)
                 (task-error (format #f "flatpak build-bundle wrote no ~a" bundle)

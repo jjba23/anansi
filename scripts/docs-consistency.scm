@@ -559,6 +559,7 @@
     ;; Flatpak and flatpak-builder (ADR-108): the commands the manual and the
     ;; record show, and the sandbox keys the manifest passes to `finish-args'.
     ("--command" . "flatpak")
+    ("--default-branch" . "flatpak-builder")
     ("--delete-data" . "flatpak")
     ("--disable-rofiles-fuse" . "flatpak-builder")
     ("--device" . "flatpak")
