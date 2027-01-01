@@ -2065,7 +2065,10 @@ mod tests {
             "the strip's + button is its own chrome input word"
         );
         assert!(
-            matches!(parse_line("back"), Some(WindowLine::Input(WindowInput::Back))),
+            matches!(
+                parse_line("back"),
+                Some(WindowLine::Input(WindowInput::Back))
+            ),
             "the back history button is its own chrome input word"
         );
         assert!(

@@ -1,3 +1,16 @@
+anansi (1.1.45-1) unstable; urgency=medium
+
+  * Re-recorded film and clips on CEF 158.0.7: `resources/demo/config.scm`
+    places `(back-button 'strip-start)` and `(forward-button 'mode-line-start)`,
+    two new scenes (`nav-back`, `nav-forward`) click the strip's back button and
+    the mode line's forward button in the short cut, the long cut and the
+    `history`/`web` clips, `scripts/demo-gif.scm`'s `rewrite-theme` matches the
+    `anansi-config` clauses, `find-window` matches the titled window, and
+    `resources/anansi-demo.gif`/`mp4` plus the 15 `resources/docs/` clips are
+    regenerated with their manifests and SHA-256.
+
+ -- Josep Bigorra <jjbigorra@gmail.com>  Fri, 01 Jan 2027 17:00:00 +0100
+
 anansi (1.1.44-1) unstable; urgency=medium
 
   * Clickable history buttons (ADR-113): `back-button` and `forward-button`

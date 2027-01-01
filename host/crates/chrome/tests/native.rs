@@ -799,7 +799,7 @@ fn check() -> Ending {
             let strip = TabStrip::new(
                 1,
                 vec![
-                    TabRow::new(1, "Docs", true, false, 0),
+                    TabRow::new(1, "Docs", true, false, 0).with_collapse(false, true),
                     TabRow::new(2, "Sub", false, true, 1),
                 ],
             );

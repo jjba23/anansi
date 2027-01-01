@@ -147,7 +147,7 @@ another machine:
 
 ```shell
 maak flatpak-package                                   # build, smoke, write the bundle
-flatpak install --user reports/packaging/flatpak/anansi-1.1.44.flatpak
+flatpak install --user reports/packaging/flatpak/anansi-1.1.45.flatpak
 flatpak run org.jointhefreeworld.anansi
 ```
 
@@ -1762,10 +1762,10 @@ guile scripts/demo-gif.scm --list        # every scene, feature and cut
 ```
 
 One scripted session, filmed once, in two cuts.  The **short cut** is what a
-README embeds: nineteen scenes, 960 pixels wide, 12 frames a second, a palette
+README embeds: twenty-one scenes, 960 pixels wide, 12 frames a second, a palette
 built from the film's own colours.
 
-The **long cut** is the whole session, forty scenes, each held a third of a
+The **long cut** is the whole session, forty-two scenes, each held a third of a
 second longer, written as H.264 at the window's own width and 30 frames a second
 ([ADR-089](adr/089-the-film-is-a-short-gif-a-long-video-and-one-feature-at-a-time.md),
 [ADR-090](adr/090-the-film-visits-live-sites-moves-and-ships-a-clip-per-feature.md)).
@@ -1784,7 +1784,9 @@ start-up and refuses by name when one does not answer; a run that keeps only
 local scenes (`ANANSI_FILM_FEATURE=devtools maak gif`) needs no network at all.
 
 It also shows the browser's own chrome, in the shapes a person chooses: the tab
-strip walked page by page through M-x's `tab-new`, the which-key panel, the
+strip walked page by page through M-x's `tab-new`, the strip's back button
+clicked to return to the start page and the mode line's forward button clicked
+to return to Hacker News, the which-key panel, the
 palette and its narrowing, `M-x ui-preset` applying `emacs-vertical` (the strip
 down the left, the inverse mode line) and `chrome-glass` (browser chrome,
 frosted surfaces), the frosted glass at 50% over a live page with the same
@@ -1799,9 +1801,9 @@ Each is recorded frame by frame at 30 a second while the action runs, so the
 video shows the page gliding, the strip's active row moving and the ring
 walking, and the GIF samples it.
 
-![The web scenes on their own: a live front page gliding under the wheel, a Wikipedia article in reader mode, a third site, and the visit tree across all three.](../resources/docs/web.gif)
+![The web scenes on their own: a live front page gliding under the wheel, the strip's back button returning to the start page and the mode line's forward button returning to the page, a Wikipedia article in reader mode, a third site, and the visit tree across all three.](../resources/docs/web.gif)
 
-*The web scenes on their own: a live front page gliding under the wheel, a Wikipedia article in reader mode, a third site, and the visit tree across all three.*
+*The web scenes on their own: a live front page gliding under the wheel, the strip's back button returning to the start page and the mode line's forward button returning to the page, a Wikipedia article in reader mode, a third site, and the visit tree across all three.*
 
 Every scene has an id and belongs to one or more **features** — `which-key`,
 `palette`, `buffers`, `tabs`, `vertical`, `preset`, `glass`, `context-menu`,
@@ -2112,14 +2114,17 @@ the page you are on makes the new visit its child, and going back before opening
 another page makes that visit a sibling of the branch you left, so neither is
 lost.
 
-![The visit tree, drawn as echo rows below the page: every page the session visited, across three sites.](../resources/docs/history.gif)
+![The history buttons and the visit tree: the strip's back button returns to the start page, the mode line's forward button returns to the page, and the visit tree is drawn as echo rows below the page with every page the session visited, across three sites.](../resources/docs/history.gif)
 
-*The visit tree, drawn as echo rows below the page: every page the session visited, across three sites.*
+*The history buttons and the visit tree: the strip's back button returns to the start page, the mode line's forward button returns to the page, and the visit tree is drawn as echo rows below the page with every page the session visited, across three sites.*
 
 The whole session shares one tree, and each buffer holds a cursor: the id of the
 visit it is on.  `back` moves the cursor to the parent and `forward` to the
 newest child, navigating every pane showing that buffer and recording no new
-visit -- the page was already visited.
+visit -- the page was already visited.  The `back-button` and `forward-button`
+configuration rows put clickable buttons for those two commands in the strip,
+the mode line or the echo area; a click runs the same command the key binding
+runs, and the clip above clicks both.
 
 A buffer that has not navigated, a cursor at the start of its branch and a leaf
 with no newer visit each refuse by name rather than doing nothing silently.

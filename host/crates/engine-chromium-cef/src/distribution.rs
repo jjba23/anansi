@@ -454,10 +454,7 @@ mod tests {
         // `Cargo.lock` is the one place the CEF version is pinned; a bump there
         // without this line would make `--doctor` name a version nobody runs.
         let lock = include_str!("../../../../Cargo.lock");
-        let major = PINNED_VERSION
-            .split('.')
-            .next()
-            .expect("a major version");
+        let major = PINNED_VERSION.split('.').next().expect("a major version");
         let prefix = format!("version = \"{major}.");
         let suffix = format!("+{PINNED_VERSION}\"");
         let pinned = lock
@@ -536,10 +533,7 @@ mod tests {
         // A cache can accumulate releases.  The newest supported one is the
         // engine, and an older directory beside it is not a reason to refuse.
         let root = sample("157.0.2", None);
-        let newer = root
-            .join(PINNED_VERSION)
-            .join("linux")
-            .join("include");
+        let newer = root.join(PINNED_VERSION).join("linux").join("include");
         std::fs::create_dir_all(&newer).expect("a second distribution");
         std::fs::write(
             newer.join("cef_version.h"),
@@ -565,10 +559,7 @@ mod tests {
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
-        let include = root
-            .join(PINNED_VERSION)
-            .join("linux")
-            .join("include");
+        let include = root.join(PINNED_VERSION).join("linux").join("include");
         std::fs::create_dir_all(&include).expect("a temporary distribution");
         let mut cef = PINNED_VERSION.split('.');
         let mut chromium = PINNED_CHROMIUM_VERSION.split('.');

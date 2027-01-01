@@ -645,12 +645,7 @@ type NavClick = Rc<RefCell<Option<Rc<dyn Fn(NavChoice)>>>>;
 type TabClick = Rc<RefCell<Option<Rc<dyn Fn(TabChoice)>>>>;
 
 /// Build one clickable history button: its glyph, name, class and gesture.
-fn make_nav_button(
-    glyph: &str,
-    name: &str,
-    choice: NavChoice,
-    callback: &NavClick,
-) -> gtk::Label {
+fn make_nav_button(glyph: &str, name: &str, choice: NavChoice, callback: &NavClick) -> gtk::Label {
     let button = gtk::Label::new(Some(glyph));
     button.set_xalign(0.5);
     button.add_css_class(NAV_BUTTON);
@@ -1216,9 +1211,10 @@ impl NativeChrome {
     /// with no row hides the whole row rather than leaving an empty bar line.
     fn show_tabs(&mut self, strip: &TabStrip) {
         let drawn = self.layout.strip_position() != StripPosition::Off;
-        let has_nav = nav_in_strip(self.layout.back_button())
-            || nav_in_strip(self.layout.forward_button());
-        self.tabs.set_visible((!strip.is_empty() || has_nav) && drawn);
+        let has_nav =
+            nav_in_strip(self.layout.back_button()) || nav_in_strip(self.layout.forward_button());
+        self.tabs
+            .set_visible((!strip.is_empty() || has_nav) && drawn);
         let fill = tab_rows_fill(self.layout.strip_position());
         let title_max_chars = i32::try_from(self.layout.strip_title_max_chars())
             .unwrap_or(DEFAULT_TAB_TITLE_MAX_CHARS)
@@ -2036,17 +2032,11 @@ mod tests {
 
     #[test]
     fn nav_placements_name_the_region_they_are_drawn_in() {
-        for placement in [
-            NavButtonPlacement::StripStart,
-            NavButtonPlacement::StripEnd,
-        ] {
+        for placement in [NavButtonPlacement::StripStart, NavButtonPlacement::StripEnd] {
             assert!(nav_in_strip(placement));
             assert!(!nav_in_echo(placement));
         }
-        for placement in [
-            NavButtonPlacement::EchoStart,
-            NavButtonPlacement::EchoEnd,
-        ] {
+        for placement in [NavButtonPlacement::EchoStart, NavButtonPlacement::EchoEnd] {
             assert!(nav_in_echo(placement));
             assert!(!nav_in_strip(placement));
         }

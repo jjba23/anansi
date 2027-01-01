@@ -466,7 +466,10 @@ members = ["host/crates/*"]
 # 1.1.44 adds configurable clickable back and forward history buttons (`back-button`
 # and `forward-button` placement rows, optional `chrome.layout` fields, a native
 # `nav-button` face and window input routes; ADR-113).
-version = "1.1.44"
+# 1.1.45 re-records the demo film and the manual's clips on CEF 158.0.7; the
+# film now shows the clickable back and forward history buttons, in the strip
+# and in the mode line.
+version = "1.1.45"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

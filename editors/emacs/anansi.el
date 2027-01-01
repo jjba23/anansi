@@ -3,8 +3,8 @@
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 ;; Author: Josep Bigorra <jjbigorra@gmail.com>
 ;; URL: https://github.com/jjba23/anansi
-;; Version: 1.1.44
-;; Package-Requires: ((emacs "27.1") (anansi-client "1.1.44"))
+;; Version: 1.1.45
+;; Package-Requires: ((emacs "27.1") (anansi-client "1.1.45"))
 ;; Keywords: tools, hypermedia
 ;; SPDX-License-Identifier: MIT
 

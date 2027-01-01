@@ -1,27 +1,29 @@
 anansi demo gif
 ================
 output: resources/docs/web.gif
-sha256: 61e0d3cb44a5a761c512b68e2db5ea37e63a23bc28ec9a709bb9842a7d8be329
-bytes: 1506149
+sha256: e986b80347897975990f32b2e95c54e533ea2f7748b9d21df281fb93116a78bb
+bytes: 1355541
 format: gif
 cut: feature web
-scenes: 12
-captured: 40 of 40 (selected: web-news, web-scroll, context-menu, web-wiki, web-find, web-zoom, web-reader, web-srfi, visit-tree, tabs-cycle, tab-new, independent)
-duration-seconds: 19.2
+scenes: 14
+captured: 42 of 42 (selected: web-news, web-scroll, nav-back, nav-forward, context-menu, web-wiki, web-find, web-zoom, web-reader, web-srfi, visit-tree, tabs-cycle, tab-new, independent)
+duration-seconds: 22.4
 speed: 30 fps motion frames
 film:
   scene 01  news.ycombinator.com, fetched live (1.4s)
   scene 02  the wheel glides a live page down (2.1s), 63 frames
-  scene 03  right click on a live page: the pointer menu (1.6s)
-  scene 04  Wikipedia, in a child tab (1.4s)
-  scene 05  find in page: "Lisp", counted by the engine (1.4s)
-  scene 06  zoom: 160% on a real article (1.2s)
-  scene 07  reader mode: the article, quiet (1.6s)
-  scene 08  srfi.schemers.org, a third site (1.4s)
-  scene 09  the visit tree, across three sites (1.3s)
-  scene 10  C-x t o: walking the strip, page by page (2.4s), 72 frames
-  scene 11  M-x tab-new: a live site in a tab of its own (1.6s)
-  scene 12  independent: a live page in the second pane, gold accent (1.8s)
+  scene 03  the strip's back button: one click returns to the start page (1.6s)
+  scene 04  the mode line's forward button: one click returns to the page (1.6s)
+  scene 05  right click on a live page: the pointer menu (1.6s)
+  scene 06  Wikipedia, in a child tab (1.4s)
+  scene 07  find in page: "Lisp", counted by the engine (1.4s)
+  scene 08  zoom: 160% on a real article (1.2s)
+  scene 09  reader mode: the article, quiet (1.6s)
+  scene 10  srfi.schemers.org, a third site (1.4s)
+  scene 11  the visit tree, across three sites (1.3s)
+  scene 12  C-x t o: walking the strip, page by page (2.4s), 72 frames
+  scene 13  M-x tab-new: a live site in a tab of its own (1.6s)
+  scene 14  independent: a live page in the second pane, gold accent (1.8s)
   (frames are kept under reports/doc-gifs)
 engine: chromium
 frame-rate: 12
@@ -31,10 +33,10 @@ window: 1280x1080+0,0
 display: :160
 network: live pages: https://news.ycombinator.com/ https://en.wikipedia.org/wiki/Guile_(programming_language) https://srfi.schemers.org/ https://guix.gnu.org/ https://example.org/
 script: scripts/demo-gif.scm
-script-sha256: 61b101de5a77d0edd57f55d5464c2bf496a9b4bc33c57d0ef64c98013f320ce0
+script-sha256: e9c4895dd8cc5ac092e49c02792d4436207dd65c9bdef1fb0321f20fc330dabf
 config: reports/doc-gifs/config.scm
-config-sha256: 0dd825d9ef856c46932c97e705d9aeb8f891e731ad2c95a9871ad6ea3902cebf
-git-commit: 242020ad2eba62821af4fafcde0f96c51723562c
+config-sha256: 62efad3942013f88eeed63d598927b58f0946320170c201e711e1dcc92df06df
+git-commit: 57a32c09bcb9e43b58f48b88728f0a9884f4c2b3
 
 git-status: dirty
 tools:

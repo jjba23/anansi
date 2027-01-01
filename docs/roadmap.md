@@ -189,6 +189,21 @@ across buffers; the manual, extensions chapter, core chapter, repository map
 and ADR index describe the path.  The tree's version stays `v1.1.35` until a
 release cuts it.
 
+## Settled in v1.1.45: the film re-recorded with the history buttons
+
+The demo film and the manual's clips are re-recorded on the pinned CEF
+`158.0.7`.  `resources/demo/config.scm` places `(back-button
+'strip-start)` and `(forward-button 'mode-line-start)`, and two new scenes
+(`nav-back`, `nav-forward`) click the strip's `←` to return to the start page
+and the mode line's `→` to return to Hacker News; they play in the short cut
+(21 scenes, 39.1 s) and the long cut (42 scenes, 80.9 s) and in the `history`
+and `web` clips.  `scripts/demo-gif.scm`'s `rewrite-theme` matches the
+`anansi-config` clauses the demo file has used since `v1.1.42`, `find-window`
+matches the title the core gives the window, and a `left-click` helper drives
+the two button points.  `resources/docs/`'s 15 clips, `anansi-demo.gif` and
+`anansi-demo.mp4` are regenerated with their manifests and SHA-256, and the
+manual and README describe what the film now shows.
+
 ## Settled in v1.1.44: clickable back and forward buttons
 
 `back-button` and `forward-button` are closed-set rows (`off`, `strip-start`,
@@ -814,6 +829,7 @@ control rather than a renderer; its first slice is `v1.1.9`'s).
 
 | Tag | What it is | Installable |
 | --- | --- | --- |
+| `1.1.45` | the film re-recorded on CEF `158.0.7`: `resources/demo/config.scm` places `(back-button 'strip-start)` and `(forward-button 'mode-line-start)`, two new scenes (`nav-back`, `nav-forward`) click the strip's `←` back to the start page and the mode line's `→` forward to Hacker News in the short cut (21 scenes, 39.1 s), the long cut (42 scenes, 80.9 s) and the `history`/`web` clips, `scripts/demo-gif.scm`'s `rewrite-theme` matches the `anansi-config` clauses, `find-window` matches the titled window and a `left-click` helper drives the button points, and `resources/anansi-demo.gif`/`mp4` and the 15 `resources/docs/` clips are regenerated with their manifests and SHA-256 | yes |
 | `1.1.44` | clickable history buttons (ADR-113): `back-button` and `forward-button` placement rows (`off`, `strip-start`, `strip-end`, `mode-line-start`, `mode-line-end`, `echo-start`, `echo-end`) carried as optional `chrome.layout` fields (off omitted from the wire), a native `nav-button` face and `←`/`→` buttons with `Button` roles that reparent with the layout, window `back`/`forward` input lines and host routing to the core's `back`/`forward` command events, the manual settings rows and a configuration section, port-contract optional fields, and state/native/window/browser/Veritas tests | yes |
 | `1.1.43` | engine maintenance: `scripts/engine-pins.scm` is the one checker/upgrader for CEF, WebKit bindings and Servo (`maak engines-check` runs offline in `maak ci`, `maak engines-update` fetches the latest crates/CEF distribution, hashes its archive, rewrites every copy and runs `cargo update`; ADR-112); CEF moves to `158.0.7` (Chromium `158.0.8127.108`, `cef` crates `158.1.1+158.0.7`), 77 Rust packages move to their latest Rust 1.92-compatible releases, Servo stays on `0.9.0`, `webkit6`/`gtk4` stay on `0.6.1`/`0.11.5`, the Nix flake lock and Guix channel pins are refreshed, adapter tests use the pin constants, and docs/hacking gains "Upgrade an engine" | yes |
 | `1.1.42` | configuration and the Emacs client's second slice: `anansi-config` groups `(name value)` clauses and `anansi!` accepts an alist, the starter file uses the grouped form and the language's allow-list carries the auxiliary syntax a macro needs (ADR-110); the core adds `tab-activate` and `buffer-activate` with the `id` interactive argument kind, the Emacs transport treats JSON false honestly, tracks concurrent requests by id and reports socket, handshake and protocol failures as sentences, and the session buffer mirrors the mode line in its header line, activates tab and buffer rows on `RET` or click, annotates completion, describes commands, switches tabs and buffers by id and plugs into `browse-url` (ADR-111); docs/api.md regenerated, 22 ERT tests and `scripts/release.scm` checks the Emacs client version | yes |

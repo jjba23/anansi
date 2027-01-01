@@ -1,3 +1,68 @@
+# v1.1.45 -- the film re-recorded: the history buttons on screen
+
+This is `v1.1.45`.  The demo film and the manual's clips are re-recorded on the
+pinned CEF `158.0.7`, and they now show the clickable history buttons `v1.1.44`
+added.
+
+## What the film shows
+
+- `resources/demo/config.scm` places both buttons: `(back-button 'strip-start)`
+  puts `←` at the head of the tab strip and `(forward-button
+  'mode-line-start)` puts `→` at the head of the mode line, so both are in view
+  in every scene and on two different rows.
+- Two new scenes in `scripts/demo-gif.scm`, `nav-back` and `nav-forward`, in the
+  short cut, the long cut, the `history` clip and the `web` clip.  After the live
+  Hacker News front page has glided under the wheel, the film clicks the strip's
+  `←`: the core runs `back` through the same route a key binding takes and the
+  start page returns.  It then clicks the mode line's `→`: `forward` brings
+  Hacker News back.  Both are real pointer clicks on the GTK labels the chrome
+  drew, not the command sent by name.
+- The short film is 21 scenes and 39.1 s (was 19 scenes and 35.9 s); the long
+  video is the whole session, 42 scenes and 80.9 s.  `resources/docs/history.gif`
+  and `web.gif` now include the two clicks, and every clip in `resources/docs/`
+  is re-recorded at 720 pixels wide with its manifest and SHA-256.
+
+## The film script caught up with the config and the window
+
+- `rewrite-theme` rewrites the `anansi-config` clauses the demo file has used
+  since `v1.1.42` (`(theme 'dark)`, `(strip-position 'horizontal)`,
+  `(context-menu 'traditional)`) rather than the old `(anansi! ...)` lines the
+  reload scene had been looking for, so the config-reload scene runs again.
+- `find-window` matches the title the core gives the window (`Hacker News —
+  anansi` as well as the bare `anansi`) instead of only `^anansi$`.
+- A `left-click` helper drives a primary click, and the two button points are
+  read from the chrome rows the layout draws, so they do not move with a tab's
+  title.
+
+## Recorded with the current engines
+
+Both sessions ran Chromium through the pinned CEF `158.0.7` (Chromium
+`158.0.8127.108`) that `v1.1.43` moved to, and the manifests record the engine,
+the window rectangle, the live sites, the script and config digests and the
+tools (`guile 3.0.11`, `maak 1.6.8`, `ffmpeg 6.1.6`, `xdotool`).
+
+## Underneath
+
+- `docs/manual.md` names the history buttons in the film's chapter and in the
+  history and web clip descriptions; `README.md` carries the new film durations
+  and the `v1.1.45` tag.
+- `resources/anansi-demo.gif`, `resources/anansi-demo.mp4` and the 15 clips in
+  `resources/docs/` are regenerated with their manifests and SHA-256.
+- `cargo fmt --all` reformats nine Rust spots `cargo fmt --check` refused in the
+  history-button and engine-pin changes, and two clippy lints in
+  `host/crates/anansi-host/src/browser.rs` (`collapsible-if` and
+  `bool-comparison`, both pre-existing) are fixed, so the Rust formatting and
+  lint steps are green.
+- The native accessibility test's two-row strip fixture now marks the parent tab
+  as having a child (`with_collapse(false, true)`), which the tab-tree model
+  added in `v1.1.36` requires for the `Expanded` state the test asserts.
+- `host/crates/anansi-host/tests/config_cli.rs` checks the starter file's
+  `(anansi-config ...)` clauses, the form `v1.1.42` moved the starter to,
+  instead of the old `(anansi! ...)` lines.
+- `protocol/fixtures/policy.json` is regenerated for the `nav-button` face
+  `v1.1.44` added, so the golden bundle and `--dump-policy` agree byte for byte
+  again.
+
 # v1.1.44 -- clickable back and forward buttons, placed where you want them
 
 This is `v1.1.44`.  The chrome gains configurable history buttons: two rows,

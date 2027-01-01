@@ -768,8 +768,14 @@ failed scene still cleans up."
       (die "xdotool ~a failed" arguments))))
 
 (define (find-window)
+  "Return the chrome window's id, or #f.
+
+The core names the window after the page with the application beside it
+(`anansi — anansi', `Hacker News — anansi'), and before the first state arrives
+it is still the bare application name, so both spellings are the chrome window."
   (receive (status text error-text)
-           (capture-output (list "xdotool" "search" "--onlyvisible" "--name" "^anansi$"))
+           (capture-output (list "xdotool" "search" "--onlyvisible"
+                                 "--name" "^(anansi|anansi .*)$"))
            (and (exit-ok? status)
              (pair? (string-tokenize text))
              (car (string-tokenize text)))))
@@ -875,6 +881,31 @@ address typed again, up to three times, before the film gives up by name."
            (number->string x) (number->string y))
   (xdotool "click" "3"))
 
+;; A real primary click with the pointer at (X, Y) in the chrome window.  The
+;; strip's history buttons are GTK labels with a click gesture of their own:
+;; xdotool's pointer and button press is what a hand does, so the film clicks
+;; the button the chrome drew rather than sending the `back' command by name.
+(define (left-click x y)
+  (focus-chrome)
+  (xdotool "mousemove" "--window" %chrome-window
+           (number->string x) (number->string y))
+  (xdotool "click" "1"))
+
+;; Where the clickable history buttons sit in the film's 1280x1080 window at
+;; ui-scale 140, as `resources/demo/config.scm' places them.  `back-button
+;; strip-start' is the first child of the strip row above the page, and
+;; `forward-button mode-line-start' the first child of the mode line below it.
+;; Both are the middle of the arrow's padded box in a row the chrome lays out,
+;; so the points do not move with the page or with a tab's title.
+(define %back-button-point (list 20 15))
+(define %forward-button-point (list 24 1065))
+
+(define (click-back-button)
+  (left-click (car %back-button-point) (cadr %back-button-point)))
+
+(define (click-forward-button)
+  (left-click (car %forward-button-point) (cadr %forward-button-point)))
+
 ;; Move the pointer over a context-menu row, which is how a traditional menu
 ;; follows the mouse.  The popup opens at the pointer; its rows are about 20
 ;; points high, so the third row (Reload) sits just below the click.
@@ -921,6 +952,10 @@ address typed again, up to three times, before the film gives up by name."
   '((start "the start page: the chrome at rest" 1.6 (start))
     (web-news "news.ycombinator.com, fetched live" 1.4 (web))
     (web-scroll "the wheel glides a live page down" 2.1 (web))
+    (nav-back "the strip's back button: one click returns to the start page" 1.6
+              (web history))
+    (nav-forward "the mode line's forward button: one click returns to the page" 1.6
+                 (web history))
     (context-menu "right click on a live page: the pointer menu" 1.6
                   (context-menu web glass))
     (web-wiki "Wikipedia, in a child tab" 1.4 (web tabs))
@@ -969,16 +1004,18 @@ address typed again, up to three times, before the film gives up by name."
     (devtools "M-x devtools: Chrome DevTools for the page" 2.0 (devtools))))
 
 ;; The short cut: what a README embeds.  One scene per idea -- a real site
-;; fetched live and glided down the page, an encyclopaedia article made quiet by
+;; fetched live and glided down the page, the history buttons clicked back to
+;; the start page and forward again, an encyclopaedia article made quiet by
 ;; reader mode, the tab strip walked, the which-key panel, the palette, a preset
 ;; applied and the frosted glass over a live page, two sites side by side, three
 ;; panes walked with the arrows, the reloaded config and Chrome DevTools --
 ;; because a short GIF is read in one glance and a second scene of the same idea
 ;; is a second without a new fact.
 (define %short-cut
-  '(start web-news web-scroll context-menu web-wiki web-reader tabs-cycle
-          which-key palette preset-prompt preset-vertical preset-glass glass-on
-          split independent split-right split-nav reload-config devtools))
+  '(start web-news web-scroll nav-back nav-forward context-menu web-wiki
+          web-reader tabs-cycle which-key palette preset-prompt
+          preset-vertical preset-glass glass-on split independent split-right
+          split-nav reload-config devtools))
 
 (define (all-scene-ids)
   "Every scene's id, in the order the session captures them."
@@ -1224,13 +1261,13 @@ The strip-position row is rewritten to `left' because the file says
 `horizontal': the strip the vertical preset put down the left stays there, so
 the reload proves the file's rows are applied and not merely re-sent."
   (let* ((text (slurp config))
-         (flipped (rewrite-value text "'theme 'dark" "'theme 'light"))
+         (flipped (rewrite-value text "(theme 'dark)" "(theme 'light)"))
          (moved (rewrite-value flipped
-                               "(anansi! 'strip-position 'horizontal)"
-                               "(anansi! 'strip-position 'left)"))
+                               "(strip-position 'horizontal)"
+                               "(strip-position 'left)"))
          (menu (rewrite-value moved
-                              "(anansi! 'context-menu 'traditional)"
-                              "(anansi! 'context-menu 'emacs)")))
+                              "(context-menu 'traditional)"
+                              "(context-menu 'emacs)")))
     (write-file config menu)
     menu))
 
@@ -1377,6 +1414,25 @@ the reload proves the file's rows are applied and not merely re-sent."
       (motion 'web-scroll 2.1
               (lambda ()
                 (xdotool "click" "--repeat" "10" "--delay" "120" "5")))
+
+      ;; The strip's clickable history buttons.  This tab walked from the start
+      ;; page to Hacker News, so the visit tree has a parent to go back to: a
+      ;; click on the strip's ← runs the core's `back' command through the same
+      ;; route a key binding takes, and the page is the start page again.
+      (click-back-button)
+      (require-marker %app-log "command back" "the back button's command")
+      (require-marker %app-log "anansi:start" "the start page the back button returned to")
+      (settle)
+      (scene 'nav-back)
+
+      ;; The → at the head of the mode line is the other half: it runs `forward',
+      ;; and the page the back button left is back on screen.
+      (click-forward-button)
+      (require-marker %app-log "command forward" "the forward button's command")
+      (require-marker %app-log "finished https://news.ycombinator.com"
+                      "the page the forward button returned to")
+      (settle)
+      (scene 'nav-forward)
 
       ;; A traditional right click, on a page full of links: the menu opens at
       ;; the pointer and the row under the mouse is selected.

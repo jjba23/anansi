@@ -26,8 +26,8 @@
 
 [![anansi's window in motion: the short film](resources/anansi-demo.gif)](resources/anansi-demo.mp4)
 
-[the long film (MP4, 77 s, 1280x1080)](resources/anansi-demo.mp4) ·
-[the short film (GIF, 36 s)](resources/anansi-demo.gif) ·
+[the long film (MP4, 81 s, 1280x1080)](resources/anansi-demo.mp4) ·
+[the short film (GIF, 39 s)](resources/anansi-demo.gif) ·
 [a clip per feature (GIF)](resources/docs/buffers.gif) ·
 [the manual, with clips](docs/manual.md) ·
 [the website](https://jointhefreeworld.org/anansi/)
@@ -38,7 +38,7 @@
 ## Status
 
 **1.x on Linux.** anansi is past 1.0: the browser and the public Scheme API are
-semver from 1.0, the last tag is `v1.1.44`, and Linux is the tier that ships.
+semver from 1.0, the last tag is `v1.1.45`, and Linux is the tier that ships.
 
 The version does not promise that nothing changes.  macOS and Windows have no
 port yet, Servo is an experiment, and the Emacs Lisp client is a remote control
@@ -308,8 +308,8 @@ does the same build, asks the built app its version, the host's version,
 a single-file bundle you can copy to another machine:
 
 ```shell
-maak flatpak-package    # → reports/packaging/flatpak/anansi-1.1.44.flatpak
-flatpak install --user reports/packaging/flatpak/anansi-1.1.44.flatpak
+maak flatpak-package    # → reports/packaging/flatpak/anansi-1.1.45.flatpak
+flatpak install --user reports/packaging/flatpak/anansi-1.1.45.flatpak
 ```
 
 Inside the sandbox your configuration is

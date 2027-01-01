@@ -1,12 +1,12 @@
 anansi demo gif
 ================
 output: resources/docs/buffers.gif
-sha256: 06cda94405b09fe1a75a81e28feb6cb522e95a4effd0dddd27539ecb7b55c50e
-bytes: 530298
+sha256: 81a67f0be0e435c43baa8a8761df3732c5ee1143b4472a062a03db5aca289a22
+bytes: 523873
 format: gif
 cut: feature buffers
 scenes: 12
-captured: 40 of 40 (selected: which-key-cx4, palette-narrow, split, independent, focus, new-buffer, switch-buffer, switch-buffer-done, open-url-new-buffer, split-right, split-nav, second-tab)
+captured: 42 of 42 (selected: which-key-cx4, palette-narrow, split, independent, focus, new-buffer, switch-buffer, switch-buffer-done, open-url-new-buffer, split-right, split-nav, second-tab)
 duration-seconds: 19.8
 speed: 30 fps motion frames
 film:
@@ -31,10 +31,10 @@ window: 1280x1080+0,0
 display: :160
 network: live pages: https://news.ycombinator.com/ https://en.wikipedia.org/wiki/Guile_(programming_language) https://srfi.schemers.org/ https://guix.gnu.org/ https://example.org/
 script: scripts/demo-gif.scm
-script-sha256: 61b101de5a77d0edd57f55d5464c2bf496a9b4bc33c57d0ef64c98013f320ce0
+script-sha256: e9c4895dd8cc5ac092e49c02792d4436207dd65c9bdef1fb0321f20fc330dabf
 config: reports/doc-gifs/config.scm
-config-sha256: 0dd825d9ef856c46932c97e705d9aeb8f891e731ad2c95a9871ad6ea3902cebf
-git-commit: 242020ad2eba62821af4fafcde0f96c51723562c
+config-sha256: 62efad3942013f88eeed63d598927b58f0946320170c201e711e1dcc92df06df
+git-commit: 57a32c09bcb9e43b58f48b88728f0a9884f4c2b3
 
 git-status: dirty
 tools:

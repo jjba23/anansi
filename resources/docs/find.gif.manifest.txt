@@ -1,12 +1,12 @@
 anansi demo gif
 ================
 output: resources/docs/find.gif
-sha256: 92e9957b519fe80e34071bcadb869a4dcb95b7ae21ce951e0bcf4002445a2356
-bytes: 101291
+sha256: 649eb650b06472ada6ba10d8378f29c3764258c6196eb6abf305d5c97288a4ef
+bytes: 103506
 format: gif
 cut: feature find
 scenes: 1
-captured: 40 of 40 (selected: web-find)
+captured: 42 of 42 (selected: web-find)
 duration-seconds: 1.4
 speed: 30 fps motion frames
 film:
@@ -20,10 +20,10 @@ window: 1280x1080+0,0
 display: :160
 network: live pages: https://news.ycombinator.com/ https://en.wikipedia.org/wiki/Guile_(programming_language) https://srfi.schemers.org/ https://guix.gnu.org/ https://example.org/
 script: scripts/demo-gif.scm
-script-sha256: 61b101de5a77d0edd57f55d5464c2bf496a9b4bc33c57d0ef64c98013f320ce0
+script-sha256: e9c4895dd8cc5ac092e49c02792d4436207dd65c9bdef1fb0321f20fc330dabf
 config: reports/doc-gifs/config.scm
-config-sha256: 0dd825d9ef856c46932c97e705d9aeb8f891e731ad2c95a9871ad6ea3902cebf
-git-commit: 242020ad2eba62821af4fafcde0f96c51723562c
+config-sha256: 62efad3942013f88eeed63d598927b58f0946320170c201e711e1dcc92df06df
+git-commit: 57a32c09bcb9e43b58f48b88728f0a9884f4c2b3
 
 git-status: dirty
 tools:

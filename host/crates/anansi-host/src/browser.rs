@@ -3422,10 +3422,10 @@ impl Browser {
                 if placement == TabPlacement::Into && target.is_none() {
                     return false;
                 }
-                if let Some(target) = target {
-                    if !self.strip.rows().iter().any(|row| row.id() == target) {
-                        return false;
-                    }
+                if let Some(target) = target
+                    && !self.strip.rows().iter().any(|row| row.id() == target)
+                {
+                    return false;
                 }
                 let mut payload = json!({
                     "tab": id,
@@ -4936,7 +4936,7 @@ mod tests {
             ".scoped { display: none !important; }",
         );
         assert!(scoped.contains("location.hostname"), "{scoped}");
-        assert!(scoped.contains("\"sites\":[]") == false);
+        assert!(!scoped.contains("\"sites\":[]"));
         assert!(scoped.contains("const sites=[\"example.com\"]"), "{scoped}");
         assert!(
             scoped.contains("const excludes=[\"skip.example.com\"]"),
@@ -6506,7 +6506,9 @@ mod tests {
         let (commands, mut routed) = tokio::sync::mpsc::unbounded_channel();
         browser.set_command_sink(commands);
         assert!(browser.navigate_back(), "the back button reaches the loop");
-        let back = routed.try_recv().expect("the back command reached the core");
+        let back = routed
+            .try_recv()
+            .expect("the back command reached the core");
         assert_eq!(back.name, EventName::Command);
         assert_eq!(back.payload["command"], "back");
         assert_eq!(back.payload["sequence"], "back-button");

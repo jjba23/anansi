@@ -23,4 +23,6 @@
   (open-new-tab-policy 'child) ; a page's new tab becomes a child
   (split-buffer 'same)         ; a split shares the buffer; navigating forks
   (strip-position 'horizontal) ; horizontal, left, right or off
-  (strip-width 24))            ; the vertical strip's width in columns
+  (strip-width 24)             ; the vertical strip's width in columns
+  (back-button 'strip-start)   ; the history buttons: back in the strip, forward
+  (forward-button 'mode-line-start)) ; in the mode line (both configurable)

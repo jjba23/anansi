@@ -111,11 +111,9 @@ fn dump_renders_the_starter_file_without_a_socket() {
     let output = run(&["--dump-default-config"]);
     assert!(output.status.success(), "{}", stderr(&output));
     let starter = stdout(&output);
-    assert!(
-        starter.contains("(anansi! 'key-scheme 'emacs)"),
-        "{starter}"
-    );
-    assert!(starter.contains("(anansi! 'theme 'system)"), "{starter}");
+    assert!(starter.contains("(anansi-config"), "{starter}");
+    assert!(starter.contains("(key-scheme 'emacs)"), "{starter}");
+    assert!(starter.contains("(theme 'system)"), "{starter}");
     assert!(starter.contains("anansi-include"), "{starter}");
 }
 
