@@ -1,3 +1,89 @@
+# v1.1.42 -- the configuration reads as clauses, and the Emacs client reaches tabs by id
+
+This is `v1.1.42`.  A configuration ergonomics and Emacs-client release: the
+browser's settings file reads as grouped clauses, and the Emacs remote control
+gains precise tab and buffer activation, a hardened transport and a session
+buffer that mirrors the browser's state and integrates with Emacs.
+
+## The configuration reads as clauses
+
+`anansi-config` groups one `(name value)` clause per setting, and `anansi!` also
+accepts a single alist (ADR-110):
+
+```scheme
+(anansi-config
+  (key-scheme 'cua)
+  (tab-unload-idle 900)
+  (modes '(dark zoom)))
+
+(anansi!
+  '((theme . dark)
+    (strip-width . 34)
+    (blocklist ads.example.com)))
+```
+
+- `anansi-config` expands to the same `anansi!` calls a file would have written,
+  so every validation rule, finding, overlay and `#:allow-other-keys` behaviour
+  is unchanged.  Every existing file keeps loading, including one that mixes
+  both spellings.
+- `anansi!`'s one-alist spelling accepts dotted entries or clauses, and a
+  list-valued row may write its items directly (`(modes dark zoom)`) or as one
+  list (`(modes (dark zoom))`).
+- `--dump-default-config` renders one `anansi-config` carrying the key table's
+  documentation and defaults, and the demo configuration and the manual's
+  examples use the grouped form.
+- The configuration language's allow-list now carries the auxiliary syntax a
+  macro needs (`...`, `_`, `else`, `=>`), and `anansi-config` uses a custom
+  ellipsis so it can be installed in an allow-list module without widening what
+  a file can reach.  The sandbox's refusals are unchanged.
+
+## The Emacs client's second slice
+
+The core's registry gains `tab-activate` and `buffer-activate`, the precise
+by-id halves of `tab-switch` and `switch-buffer` (ADR-111).  Both are in
+`(anansi api)`, reachable from `M-x`, and use the new interactive argument kind
+`id` (a non-empty string or a positive whole number); `client.command` reaches
+them with the same argument vector it already carried.
+
+The Emacs package in `editors/emacs/` improves on both sides of the socket:
+
+- **The transport treats JSON honestly and stays robust.**  JSON false is read
+  through `anansi-client-true-p`, so a pinned tab is not marked pinned and a
+  closed prompt is not rendered; pending requests are tracked by id so a hook
+  that asks its own question while a reply is being read cannot lose the
+  outer answer; a missing socket, a failed send and a `hello-ack` with another
+  protocol become `anansi-client-error` sentences; the client reports the
+  current release, carries package metadata and exposes accessors for tabs,
+  buffers, windows, the server name and version and the command names.
+- **The session buffer mirrors the chrome and is actionable.**  Its header line
+  carries the browser's mode line spans, echo and open prompt; tab and buffer
+  rows activate on `RET` or `mouse-1`.
+- **Switching and completion know the snapshot.**  `anansi-switch-tab` and
+  `anansi-switch-buffer` complete over the tab tree and the buffers and run
+  `tab-activate`/`buffer-activate`; `anansi-run-command` annotates the live
+  registry with keys and summaries and passes number arguments as numbers;
+  `anansi-describe-command` shows a command's signature, keys, docstring and
+  interactive kinds; `anansi-browse-url` makes the client a `browse-url` backend;
+  search opens a buffer row with `buffer-activate` and any other row with
+  `open-url`.
+- **Errors are sentences.**  Interactive refusals become messages with the
+  core's kind and sentence; programmatic callers still receive the named
+  condition.
+
+## Underneath
+
+- `core/tests/veritas/unit/command.scm` and `session.scm` prove the `id` kind
+  and the two commands, including decimal-text and numeric ids, tab activation
+  across the workspace and refusal of unknown ids.
+- `editors/emacs/test/anansi-client-test.el` grows to 22 ERT tests: JSON booleans,
+  nested requests, protocol refusal, missing sockets, stale-projection clearing,
+  the new getters, the propertized session buffer and its header line, command
+  description, number arguments, `browse-url` and search-row actions.
+- `docs/api.md` is regenerated, ADR-110 and ADR-111 record the decisions, the
+  manual's configuration and editor-client sections describe the new forms and
+  commands, and `scripts/release.scm` now checks the Emacs client's version
+  beside its other copies.
+
 # v1.1.41 -- the comparison against Nyxt 5, and 1.x said out loud
 
 This is `v1.1.41`.  A documentation release: no browser change.

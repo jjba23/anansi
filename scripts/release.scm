@@ -8,9 +8,9 @@
 ;; until now that ritual was done by hand, so a patch release could forget a copy
 ;; or a note.  This script is the ritual, in four named steps:
 ;;
-;;   check    the version in Cargo.toml, the core, guix.scm and default.nix
-;;            agree, and a tag for it either does not exist yet or points where
-;;            it should;
+;;   check    the version in Cargo.toml, the core, guix.scm, default.nix, the
+;;            packaging recipes, the Emacs client and the notes agree, and a tag
+;;            for it either does not exist yet or points where it should;
 ;;   dry-run  write the artifacts twice and require them to be byte-identical,
 ;;            so a release that cannot be reproduced fails before a tag exists;
 ;;   cut      check, dry-run, and create the annotated tag and the Markdown
@@ -214,6 +214,29 @@ The first `<release version=\"...\">' line is the newest one."
          (match (and text (regexp-exec (make-regexp "<release version=\"([0-9][^\"]*)\"") text))))
     (and match (match:substring match 1))))
 
+(define (emacs-version)
+  "Return the version the Emacs client reports, or #f when its two copies disagree.
+
+`editors/emacs/anansi-client.el' reports its version in the package header and
+in the `anansi-client-version' constant its `hello' sends; a bump that changed
+one and not the other is a client whose package metadata and handshake disagree,
+and one that changed neither is a client claiming an older release than the
+core it talks to."
+  (let* ((text (read-text (repo-path "editors/emacs/anansi-client.el")))
+         (match (and text
+                  (regexp-exec (make-regexp
+                                "defconst anansi-client-version \"([^\"]*)\"")
+                               text)))
+         (constant (and match (match:substring match 1)))
+         (header-line (and text
+                        (find (lambda (line)
+                                (string-prefix? ";; Version:" line))
+                              (string-split text #\newline))))
+         (header (and header-line
+                   (string-trim-both
+                    (substring header-line (string-length ";; Version:"))))))
+    (and constant (equal? constant header) constant)))
+
 (define (git-head)
   "Return the full object name of HEAD, or #f when this is not a git checkout."
   (let-values (((status text) (capture "git" "-C" %repo "rev-parse" "HEAD")))
@@ -266,7 +289,8 @@ the tag exists, and a release task should not print an error it expects."
         (nix (nix-version))
         (debian (debian-version))
         (void (void-version))
-        (flatpak (flatpak-version)))
+        (flatpak (flatpak-version))
+        (emacs (emacs-version)))
     (cond
       [(not cargo)
        (list "Cargo.toml names no version in [workspace.package]")]
@@ -302,6 +326,12 @@ the tag exists, and a release task should not print an error it expects."
                              "packaging/flatpak/org.jointhefreeworld.anansi.metainfo.xml "
                              "names release ~a and Cargo.toml names ~a")
                          (or flatpak "no version") cargo)))
+         (if (equal? emacs cargo)
+           '()
+           (list (format #f (string-append
+                             "editors/emacs/anansi-client.el "
+                             "names ~a and Cargo.toml names ~a")
+                         (or emacs "no version") cargo)))
          (if (release-notes-heading cargo)
            '()
            (list (format #f "docs/release-notes.md has no entry for v~a" cargo)))
@@ -330,7 +360,8 @@ the tag exists, and a release task should not print an error it expects."
                               "core/anansi/api.scm, guix.scm, default.nix, "
                               "packaging/debian/anansi/debian/changelog, "
                               "packaging/void/anansi/template, "
-                              "packaging/flatpak/org.jointhefreeworld.anansi.metainfo.xml and "
+                              "packaging/flatpak/org.jointhefreeworld.anansi.metainfo.xml, "
+                              "editors/emacs/anansi-client.el and "
                               "docs/release-notes.md~%")
             version)
     version))

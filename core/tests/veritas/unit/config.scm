@@ -202,6 +202,46 @@ thread, and the process id keeps two processes apart."
                #:got (car (string-split (config-print-text config) #\newline))
                #:name "the printed form names the effective value"))))))
 
+    (test "anansi-config groups clauses and anansi! takes an alist"
+      (call-with-config-directory
+       (lambda (directory)
+         (let ((path (in-vicinity directory "config.scm")))
+           (write-text path
+                       (string-append
+                        "(anansi-config\n"
+                        "  (key-scheme 'cua)\n"
+                        "  (tab-unload-idle 900)\n"
+                        "  (modes '(dark zoom)))\n"
+                        "(anansi! '((theme . light)\n"
+                        "           (strip-width . 34)\n"
+                        "           (blocklist dark example.com)\n"
+                        "           (start-page-links\n"
+                        "            (\"Docs = https://example.org/docs\"))))\n"))
+           (let ((config (load-config-file path)))
+             (assert-true (config-ok? config)
+               #:name "the grouped form and the alist form both load cleanly")
+             (assert-equal #:expect 'cua
+               #:got (config-value config 'key-scheme)
+               #:name "a clause names a setting and evaluates its value")
+             (assert-equal #:expect 900
+               #:got (config-value config 'tab-unload-idle)
+               #:name "and a number clause keeps its number")
+             (assert-equal #:expect '("dark" "zoom")
+               #:got (config-value config 'modes)
+               #:name "a list row takes one quoted list")
+             (assert-equal #:expect 'light
+               #:got (config-value config 'theme)
+               #:name "an alist entry names a closed-set value")
+             (assert-equal #:expect 34
+               #:got (config-value config 'strip-width)
+               #:name "a dotted alist entry sets a number")
+             (assert-equal #:expect '("dark" "example.com")
+               #:got (config-value config 'blocklist)
+               #:name "a list row in an alist takes its items as clauses")
+             (assert-equal #:expect '("Docs = https://example.org/docs")
+               #:got (config-value config 'start-page-links)
+               #:name "and a one-item list is a list, not the item alone"))))))
+
     (test "a list of names and a path are rows a mode can read (M3-08)"
       (call-with-config-directory
        (lambda (directory)
@@ -969,14 +1009,18 @@ thread, and the process id keeps two processes apart."
 
     (test "the starter file is rendered from the table"
       (let ((text (config-default-text)))
+        (assert-matches #:pattern (make-regexp "\\(anansi-config")
+          #:got text
+          #:name "the starter file groups its rows in one anansi-config")
         (for-each
          (lambda (spec)
            (assert-matches
              #:pattern
              (make-regexp
-              (string-append "\\(anansi! '"
-                             (regexp-quote (symbol->string (key-spec-name spec)))
-                             " "))
+              (regexp-quote
+               (string-append "  ("
+                              (symbol->string (key-spec-name spec))
+                              " ")))
              #:got text
              #:name (format #f "the starter file names ~a" (key-spec-name spec))))
          key-specs)

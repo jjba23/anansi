@@ -416,6 +416,7 @@
             open-location
             switch-buffer
             switch-buffer-here
+            buffer-activate
             history-search
             history-list
             history-list-rows
@@ -449,6 +450,7 @@
             tab-pin
             tab-unload
             tab-switch
+            tab-activate
             tab-group
             tab-group-rename
             tab-rename
@@ -3672,32 +3674,68 @@ Every other prompt is edited exactly as it was before M2-04."
 ;; activates that tab first, because a buffer's page belongs to the frame it is
 ;; laid out in; moving it into the current frame would silently steal a pane from
 ;; the tab the person was reading.
-(define (switch-to-buffer session buffer)
+(define* (switch-to-buffer session buffer #:key (command 'switch-buffer))
   (unless (buffer? buffer)
-    (refuse-command 'switch-buffer
-                    "switch-buffer needs a buffer, not ~s" buffer))
+    (refuse-command command
+                    "~a needs a buffer, not ~s" command buffer))
   (let ((tab (tab-showing-buffer session buffer)))
     (unless tab
-      (refuse-command 'switch-buffer
+      (refuse-command command
                       "the buffer ~s is not in any window" (buffer-id buffer)))
     (unless (eqv? (tab-id tab)
                   (tab-id (workspace-active-tab (%session-workspace session))))
-      (activate-tab! session tab #:command 'switch-buffer))
+      (activate-tab! session tab #:command command))
     (let* ((frame (session-frame session))
            (window (find (lambda (candidate)
                            (eq? (window-buffer candidate) buffer))
                          (frame-windows frame))))
       (unless window
-        (refuse-command 'switch-buffer
+        (refuse-command command
                         "the buffer ~s has no window in its tab" (buffer-id buffer)))
       (let ((old (frame-focus frame)))
         (frame-focus-window! frame window)
         (unless (eq? old window)
           (when (window-view old)
-            (focus-window! session 'command-error 'switch-buffer old #f))
+            (focus-window! session 'command-error command old #f))
           (when (window-view window)
-            (focus-window! session 'command-error 'switch-buffer window #t))))
+            (focus-window! session 'command-error command window #t))))
       buffer)))
+
+(define (buffer-activate-id id)
+  "Return the buffer id ID names, or #f when ID cannot name a buffer.
+
+A string is kept as it is written, unless it is written as the number
+`mint-buffer-id' takes (`1' for `b1'), because a client's arguments arrive as
+JSON strings or numbers and both spellings name the same buffer."
+  (cond
+    [(string? id)
+     (let ((trimmed (string-trim-both id)))
+       (cond
+         [(string-null? trimmed) #f]
+         [(let ((number (string->number trimmed)))
+            (and (integer? number) (> number 0) number))
+          => mint-buffer-id]
+         [(string->number trimmed) #f]
+         [else trimmed]))]
+    [(and (integer? id) (> id 0)) (mint-buffer-id id)]
+    [else #f]))
+
+(define (buffer-activate session id)
+  "Make the buffer ID the focused buffer, activating the tab that shows it.
+
+This is the @code{buffer-activate} command.  It is the precise half of
+@code{switch-buffer}: a client or a mode that already knows which buffer it
+wants names it by id instead of choosing from a prompt.  ID is a buffer id such
+as @code{\"b1\"} or its number (@code{1}); a buffer in another tab activates that
+tab first, and an id no window shows is refused by name."
+  (let* ((wanted (buffer-activate-id id))
+         (buffer (and wanted
+                      (find (lambda (candidate)
+                              (equal? (buffer-id candidate) wanted))
+                            (session-buffers session)))))
+    (unless buffer
+      (refuse-command 'buffer-activate "there is no buffer with id ~s" id))
+    (switch-to-buffer session buffer #:command 'buffer-activate)))
 
 ;; The readable address a buffer prompt row shows: the buffer's own URL when it
 ;; has one -- `anansi:start' for the start page, the address that failed for an
@@ -4403,6 +4441,7 @@ lenkesamler's renderer (M4-06), written atomically, and the path is reported."
     [(url) "https://example.org/"]
     [(number) "1.0"]
     [(engine) "chromium"]
+    [(id) "1"]
     [else (refuse-command 'execute-extended-command
                           "~s is not an argument kind; the kinds are ~s"
                           kind
@@ -4846,6 +4885,10 @@ area; a page with no focused editable field refuses by name."
                     "Switch the focused window to another buffer."
                     switch-buffer
                     #:interactive '())
+    (define-command registry 'buffer-activate '(id)
+                    "Make the buffer ID the focused buffer, activating its tab."
+                    buffer-activate
+                    #:interactive '(id))
     (define-command registry 'history-search '()
                     "Choose a visit from the session's history and open it."
                     history-search
@@ -5135,6 +5178,10 @@ area; a page with no focused editable field refuses by name."
                     "Choose a tab from the whole tree and make it active."
                     tab-switch
                     #:interactive '())
+    (define-command registry 'tab-activate '(id)
+                    "Make the tab ID active, revealing it in the strip."
+                    tab-activate
+                    #:interactive '(id))
     (define-command registry 'tab-group '()
                     "Put the active tab in a new named group."
                     tab-group
@@ -11577,6 +11624,22 @@ frame, views and cursor.  Return the prompt it opened."
                                              #:command 'tab-switch))))))
             (workspace-tabs workspace))))
    #:limit 20))
+
+(define (tab-activate session id)
+  "Make the tab ID active, revealing a hidden branch and resuming an unloaded tab.
+
+This is the @code{tab-activate} command, the precise half of @code{tab-switch}:
+a client or a mode that already knows which tab it wants names it by id instead
+of choosing from a prompt.  ID is a tab's whole number or its decimal text, and
+an id the workspace does not hold is refused by name."
+  (let* ((wanted (cond
+                   [(integer? id) id]
+                   [(string? id) (string->number (string-trim-both id))]
+                   [else #f]))
+         (tab (and wanted (workspace-tab (%session-workspace session) wanted))))
+    (unless tab
+      (refuse-command 'tab-activate "there is no tab with id ~s" id))
+    (activate-tab! session tab #:command 'tab-activate)))
 
 (define (tab-group session)
   "Put the active tab in a new named group and return the group's prompt.

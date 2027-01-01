@@ -53,9 +53,10 @@ Turn them on by name in the configuration:
 
 ```scheme
 ;; ~/.config/anansi/config.scm
-(anansi! 'modes '(adblock reader zoom))
-(anansi! 'adblock-lists '("/home/you/.local/share/anansi/easylist.txt"))
-(anansi! 'adblock-allow '("example.org"))
+(anansi-config
+  (modes '(adblock reader zoom))
+  (adblock-lists '("/home/you/.local/share/anansi/easylist.txt"))
+  (adblock-allow '("example.org")))
 ```
 
 The `modes` row is the modes you want on every page.  For the ones whose answer
@@ -65,8 +66,9 @@ is `"PATTERN mode ..."`, where the pattern is a host (which covers its subdomain
 or an absolute URL prefix (ADR-109).
 
 ```scheme
-(anansi! 'auto-rules '("example.com reader"          ; the host and its subdomains
-                       "https://example.com/docs zoom"))
+(anansi-config
+  (auto-rules '("example.com reader"          ; the host and its subdomains
+                "https://example.com/docs zoom")))
 ```
 
 The page that commits gets the modes its rules name, and a page that matches no
@@ -210,7 +212,7 @@ name in the configuration:
 
 ```scheme
 ;; ~/.config/anansi/config.scm
-(anansi! 'modes '(calm-links))
+(anansi-config (modes '(calm-links)))
 ```
 
 or turn it on with its own toggle command.  A missing `modes/` directory is

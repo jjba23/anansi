@@ -78,6 +78,8 @@
 | [ADR-107](107-the-tab-tree-groups-collapse-rename-and-drag-reparenting.md) | the tab tree: groups, collapse, rename, subtree close/reopen and drag re-parenting | accepted | 2026-12-30 | M2-08 (the tab tree; v1.1.36) |
 | [ADR-108](108-the-flatpak-is-a-manifest-that-builds-into-the-gnome-runtime.md) | the Flatpak is a manifest that builds the browser into the GNOME runtime | accepted | 2026-12-31 | M8-08 (#44), the Flatpak distribution channel |
 | [ADR-109](109-auto-rules-are-the-configurations-per-site-modes.md) | auto-rules are the configuration's per-site modes | accepted | 2026-12-31 | the extension path (Nyxt's per-site modes; after ADR-106 and v1.1.39) |
+| [ADR-110](110-the-configuration-reads-as-clauses.md) | the configuration reads as clauses, and `anansi!` takes an alist | accepted | 2027-01-01 | the configuration language (v1.1.42; after ADR-079 and ADR-106) |
+| [ADR-111](111-the-editor-client-reaches-tabs-and-buffers-by-id.md) | the editor client reaches tabs and buffers by id, and mirrors the mode line | accepted | 2027-01-01 | M13 (#22, the second Emacs-client slice; after ADR-049 and ADR-083) |
 
 # The numbers that have no file
 

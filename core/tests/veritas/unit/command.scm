@@ -188,9 +188,9 @@
           #:got (command-registry-commands registry)
           #:name "and none of the four was half-registered")))
     (test "the kinds name a question and check its answer"
-      (assert-equal #:expect '(url number engine)
+      (assert-equal #:expect '(url number engine id)
         #:got (argument-kinds)
-        #:name "url, number and engine are the kinds the core's own commands need")
+        #:name "url, number, engine and id are the kinds the core's own commands need")
       (assert-equal #:expect "URL"
         #:got (argument-kind-prompt 'url)
         #:name "the prompt's words for a url are spelled once, here")
@@ -200,6 +200,9 @@
       (assert-equal #:expect "Engine"
         #:got (argument-kind-prompt 'engine)
         #:name "and an engine is asked for by its own word")
+      (assert-equal #:expect "Id"
+        #:got (argument-kind-prompt 'id)
+        #:name "and an id has its own word")
       (assert-true (argument-value-valid? 'url "https://example.org/")
         #:name "a url answer is a non-empty string")
       (assert-equal #:expect #f
@@ -210,6 +213,16 @@
         #:name "and neither is a number")
       (assert-true (argument-value-valid? 'engine "chromium")
         #:name "an engine answer is a non-empty token")
+      (assert-true (argument-value-valid? 'id "b1")
+        #:name "an id answer is a non-empty string")
+      (assert-true (argument-value-valid? 'id 3)
+        #:name "or a positive whole number")
+      (assert-equal #:expect #f
+        #:got (argument-value-valid? 'id "")
+        #:name "an empty id is refused")
+      (assert-equal #:expect #f
+        #:got (argument-value-valid? 'id 0)
+        #:name "and zero is not a minted id")
       (assert-equal #:expect #f
         #:got (argument-value-valid? 'engine "two words")
         #:name "an engine name with whitespace is refused")

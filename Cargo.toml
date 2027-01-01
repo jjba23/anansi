@@ -453,7 +453,12 @@ members = ["host/crates/*"]
 # 1.1.41 is a documentation release: the comparison chapter is rewritten against
 # Nyxt 5, and the README, the design chapter and the roadmap say anansi is on the
 # 1.x line rather than waiting for 1.0.
-version = "1.1.41"
+# 1.1.42 adds the grouped configuration form (`anansi-config`, and an alist
+# accepted by `anansi!`, ADR-110) and the Emacs client's second slice: precise
+# tab/buffer activation by id (`tab-activate`, `buffer-activate` and the `id`
+# argument kind, ADR-111), a hardened transport and a session buffer that mirrors
+# the mode line and is actionable.
+version = "1.1.42"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

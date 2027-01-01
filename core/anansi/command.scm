@@ -135,28 +135,30 @@
 ;; ====== The kinds a question can be ======
 
 ;; The kinds an interactive spec may name.  `url' is what `open-url' asks for,
-;; `number' is what `zoom' asks for (M1-04) and `engine' is what `switch-engine'
-;; asks for (M1-05); a list of kinds nobody uses would be a shape the task that
-;; first needs it would have to change.  Adding a kind is adding a line to
-;; `argument-kind-prompt' and `argument-value-valid?' -- both are `case' forms
-;; with no arm that guesses, so a kind named in this list and answered nowhere is
-;; a loud failure rather than an empty question.
+;; `number' is what `zoom' asks for (M1-04), `engine' is what `switch-engine'
+;; asks for (M1-05) and `id' is what the precise activation commands ask for
+;; (M13's tab-activate and buffer-activate); a list of kinds nobody uses would be
+;; a shape the task that first needs it would have to change.  Adding a kind is
+;; adding a line to `argument-kind-prompt' and `argument-value-valid?' -- both
+;; are `case' forms with no arm that guesses, so a kind named in this list and
+;; answered nowhere is a loud failure rather than an empty question.
 (define %argument-kinds
-  '(url number engine))
+  '(url number engine id))
 
 (define (argument-kinds)
   "Return the kinds an interactive spec may name, as a list of symbols.
 
 A kind is both the way an argument is asked for and the way its answer is
 checked, so this list is what a mode author reads before writing
-@code{#:interactive}.  It holds @code{url}, @code{number} and @code{engine}:
-@code{open-url} asks for an address, @code{zoom} asks for a zoom factor and
-@code{switch-engine} asks for an engine name, and a vocabulary of kinds nobody
-uses is a shape later work would have to undo.
+@code{#:interactive}.  It holds @code{url}, @code{number}, @code{engine} and
+@code{id}: @code{open-url} asks for an address, @code{zoom} asks for a zoom
+factor, @code{switch-engine} asks for an engine name and the precise activation
+commands ask for a tab or buffer id, and a vocabulary of kinds nobody uses is a
+shape later work would have to undo.
 
 @example
 (argument-kinds)
-@result{} (url number engine)
+@result{} (url number engine id)
 @end example"
   %argument-kinds)
 
@@ -182,6 +184,7 @@ a bug in the command that asked it.
     [(url) "URL"]
     [(number) "Number"]
     [(engine) "Engine"]
+    [(id) "Id"]
     [else (refuse 'argument-kind-prompt
                   "~s is not an argument kind; the kinds are ~s"
                   kind
@@ -203,6 +206,9 @@ where its range is checked.  @code{engine} is one of the names
 that vocabulary would make the @code{view.create} that follows an invalid
 message, so it is refused before anything is sent.  Which of the names the
 running host can actually serve is a different question, answered by the host.
+@code{id} is a non-empty string or a positive whole number, the two shapes a
+tab's or a buffer's id reaches a command as from a typed line or from a
+client's JSON arguments.
 
 @example
 (argument-value-valid? 'url \"https://example.org/\")
@@ -217,6 +223,8 @@ running host can actually serve is a different question, answered by the host.
     [(number) (or (and (number? value) (real? value))
                 (and (string? value) (string->number value) #t))]
     [(engine) (engine-name? value)]
+    [(id) (or (and (string? value) (> (string-length value) 0))
+            (and (integer? value) (> value 0)))]
     [else (refuse 'argument-value-valid?
                   "~s is not an argument kind; the kinds are ~s"
                   kind

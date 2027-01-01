@@ -463,6 +463,7 @@
                open-location
                switch-buffer
                switch-buffer-here
+               buffer-activate
                history-search
                history-list
                history-list-rows
@@ -500,6 +501,7 @@
                tab-unload
                tab-reopen
                tab-switch
+               tab-activate
                tab-group
                tab-group-rename
                tab-rename
@@ -827,7 +829,7 @@
 ;;          the command and nothing else.
 
 (define %version
-  "1.1.41")
+  "1.1.42")
 
 (define (anansi-version)
   "Return the version of this checkout as a string.

@@ -2577,8 +2577,9 @@ unit tests."
 The copies are @code{Cargo.toml}'s @code{[workspace.package]} version, the core's
 @code{anansi-version}, @code{guix.scm}'s and @code{default.nix}'s package
 versions, the Debian changelog's upstream version, the Void template's
-@code{version=} line, the Flatpak's AppStream metadata's newest release and the
-release-notes entry; a tag for the version, when it exists, must point at
+@code{version=} line, the Flatpak's AppStream metadata's newest release, the
+Emacs client's version and the release-notes entry; a tag for the version, when
+it exists, must point at
 @code{HEAD}.  A mismatch names the file and both values."
   (release-step "check"))
 

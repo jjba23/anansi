@@ -1,7 +1,12 @@
 ;;; anansi-client.el --- transport for anansi's editor client socket -*- lexical-binding: t; -*-
 
-;; SPDX-License-Identifier: MIT
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
+;; Author: Josep Bigorra <jjbigorra@gmail.com>
+;; URL: https://github.com/jjba23/anansi
+;; Version: 1.1.42
+;; Package-Requires: ((emacs "27.1"))
+;; Keywords: tools, hypermedia
+;; SPDX-License-Identifier: MIT
 
 ;; The Emacs half of the core's editor-client endpoint (M13-01, M13-02).  The
 ;; core serves a small JSON-over-a-Unix-socket protocol; this file connects to it,
@@ -21,6 +26,8 @@
 ;; `json-parse-string' decodes an object as an alist with symbol keys, and
 ;; `json-serialize' encodes an alist with symbol keys, so the protocol's keys are
 ;; symbols here (`'hello', `'id', `'name') while the values stay strings.
+;; JSON booleans are not Lisp booleans: `:json-false' is non-nil in Elisp, so
+;; every boolean the client reads goes through `anansi-client-true-p'.
 
 ;;; Code:
 
@@ -43,8 +50,11 @@
 It is the `protocol' the `hello' carries and the `hello-ack' agrees to, separate
 from the host/core socket's protocol version (ADR-049).")
 
-(defconst anansi-client-version "1.1.20"
+(defconst anansi-client-version "1.1.42"
   "The version this client reports in its `hello'.")
+
+(defconst anansi-client-name "anansi-emacs-client"
+  "The name this client reports in its `hello'.")
 
 (defcustom anansi-client-socket nil
   "Path to the core's client socket, or nil to discover it.
@@ -68,18 +78,27 @@ endpoint is open; this names a different file when one is needed."
 
 (defvar anansi-client--process nil
   "The process connected to the core, or nil.")
+(defvar anansi-client--ready nil
+  "Non-nil once the handshake has completed on the current connection.")
 (defvar anansi-client--line-buffer ""
   "The partial line the process filter has received but not yet handled.")
 (defvar anansi-client--next-id 0
   "The next request id to mint.")
-(defvar anansi-client--pending-id nil
-  "The id of the request waiting for its response, or nil.")
-(defvar anansi-client--pending-reply nil
-  "The response message for `anansi-client--pending-id', or nil.")
+(defvar anansi-client--pending nil
+  "Requests waiting for an answer, a hash table from id to reply.
+
+The value `waiting' marks a request whose answer has not arrived; a reply
+alist replaces it when the core answers or the connection closes.  A table
+rather than one slot lets a hook that runs while a reply is being read ask
+its own question without losing the answer the outer request is waiting for.")
 (defvar anansi-client--hello-done nil
   "Non-nil once the handshake has been answered or closed.")
 (defvar anansi-client--hello-error nil
   "The sentence a refused or closed handshake leaves, or nil.")
+(defvar anansi-client--server-name nil
+  "The name the core gave itself in its `hello-ack'.")
+(defvar anansi-client--server-version nil
+  "The version the core reported in its `hello-ack'.")
 
 (defvar anansi-client--state nil
   "The last chrome state the core pushed or answered.")
@@ -90,6 +109,10 @@ endpoint is open; this names a different file when one is needed."
   "Functions called with no arguments after a `client.state' event arrives.")
 (defvar anansi-client-registry-changed-functions nil
   "Functions called with no arguments after a `client.registry' event arrives.")
+(defvar anansi-client-connected-functions nil
+  "Functions called with no arguments after the handshake succeeds.")
+(defvar anansi-client-disconnected-functions nil
+  "Functions called with one argument, the sentence, when a live link closes.")
 
 ;;; Discovery
 
@@ -131,16 +154,55 @@ endpoint is open; this names a different file when one is needed."
 The alists `json-parse-string' returns have symbol keys, so this is `assq'."
   (cdr (assq key alist)))
 
+(defun anansi-client-true-p (value)
+  "Return non-nil when JSON VALUE is true.
+JSON false decodes to the symbol `:json-false', which is non-nil in
+Emacs Lisp; this is the one predicate that treats it as false."
+  (and value (not (eq value :json-false)) t))
+
+(defun anansi-client-error-sentence (error)
+  "Return a readable sentence for ERROR, a caught `anansi-client-error'."
+  (cond
+    ((eq (car error) 'anansi-client-command-error)
+     (let ((kind (nth 1 error))
+           (sentence (nth 2 error)))
+       (if (and kind (> (length (format "%s" kind)) 0))
+           (format "%s: %s" kind (or sentence ""))
+         (or sentence "the anansi core refused the command"))))
+    ((stringp (nth 1 error)) (nth 1 error))
+    ((stringp (car error)) (car error))
+    (t (error-message-string error))))
+
 (defun anansi-client--decode (line)
   (json-parse-string line
                      :object-type 'alist
                      :array-type 'list
                      :null-object nil
-                     :false-object nil))
+                     :false-object :json-false))
 
 (defun anansi-client--encode (message)
   (concat (json-serialize message :null-object nil :false-object :json-false)
           "\n"))
+
+;;; Pending requests
+
+(defun anansi-client--reset-pending ()
+  "Start a fresh request table."
+  (setq anansi-client--pending (make-hash-table :test 'eql)))
+
+(unless (hash-table-p anansi-client--pending)
+  (anansi-client--reset-pending))
+
+(defun anansi-client--fail-pending (message)
+  "Answer every waiting request with the closed-connection MESSAGE."
+  (when (hash-table-p anansi-client--pending)
+    (let (ids)
+      (maphash (lambda (id reply)
+                 (when (eq reply 'waiting)
+                   (push id ids)))
+               anansi-client--pending)
+      (dolist (id ids)
+        (puthash id message anansi-client--pending)))))
 
 ;;; Connecting
 
@@ -152,7 +214,10 @@ The alists `json-parse-string' returns have symbol keys, so this is `assq'."
   "Close the connection to the core, if any."
   (when anansi-client--process
     (let ((process anansi-client--process))
-      (setq anansi-client--process nil)
+      (setq anansi-client--process nil
+            anansi-client--ready nil)
+      (anansi-client--fail-pending
+       (anansi-client--closed-message "disconnected"))
       (when (process-live-p process)
         (delete-process process))))
   (setq anansi-client--line-buffer ""))
@@ -167,7 +232,9 @@ The alists `json-parse-string' returns have symbol keys, so this is `assq'."
 Returns the value of PREDICATE."
   (let ((deadline (+ (float-time) anansi-client-request-timeout)))
     (while (and (not (funcall predicate)) (< (float-time) deadline))
-      (accept-process-output anansi-client--process 0.05))
+      (accept-process-output
+       (and (process-live-p anansi-client--process) anansi-client--process)
+       0.02))
     (funcall predicate)))
 
 (defun anansi-client--handle-event (message)
@@ -180,17 +247,39 @@ Returns the value of PREDICATE."
        (setq anansi-client--registry (anansi-client-get 'registry message))
        (run-hooks 'anansi-client-registry-changed-functions)))))
 
+(defun anansi-client--handle-hello-ack (body)
+  (let ((protocol (anansi-client-get 'protocol body)))
+    (setq anansi-client--hello-done t)
+    (if (and (numberp protocol)
+             (= protocol anansi-client-protocol-version))
+        (progn
+          (setq anansi-client--hello-error nil
+                anansi-client--server-name (anansi-client-get 'name body)
+                anansi-client--server-version (anansi-client-get 'version body)))
+      (setq anansi-client--hello-error
+            (format "the anansi core speaks client protocol %s, and this client speaks %s"
+                    (or protocol "none")
+                    anansi-client-protocol-version)))))
+
 (defun anansi-client--handle-message (message)
   (cond
     ((assq 'hello-ack message)
-     (setq anansi-client--hello-done t
-           anansi-client--hello-error nil))
+     (anansi-client--handle-hello-ack (anansi-client-get 'hello-ack message)))
     ((assq 'id message)
-     (when (and anansi-client--pending-id
-                (equal (anansi-client-get 'id message) anansi-client--pending-id))
-       (setq anansi-client--pending-reply message)))
+     (let ((id (anansi-client-get 'id message)))
+       (when (and (integerp id)
+                  (hash-table-p anansi-client--pending)
+                  (eq (gethash id anansi-client--pending 'missing) 'waiting))
+         (puthash id message anansi-client--pending))))
     ((assq 'event message)
      (anansi-client--handle-event message))))
+
+(defun anansi-client--handle-line (line)
+  (condition-case err
+      (anansi-client--handle-message (anansi-client--decode line))
+    (error
+     (message "anansi: ignored a message this client could not read: %s"
+              (error-message-string err)))))
 
 (defun anansi-client--filter (_process chunk)
   (setq anansi-client--line-buffer (concat anansi-client--line-buffer chunk))
@@ -198,7 +287,7 @@ Returns the value of PREDICATE."
     (setq anansi-client--line-buffer (car (last lines)))
     (dolist (line (butlast lines))
       (unless (string-blank-p line)
-        (anansi-client--handle-message (anansi-client--decode line))))))
+        (anansi-client--handle-line line)))))
 
 (defun anansi-client--closed-message (event)
   (list (cons 'ok :json-false)
@@ -209,22 +298,27 @@ Returns the value of PREDICATE."
                                   (string-trim (or event ""))))))))
 
 (defun anansi-client--sentinel (process event)
-  (when (eq process anansi-client--process)
-    (unless (process-live-p process)
-      (setq anansi-client--process nil)
+  (when (and (eq process anansi-client--process)
+             (not (process-live-p process)))
+    (setq anansi-client--process nil)
+    (let ((sentence (format "the anansi core closed the connection: %s"
+                            (string-trim (or event ""))))
+          (was-ready anansi-client--ready))
+      (setq anansi-client--ready nil)
       (unless anansi-client--hello-done
         (setq anansi-client--hello-done t
               anansi-client--hello-error
               (format "the anansi core closed the connection during the handshake: %s"
                       (string-trim (or event "")))))
-      (when anansi-client--pending-id
-        (setq anansi-client--pending-reply (anansi-client--closed-message event))))))
+      (anansi-client--fail-pending (anansi-client--closed-message event))
+      (when was-ready
+        (run-hook-with-args 'anansi-client-disconnected-functions sentence)))))
 
 (defun anansi-client-connect (&optional socket token)
   "Connect to the core's client endpoint and complete the handshake.
 SOCKET and TOKEN override the discovered path and token.  Signals
-`anansi-client-error' when the path or token is absent or the handshake is
-refused."
+`anansi-client-error' when the path or token is absent, the socket cannot
+be opened, or the handshake is refused."
   (anansi-client-disconnect)
   (let ((path (or socket (anansi-client--socket-path)))
         (secret (or token (anansi-client--token))))
@@ -237,23 +331,38 @@ refused."
     (setq anansi-client--line-buffer ""
           anansi-client--hello-done nil
           anansi-client--hello-error nil
-          anansi-client--pending-id nil
-          anansi-client--pending-reply nil)
-    (setq anansi-client--process
-          (make-network-process :name "anansi-client"
-                                :buffer nil
-                                :family 'local
-                                :service path
-                                :coding 'utf-8-unix
-                                :filter #'anansi-client--filter
-                                :sentinel #'anansi-client--sentinel
-                                :noquery t))
-    (anansi-client--send
-     (list (cons 'hello
-                 (list (cons 'protocol anansi-client-protocol-version)
-                       (cons 'name "anansi-emacs-client")
-                       (cons 'version anansi-client-version)
-                       (cons 'token secret)))))
+          anansi-client--server-name nil
+          anansi-client--server-version nil
+          anansi-client--state nil
+          anansi-client--registry nil
+          anansi-client--ready nil)
+    (anansi-client--reset-pending)
+    (condition-case err
+        (setq anansi-client--process
+              (make-network-process :name "anansi-client"
+                                    :buffer nil
+                                    :family 'local
+                                    :service path
+                                    :coding 'utf-8-unix
+                                    :filter #'anansi-client--filter
+                                    :sentinel #'anansi-client--sentinel
+                                    :noquery t))
+      (error
+       (signal 'anansi-client-error
+               (list (format "the anansi client socket %s could not be opened: %s"
+                             path (error-message-string err))))))
+    (condition-case err
+        (anansi-client--send
+         (list (cons 'hello
+                     (list (cons 'protocol anansi-client-protocol-version)
+                           (cons 'name anansi-client-name)
+                           (cons 'version anansi-client-version)
+                           (cons 'token secret)))))
+      (error
+       (anansi-client-disconnect)
+       (signal 'anansi-client-error
+               (list (format "the handshake could not be sent to %s: %s"
+                             path (error-message-string err))))))
     (unless (anansi-client--wait (lambda () anansi-client--hello-done))
       (anansi-client-disconnect)
       (signal 'anansi-client-error '("the anansi core did not answer the handshake in time")))
@@ -261,6 +370,8 @@ refused."
       (let ((sentence anansi-client--hello-error))
         (anansi-client-disconnect)
         (signal 'anansi-client-error (list sentence))))
+    (setq anansi-client--ready t)
+    (run-hooks 'anansi-client-connected-functions)
     t))
 
 (defun anansi-client-ensure-connection ()
@@ -276,6 +387,14 @@ refused."
   (anansi-client-connect)
   (when (called-interactively-p 'interactive) (message "anansi: reconnected")))
 
+(defun anansi-client-server-name ()
+  "Return the name the core gave itself in its `hello-ack', or nil."
+  anansi-client--server-name)
+
+(defun anansi-client-server-version ()
+  "Return the version the core reported in its `hello-ack', or nil."
+  anansi-client--server-version)
+
 ;;; Requests
 
 (defun anansi-client-request (method &optional params)
@@ -283,19 +402,28 @@ refused."
 Signals `anansi-client-command-error' with the core's kind and sentence when the
 core refuses, and `anansi-client-error' on a timeout or a closed connection."
   (anansi-client-ensure-connection)
-  (let ((id (setq anansi-client--next-id (1+ anansi-client--next-id))))
-    (setq anansi-client--pending-id id
-          anansi-client--pending-reply nil)
-    (anansi-client--send
-     (list (cons 'id id)
-           (cons 'method method)
-           (cons 'params params)))
-    (unless (anansi-client--wait (lambda () anansi-client--pending-reply))
-      (setq anansi-client--pending-id nil)
-      (signal 'anansi-client-error (list (format "the anansi core did not answer %s in time" method))))
-    (let ((reply anansi-client--pending-reply))
-      (setq anansi-client--pending-id nil)
-      (if (anansi-client-get 'ok reply)
+  (let* ((id (setq anansi-client--next-id (1+ anansi-client--next-id)))
+         (message (list (cons 'id id)
+                        (cons 'method method)
+                        (cons 'params params))))
+    (puthash id 'waiting anansi-client--pending)
+    (condition-case err
+        (anansi-client--send message)
+      (anansi-client-closed
+       (remhash id anansi-client--pending)
+       (signal 'anansi-client-closed (cdr err)))
+      (error
+       (remhash id anansi-client--pending)
+       (signal 'anansi-client-error (list (error-message-string err)))))
+    (unless (anansi-client--wait
+             (lambda ()
+               (not (eq (gethash id anansi-client--pending 'waiting) 'waiting))))
+      (remhash id anansi-client--pending)
+      (signal 'anansi-client-error
+              (list (format "the anansi core did not answer %s in time" method))))
+    (let ((reply (gethash id anansi-client--pending)))
+      (remhash id anansi-client--pending)
+      (if (anansi-client-true-p (anansi-client-get 'ok reply))
           (anansi-client-get 'value reply)
         (let* ((error (anansi-client-get 'error reply))
                (kind (anansi-client-get 'kind error))
@@ -340,29 +468,62 @@ or empty list searches all three."
 
 ;;; Reading the projections
 
+(defun anansi-client-state-workspace (state)
+  "Return STATE's workspace object, or nil."
+  (anansi-client-get 'workspace state))
+
+(defun anansi-client-state-frame (state)
+  "Return STATE's frame object, or nil."
+  (anansi-client-get 'frame state))
+
+(defun anansi-client-state-windows (state)
+  "Return STATE's frame windows, or nil."
+  (anansi-client-get 'windows (anansi-client-state-frame state)))
+
 (defun anansi-client-state-tabs (state)
   "Return STATE's workspace tabs, or nil."
-  (anansi-client-get 'tabs (anansi-client-get 'workspace state)))
+  (anansi-client-get 'tabs (anansi-client-state-workspace state)))
 
 (defun anansi-client-state-active-tab (state)
   "Return STATE's active tab id, or nil."
-  (anansi-client-get 'active (anansi-client-get 'workspace state)))
+  (anansi-client-get 'active (anansi-client-state-workspace state)))
+
+(defun anansi-client-state-tab (state id)
+  "Return the tab object of STATE whose id is ID, or nil."
+  (seq-find (lambda (tab)
+              (equal (anansi-client-get 'id tab) id))
+            (anansi-client-state-tabs state)))
+
+(defun anansi-client-state-active-tab-object (state)
+  "Return the tab object STATE marks active, or nil."
+  (let ((active (anansi-client-state-active-tab state)))
+    (and active (anansi-client-state-tab state active))))
 
 (defun anansi-client-state-buffers (state)
   "Return STATE's buffers, or nil."
   (anansi-client-get 'buffers state))
 
+(defun anansi-client-state-buffer (state id)
+  "Return the buffer object of STATE whose id is ID, or nil."
+  (seq-find (lambda (buffer)
+              (equal (anansi-client-get 'id buffer) id))
+            (anansi-client-state-buffers state)))
+
 (defun anansi-client-state-focused-buffer (state)
   "Return STATE's focused buffer id, or nil."
-  (anansi-client-get 'focus (anansi-client-get 'frame state)))
+  (anansi-client-get 'focus (anansi-client-state-frame state)))
 
 (defun anansi-client-state-focused-buffer-object (state)
   "Return the buffer object for STATE's focused buffer, or nil."
   (let ((focus (anansi-client-state-focused-buffer state)))
     (and focus
-         (seq-find (lambda (buffer)
-                     (equal (anansi-client-get 'id buffer) focus))
-                   (anansi-client-state-buffers state)))))
+         (anansi-client-state-buffer state focus))))
+
+(defun anansi-client-state-focused-window (state)
+  "Return the window object STATE marks focused, or nil."
+  (seq-find (lambda (window)
+              (anansi-client-true-p (anansi-client-get 'focus window)))
+            (anansi-client-state-windows state)))
 
 (defun anansi-client-state-mode-line-spans (state)
   "Return STATE's mode-line spans, a list of alists."
@@ -382,9 +543,25 @@ or empty list searches all three."
   "Return STATE's prompt projection, or nil."
   (anansi-client-get 'prompt state))
 
+(defun anansi-client-state-prompt-open-p (state)
+  "Return non-nil when STATE's prompt is open."
+  (let ((prompt (anansi-client-state-prompt state)))
+    (and prompt (anansi-client-true-p (anansi-client-get 'open prompt)))))
+
+(defun anansi-client-state-prompt-rows (state)
+  "Return STATE's open prompt rows, or nil."
+  (let ((prompt (anansi-client-state-prompt state)))
+    (and (anansi-client-true-p (anansi-client-get 'open prompt))
+         (anansi-client-get 'rows prompt))))
+
 (defun anansi-client-registry-commands (registry)
   "Return REGISTRY's command objects, or nil."
   (anansi-client-get 'commands registry))
+
+(defun anansi-client-registry-command-names (registry)
+  "Return REGISTRY's command names, in the order the core published them."
+  (mapcar (lambda (command) (anansi-client-get 'name command))
+          (anansi-client-registry-commands registry)))
 
 (defun anansi-client-registry-command (registry name)
   "Return the command object named NAME in REGISTRY, or nil."
@@ -392,22 +569,32 @@ or empty list searches all three."
               (equal (anansi-client-get 'name command) name))
             (anansi-client-registry-commands registry)))
 
+(defun anansi-client-registry-keymap (registry)
+  "Return REGISTRY's keymap object, or nil."
+  (anansi-client-get 'keymap registry))
+
+(defun anansi-client-registry-mode (registry)
+  "Return the keymap mode name REGISTRY carries, or nil."
+  (anansi-client-get 'mode (anansi-client-registry-keymap registry)))
+
+(defun anansi-client-registry-bindings (registry)
+  "Return REGISTRY's key bindings, a list of alists."
+  (anansi-client-get 'bindings (anansi-client-registry-keymap registry)))
+
 (defun anansi-client-registry-keys (registry command-name)
   "Return the keys REGISTRY's keymap binds to COMMAND-NAME, or nil."
-  (let* ((keymap (anansi-client-get 'keymap registry))
-         (bindings (anansi-client-get 'bindings keymap)))
-    (mapcar (lambda (binding) (anansi-client-get 'key binding))
-            (seq-filter (lambda (binding)
-                          (equal (anansi-client-get 'command binding) command-name))
-                        bindings))))
+  (mapcar (lambda (binding) (anansi-client-get 'key binding))
+          (seq-filter (lambda (binding)
+                        (equal (anansi-client-get 'command binding) command-name))
+                      (anansi-client-registry-bindings registry))))
 
 ;;; Rendering the state
 
 (defun anansi-client-format-tab (tab)
   "Return TAB, a `client.state' tab, as one line of text."
   (let ((depth (or (anansi-client-get 'depth tab) 0))
-        (active (anansi-client-get 'active tab))
-        (pinned (anansi-client-get 'pinned tab))
+        (active (anansi-client-true-p (anansi-client-get 'active tab)))
+        (pinned (anansi-client-true-p (anansi-client-get 'pinned tab)))
         (id (anansi-client-get 'id tab))
         (title (or (anansi-client-get 'title tab) ""))
         (url (or (anansi-client-get 'url tab) ""))
@@ -421,7 +608,7 @@ or empty list searches all three."
 (defun anansi-client-format-buffer (buffer)
   "Return BUFFER, a `client.state' buffer, as one line of text."
   (format "  %s%s %s  %s [%s]"
-          (if (anansi-client-get 'focused buffer) "> " "  ")
+          (if (anansi-client-true-p (anansi-client-get 'focused buffer)) "> " "  ")
           (or (anansi-client-get 'id buffer) "")
           (or (anansi-client-get 'title buffer) "")
           (or (anansi-client-get 'url buffer) "")
@@ -432,11 +619,13 @@ or empty list searches all three."
   (let* ((title (or (anansi-client-get 'title prompt) ""))
          (input (or (anansi-client-get 'input prompt) ""))
          (selected (anansi-client-get 'selected prompt))
-         (total (anansi-client-get 'total prompt))
+         (total (or (anansi-client-get 'total prompt) 0))
          (rows (anansi-client-get 'rows prompt)))
     (concat
      (format "Prompt: %s\n  input: %s (%s/%s)\n"
-             title input (if selected (1+ selected) 0) (or total 0))
+             title input
+             (if (numberp selected) (1+ selected) 0)
+             (if (numberp total) total 0))
      (mapconcat (lambda (row)
                   (format "  %s  %s  %s"
                           (or (anansi-client-get 'title row) "")
@@ -464,7 +653,7 @@ or empty list searches all three."
        "\nBuffers:\n"
        (mapconcat #'anansi-client-format-buffer buffers "\n")
        "\n"
-       (when (and prompt (anansi-client-get 'open prompt))
+       (when (and prompt (anansi-client-true-p (anansi-client-get 'open prompt)))
          (concat (anansi-client-format-prompt prompt) "\n"))))))
 
 (defun anansi-client-cached-state ()

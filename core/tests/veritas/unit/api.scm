@@ -120,14 +120,14 @@ the set, not the walk."
     make-session session? session-buffer session-window session-frame
     session-workspace session-open-new-tab-policy session-split-buffer
     session-command session-dispatch call-interactively open-url open-url-new-buffer
-    open-location switch-buffer switch-buffer-here
+    open-location switch-buffer switch-buffer-here buffer-activate
     history-search history-list history-list-rows
     bookmark-jump execute-extended-command consult consult-open
     consult-search insert-char insert-emoji context-menu
     hint hint-new-tab jump-heading describe-bindings
     reload stop restart back
     forward visit-tree tab-new new-tab tab-close tab-next tab-previous tab-move tab-pin
-    tab-unload tab-reopen tab-switch tab-group tab-group-rename tab-rename
+    tab-unload tab-reopen tab-switch tab-activate tab-group tab-group-rename tab-rename
     tab-toggle-collapse tab-reparent
     zoom scroll-page-down scroll-page-up scroll-to-top scroll-to-end
     switch-engine

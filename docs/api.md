@@ -217,14 +217,15 @@ Return the kinds an interactive spec may name, as a list of symbols.
 
 A kind is both the way an argument is asked for and the way its answer is
 checked, so this list is what a mode author reads before writing
-`#:interactive`.  It holds `url`, `number` and `engine`:
-`open-url` asks for an address, `zoom` asks for a zoom factor and
-`switch-engine` asks for an engine name, and a vocabulary of kinds nobody
-uses is a shape later work would have to undo.
+`#:interactive`.  It holds `url`, `number`, `engine` and
+`id`: `open-url` asks for an address, `zoom` asks for a zoom
+factor, `switch-engine` asks for an engine name and the precise activation
+commands ask for a tab or buffer id, and a vocabulary of kinds nobody uses is a
+shape later work would have to undo.
 
 ```
 (argument-kinds)
-=> (url number engine)
+=> (url number engine id)
 ```
 
 ## `argument-value-valid?`
@@ -244,6 +245,9 @@ where its range is checked.  `engine` is one of the names
 that vocabulary would make the `view.create` that follows an invalid
 message, so it is refused before anything is sent.  Which of the names the
 running host can actually serve is a different question, answered by the host.
+`id` is a non-empty string or a positive whole number, the two shapes a
+tab's or a buffer's id reaches a command as from a typed line or from a
+client's JSON arguments.
 
 ```
 (argument-value-valid? 'url "https://example.org/")
@@ -317,6 +321,16 @@ is an ordinary navigation and becomes a new child of the current visit.  A tree
 with no link opens a prompt with nothing in it rather than refusing: M-x reaches
 this command whether or not anything has been bookmarked yet, and an empty list of
 bookmarks is not an error in the command somebody just typed.
+
+## `buffer-activate`
+
+Make the buffer ID the focused buffer, activating the tab that shows it.
+
+This is the `buffer-activate` command.  It is the precise half of
+`switch-buffer`: a client or a mode that already knows which buffer it
+wants names it by id instead of choosing from a prompt.  ID is a buffer id such
+as `"b1"` or its number (`1`); a buffer in another tab activates that
+tab first, and an id no window shows is refused by name.
 
 ## `buffer-engine`
 
@@ -4273,6 +4287,15 @@ A core with no `#:send` refuses before it creates a view, because it could
 not place or focus the new ones.  A failure after the commit -- destroying an
 old view, say -- is not undone: the switch has happened, so it propagates as
 the transport failure it is and ends the session.
+
+## `tab-activate`
+
+Make the tab ID active, revealing a hidden branch and resuming an unloaded tab.
+
+This is the `tab-activate` command, the precise half of `tab-switch`:
+a client or a mode that already knows which tab it wants names it by id instead
+of choosing from a prompt.  ID is a tab's whole number or its decimal text, and
+an id the workspace does not hold is refused by name.
 
 ## `tab-buffer`
 

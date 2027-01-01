@@ -1257,7 +1257,8 @@
       (let* ((session (quiet-session))
              (commands (command-registry-commands (session-registry session))))
         (assert-equal
-          #:expect '(open-url open switch-buffer history-search history-list
+          #:expect '(open-url open switch-buffer buffer-activate
+                              history-search history-list
                               bookmark-jump
                               execute-extended-command consult consult-open
                               consult-search insert-char insert-emoji
@@ -1281,7 +1282,8 @@
                               certificate-exception-remove
                               password-fill password-save password-list
                               tab-new new-tab tab-close tab-next tab-previous tab-move
-                              tab-reparent tab-switch tab-group tab-group-rename
+                              tab-reparent tab-switch tab-activate tab-group
+                              tab-group-rename
                               tab-rename tab-toggle-collapse
                               tab-pin tab-unload tab-reopen zoom
                               scroll-page-down scroll-page-up
@@ -1302,9 +1304,11 @@
           #:got (map command-name commands)
           #:name "every command is enumerated, which is what M-x will read")
         (assert-equal
-          #:expect '((open-url . 1) (set-blur . 1) (set-chrome-opacity . 1)
+          #:expect '((open-url . 1) (buffer-activate . 1)
+                     (set-blur . 1) (set-chrome-opacity . 1)
                      (set-ui-scale . 1)
-                     (tab-new . 1) (tab-move . 1) (zoom . 1)
+                     (tab-new . 1) (tab-move . 1) (tab-activate . 1)
+                     (zoom . 1)
                      (switch-engine . 1) (open-url-new-buffer . 1))
           #:got (filter-map (lambda (command)
                               (let ((count (length (command-arguments command))))
@@ -1312,7 +1316,7 @@
                                   (cons (command-name command) count))))
                             commands)
           #:name
-          (string-append "only the URL, number and engine commands take an "
+          (string-append "only the URL, number, engine and id commands take an "
                          "argument, and each takes exactly one"))
         (assert-true (every (lambda (command)
                               (and (string? (command-documentation command))
@@ -5051,6 +5055,50 @@
           (assert-equal #:expect (tab-id first-tab)
             #:got (tab-id (workspace-active-tab workspace))
             #:name "and activates the tab that buffer belongs to"))))
+
+    (test "tab-activate and buffer-activate reach a tab or buffer by id"
+      (let* ((conversation (make-conversation))
+             (session (conversation-session conversation))
+             (workspace (session-workspace session)))
+        (session-dispatch session 'open-url (list "https://one.example/"))
+        (session-dispatch session 'tab-new (list "https://two.example/"))
+        (let* ((tabs (workspace-tabs workspace))
+               (first-tab (first tabs))
+               (second-tab (second tabs))
+               (first-id (tab-id first-tab))
+               (second-id (tab-id second-tab))
+               (first-buffer (tab-buffer first-tab))
+               (second-buffer (tab-buffer second-tab)))
+          (assert-equal #:expect second-id
+            #:got (tab-id (workspace-active-tab workspace))
+            #:name "the new tab is active to start")
+          (tab-activate session first-id)
+          (assert-equal #:expect first-id
+            #:got (tab-id (workspace-active-tab workspace))
+            #:name "tab-activate makes the tab named by its number active")
+          (tab-activate session (number->string second-id))
+          (assert-equal #:expect second-id
+            #:got (tab-id (workspace-active-tab workspace))
+            #:name "and the same tab is named by its decimal text")
+          (buffer-activate session (buffer-id first-buffer))
+          (assert-equal #:expect (buffer-id first-buffer)
+            #:got (buffer-id (session-buffer session))
+            #:name "buffer-activate focuses the buffer named by its string id")
+          (assert-equal #:expect first-id
+            #:got (tab-id (workspace-active-tab workspace))
+            #:name "and activates the tab that shows it")
+          (buffer-activate session (string->number
+                                    (substring (buffer-id second-buffer) 1)))
+          (assert-equal #:expect (buffer-id second-buffer)
+            #:got (buffer-id (session-buffer session))
+            #:name "a buffer's id may also be given as its number")
+          (assert-matches #:pattern (make-regexp "no tab with id")
+            #:got (refusal-message (lambda () (tab-activate session 9999)))
+            #:name "an unknown tab id is refused by name")
+          (assert-matches #:pattern (make-regexp "no buffer with id")
+            #:got (refusal-message
+                   (lambda () (buffer-activate session "b9999")))
+            #:name "an unknown buffer id is refused by name"))))
 
     (test "M-3 history-search lists the visit tree and navigates to a chosen visit"
       (let* ((conversation (make-conversation))

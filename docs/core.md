@@ -128,12 +128,14 @@ sketch:
   home; the Rust decoder in `host/crates/anansi-host/src/config_cli.rs` decodes
   the launcher's flags and resolves the platform path, then starts the core --
   it does not restate a setting or a default.
-- **`anansi!` composes.**  Repeated calls overlay, last write wins.
+- **`anansi-config` and `anansi!` compose.**  `anansi-config` groups clauses
+  `(name value)` in one form, `anansi!` sets pairs or a single alist, and both
+  overlay in order, last write wins (ADR-110).
 
   `(anansi-include "fragment.scm")` resolves relative to the including file and
   refuses cycles; `#:allow-other-keys` keeps a newer file loadable.
 
-  The file is evaluated in a fresh module with those two forms and ordinary
+  The file is evaluated in a fresh module with those three forms and ordinary
   Scheme, but no browser or session bindings, so a configuration mistake cannot
   run browser code.
 
@@ -506,8 +508,11 @@ replaces an unwritten older one, so the loop never waits on a socket.
 
 The socket's threads only read and write; the event loop owns the session and
 answers every request, and its maintenance interval drops to one millisecond
-while a client is attached.  The Emacs caller lives in `editors/emacs/` and
-`maak emacs` proves the wire against an in-Emacs protocol double.
+while a client is attached.  The registry also carries `tab-activate` and
+`buffer-activate`, the precise by-id halves of `tab-switch` and `switch-buffer`
+that a client with a snapshot in hand can call (ADR-111).  The Emacs caller lives
+in `editors/emacs/` and `maak emacs` proves the wire against an in-Emacs protocol
+double.
 
 ## The hackability contract
 

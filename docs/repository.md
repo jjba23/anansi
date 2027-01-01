@@ -198,7 +198,8 @@ any shell with the same tools.  The tasks, one line each:
   double, so the client needs no core.
 - `maak release` runs the ritual (M8-05): `release-check` compares the version
   copies (Cargo.toml, the core, guix.scm, default.nix, the Debian changelog,
-  the Void template, the notes, the tag), `release-dry-run` writes the tarball,
+  the Void template, the Flatpak metadata, the Emacs client, the notes, the
+  tag), `release-dry-run` writes the tarball,
   the CycloneDX SBOM, the notes and their manifest twice and requires identical
   bytes, `release` creates the tag and the notes, and `release-publish` pushes
   and creates the GitHub release.

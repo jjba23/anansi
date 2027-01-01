@@ -102,8 +102,8 @@ Neither distribution package compiles Chromium in: the pinned CEF runtime is
 `cef.scm`/`cef.nix` (ADR-088), not something a distribution package downloads.
 The CI packaging job runs both tasks with the Guix and Nix tasks; each is a
 named skip when its tool is absent.  `maak release-check` reads the Debian
-changelog's upstream version and the Void template's `version=` line beside the
-other version copies.
+changelog's upstream version, the Void template's `version=` line and the Emacs
+client's version beside the other version copies.
 
 No RPM spec or Arch Linux `PKGBUILD` exists in the tree, and neither is
 promised: Debian, Void and the Flatpak below are the supported distribution
@@ -147,7 +147,7 @@ another machine:
 
 ```shell
 maak flatpak-package                                   # build, smoke, write the bundle
-flatpak install --user reports/packaging/flatpak/anansi-1.1.41.flatpak
+flatpak install --user reports/packaging/flatpak/anansi-1.1.42.flatpak
 flatpak run org.jointhefreeworld.anansi
 ```
 
@@ -2388,20 +2388,34 @@ modes directory to the file's own directory; a run with no `config.scm` still
 loads `<config dir>/modes/*.scm`, so user modes work without a configuration
 file.
 
-The file is plain Scheme: it gets `anansi!` and `anansi-include` on top of the
-language, but no browser or session bindings, so it is configuration, not
-browser code.
+The file is plain Scheme: it gets `anansi-config`, `anansi!` and
+`anansi-include` on top of the language, but no browser or session bindings, so
+it is configuration, not browser code.
 
 ```scheme
-(anansi! 'key-scheme 'cua)
-(anansi! 'tab-unload-idle 900)
-(anansi! 'open-new-tab-policy "sibling")   ; a string names the same choice
+(anansi-config
+  (key-scheme 'cua)
+  (tab-unload-idle 900)
+  (open-new-tab-policy "sibling")   ; a string names the same choice
+  (modes '(dark zoom)))
 
-(anansi-include "local/keys.scm")          ; relative to this file
+(anansi-include "local/keys.scm")   ; relative to this file
 ```
 
-Each pair is a setting name and a value.  A name may also be a keyword
-(`#:key-scheme`).  Repeated calls overlay, and the last write wins.
+`anansi-config` takes one clause `(name value)` per setting and applies the
+clauses in order, so the last write wins.  The older pair-at-a-time spelling
+still works and may be mixed in: `(anansi! 'key-scheme 'cua)`; it also accepts a
+single alist, where an entry may be `(name . value)` or a clause and a list row
+may write its items directly:
+
+```scheme
+(anansi! '((key-scheme . cua)
+           (tab-unload-idle . 900)
+           (modes dark zoom)))
+```
+
+A name may also be a keyword (`#:key-scheme`) in `anansi!`.  Repeated forms
+overlay, and the last write wins.
 
 A closed-set value may be a symbol or a string, so `'dark` and `"dark"` name the
 same choice.  `#:allow-other-keys` is accepted and ignored, and an unknown name
@@ -3145,7 +3159,7 @@ is opt-in.
 The core can serve an editor client on a socket of its own, off by default:
 
 ```scheme
-(anansi! 'client 'on)      ; or ANANSI_CLIENT=on for a run with no file
+(anansi-config (client 'on))   ; or ANANSI_CLIENT=on for a run with no file
 ```
 
 It binds `client.sock` beside the IPC socket in the runtime directory, mode
@@ -3170,7 +3184,9 @@ into the core (ADR-049, ADR-083):
   A command that needs arguments is refused with kind `needs-arguments` unless
   the client passes them; an unknown name is `unknown-command`, a
   non-interactive command is `command-error`, and a method the core does not
-  know is `unknown-method`;
+  know is `unknown-method`.  Two commands exist for the client's precise
+  switching: `tab-activate` takes a tab id and `buffer-activate` takes a buffer
+  id, both reachable from `M-x` and over the wire (ADR-111);
 - `client.search` ranks the visit tree, the bookmarks and the buffers with the
   prompt's orderless matcher and answers rows carrying their id, source, title,
   detail, annotation and URL.
@@ -3185,18 +3201,69 @@ Answers to requests are reliable and are not coalesced.  The socket's threads
 only read and write; every request is answered by the event loop that owns the
 session.
 
+### The Emacs client
+
 The Emacs client lives in `editors/emacs/`: `anansi-client.el` is the transport
 (discovery of the socket and token, the handshake, requests, the two projections
-and the session state's text) and `anansi.el` adds the commands --
-`anansi-session` mirrors the state in a buffer, `anansi-open` opens a URL,
-`anansi-run-command` offers `completing-read` over the live registry and prompts
-for its arguments, `anansi-next-tab` and `anansi-previous-tab` switch tabs,
-`anansi-tabs-outline` makes the tab tree an Org outline, `anansi-insert-org-link`
-inserts a link to the focused page, and `anansi-search` (with
-`anansi-search-history` and `anansi-search-bookmarks`) searches through
-`client.search`.  Load the two files and use `M-x anansi-session`; `maak emacs`
-byte-compiles them and runs their ERT suite against an in-Emacs protocol double,
-so it needs no core.
+and the session state's text) and `anansi.el` adds the commands.  Add the
+directory to `load-path` and require the package:
+
+```elisp
+(add-to-list 'load-path "/path/to/anansi/editors/emacs")
+(require 'anansi)
+(setq browse-url-browser-function #'anansi-browse-url)
+```
+
+`M-x anansi-session` connects if necessary, fetches `client.state`, and opens
+`*anansi-session*`.  The session buffer mirrors the browser's mode line and echo
+in its header line and lists the tabs, buffers and any open prompt; its rows are
+propertized and actionable.  `RET` or a mouse click on a tab row runs
+`tab-activate` with that tab's id, and on a buffer row runs `buffer-activate`.
+The buffer's keys are:
+
+- `n` / `p` run `anansi-next-tab` / `anansi-previous-tab`: switch to the next or
+  previous tab.
+- `t` runs `anansi-switch-tab`: complete over the tab tree and activate the
+  chosen tab by id.
+- `b` runs `anansi-switch-buffer`: complete over the session's buffers and focus
+  the chosen one by id.
+- `o` runs `anansi-open`: open a URL in the focused buffer.
+- `m` runs `anansi-run-command`: complete over the live registry, annotated with
+  keys and summaries, and prompt for its arguments.
+- `d` runs `anansi-describe-command`: show one command's arguments, keys,
+  docstring and interactive kinds in `*anansi-command*`.
+- `s` runs `anansi-search`: search history, bookmarks and buffers through
+  `client.search` and open the chosen row.
+- `l` runs `anansi-insert-org-link`: insert an Org link to the focused page.
+- `g` runs `anansi-session-refresh`: fetch the state again and redraw the
+  buffer.
+- `RET` runs `anansi-session-activate-at-point`: activate the tab or focus the
+  buffer on this row.
+- `q` runs `quit-window`: bury the session buffer.
+
+`anansi-run-command` sends an argument of kind `number` as a JSON number, so
+`tab-move` and `zoom` accept what the prompt read; a command that asks for an
+`id` is given the id as text.  The client also has:
+
+- `anansi-browse-url` (and `anansi-browse-url-new-window`), a `browse-url`
+  backend that runs `open-url` or `tab-new` in the live session, so Emacs's own
+  link and web-search commands can send URLs to anansi;
+- `anansi-tabs-outline`, which writes the tab tree as an Org outline into
+  `*anansi-tabs*`;
+- `anansi-org-store-link`, registered with `org-store-link` so an Org capture
+  can store the focused page's title and URL;
+- `anansi-search-history` and `anansi-search-bookmarks`, which search one source;
+- `anansi-disconnect` and `anansi-reconnect`, for the connection itself.
+
+The transport treats JSON false as false (`:json-false` is non-nil in Elisp),
+tracks each pending request by id so a hook that asks its own question while a
+reply is being read cannot lose the outer answer, turns a missing socket, a
+refused handshake or a wrong protocol into a sentence rather than a raw process
+error, and reports a command refusal with the core's kind and sentence.
+Interactive errors become a message; programmatic callers still get the named
+condition.  Load the two files and use `M-x anansi-session`; `maak emacs`
+byte-compiles them with warnings as errors and runs their ERT suite against an
+in-Emacs protocol double, so it needs no core, browser or display.
 
 Two non-goals, carried from ADR-049: the editor never renders the page (no
 pixels, no page text and no second owner of the keyboard), and it reads the

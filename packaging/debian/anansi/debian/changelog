@@ -1,3 +1,17 @@
+anansi (1.1.42-1) unstable; urgency=medium
+
+  * Configuration reads as clauses: the `anansi-config` form groups one
+    `(setting value)` clause per row, `anansi!` also accepts a single alist,
+    and the generated starter configuration uses the grouped form (ADR-110).
+  * Emacs client second slice: `tab-activate` and `buffer-activate` (with the
+    `id` interactive argument kind) give the client precise by-id switching,
+    the transport treats JSON false honestly and tracks concurrent requests,
+    and the session buffer mirrors the mode line, activates rows on RET/click,
+    annotates completion, describes commands and plugs into `browse-url`
+    (ADR-111).
+
+ -- Josep Bigorra <jjbigorra@gmail.com>  Fri, 01 Jan 2027 14:00:00 +0100
+
 anansi (1.1.41-1) unstable; urgency=medium
 
   * Documentation release.  The comparison chapter is rewritten against Nyxt 5

@@ -91,6 +91,7 @@
             config-file-stamp
             load-config-file
             anansi!
+            anansi-config
             anansi-include))
 
 (define-record-type <finding>
@@ -540,29 +541,97 @@ settings, not the file that was read."
             (add-finding! 'unknown-key
                           (format #f "unknown setting ~a" name))))])))
 
+(define (alist-entry? entry)
+  "Whether ENTRY is one setting clause, with a symbol or keyword name."
+  (and (pair? entry)
+    (or (symbol? (car entry)) (keyword? (car entry)))))
+
+(define (alist-form? arguments)
+  "Whether ARGUMENTS is the one-alist spelling of anansi!."
+  (and (pair? arguments)
+    (null? (cdr arguments))
+    (let ((rows (car arguments)))
+      (and (list? rows) (every alist-entry? rows)))))
+
+(define (alist-entry-value entry)
+  "Return the value ENTRY names, or a missing-value marker.
+
+The entry may be dotted or a clause: @code{(key-scheme . cua)} and
+@code{(key-scheme cua)} name the same value, and a list-valued setting may
+write its entries either as @code{(modes dark zoom)} or as
+@code{(modes (dark zoom))}.  A row with no value at all is refused where the
+caller records it."
+  (let* ((key (car entry))
+         (name (setting-key key))
+         (spec (and name (key-spec-ref name)))
+         (tail (cdr entry)))
+    (cond
+      [(null? tail)
+       (if (and spec (eq? (key-spec-type spec) 'string-list))
+         '()
+         '%missing)]
+      [(not (pair? tail)) tail]
+      [(and spec (eq? (key-spec-type spec) 'string-list))
+       (if (and (null? (cdr tail)) (list? (car tail)))
+         (car tail)
+         tail)]
+      [(null? (cdr tail)) (car tail)]
+      [else tail])))
+
+(define (record-alist-entry! entry)
+  "Validate and record one clause ENTRY from anansi!'s alist spelling."
+  (let ((value (alist-entry-value entry)))
+    (if (eq? value '%missing)
+      (add-finding! 'invalid-form
+                    (format #f "setting ~s has no value" (car entry)))
+      (record-pair! (car entry) value))))
+
 (define (anansi! . arguments)
   "Set one or more configuration rows, last write wins.
 
 Each pair is a setting name and a value: @code{(anansi! 'key-scheme 'vi
 'tab-unload-idle 900)}.  A name may also be written as a keyword,
-@code{#:key-scheme}.  @code{#:allow-other-keys} is accepted and ignored so a
-file written for a newer build still reads in an older one; unknown names
-remain findings rather than errors.  Repeated calls overlay the earlier ones."
-  (let loop ((rest arguments))
-    (cond
-      [(null? rest) #t]
-      [(let ((name (setting-key (car rest))))
-         (eq? name 'allow-other-keys))
-       (loop (if (and (pair? (cdr rest)) (boolean? (cadr rest)))
-               (cddr rest)
-               (cdr rest)))]
-      [(null? (cdr rest))
-       (add-finding! 'invalid-form
-                     (format #f "setting ~s has no value" (car rest)))
-       #t]
-      [else
-        (record-pair! (car rest) (cadr rest))
-        (loop (cddr rest))])))
+@code{#:key-scheme}.  A single alist may be passed instead:
+@code{(anansi! '((key-scheme . vi) (tab-unload-idle . 900)))}.  An entry may be
+a dotted pair or a clause, and a list-valued setting may write its items as
+@code{(modes dark zoom)} or @code{(modes (dark zoom))}.
+
+@code{#:allow-other-keys} is accepted and ignored so a file written for a
+newer build still reads in an older one; unknown names remain findings rather
+than errors.  Repeated calls overlay the earlier ones.  @code{anansi-config}
+is the clause-grouped shorthand for the same rows."
+  (cond
+    [(alist-form? arguments)
+     (for-each record-alist-entry! (car arguments))
+     #t]
+    [else
+      (let loop ((rest arguments))
+        (cond
+          [(null? rest) #t]
+          [(let ((name (setting-key (car rest))))
+             (eq? name 'allow-other-keys))
+           (loop (if (and (pair? (cdr rest)) (boolean? (cadr rest)))
+                   (cddr rest)
+                   (cdr rest)))]
+          [(null? (cdr rest))
+           (add-finding! 'invalid-form
+                         (format #f "setting ~s has no value" (car rest)))
+           #t]
+          [else
+            (record-pair! (car rest) (cadr rest))
+            (loop (cddr rest))]))]))
+
+;; Set configuration rows, one clause at a time.  Each clause is
+;; `(name value)`, such as `(key-scheme 'cua)`.  The clauses are applied in
+;; order, the same way repeated `anansi!' calls are, so the last write wins.
+;; For a list-valued row write the list as one value: `(modes '(dark zoom))`.
+(define-syntax anansi-config
+  (syntax-rules ::: ()
+    ((_) (anansi!))
+    ((_ (name value :::) rest :::)
+     (begin
+       (anansi! 'name value :::)
+       (anansi-config rest :::)))))
 
 ;; ====== Where an include may go ======
 
@@ -678,11 +747,16 @@ that does not exist yet, and it is made before the file system is touched."
 ;; string libraries, `(ice-9 format)' for `format'), so the configuration language
 ;; offers exactly what this list says and nothing a future Guile release exports.
 (define %language-names
-  '(;; syntax -- `define-syntax' and `syntax-rules' are here because the loader
-     ;; installs its own `@' and `@@' as syntax in this module (install-reflectors!),
-     ;; and a config defining a macro of its own grants itself nothing
-     define define-syntax syntax-rules lambda let let* letrec if cond case when unless
-     and or begin do quote quasiquote unquote unquote-splicing set! values receive
+     '(;; syntax -- `define-syntax' and `syntax-rules' are here because the loader
+       ;; installs its own `@' and `@@' as syntax in this module (install-reflectors!),
+       ;; and a config defining a macro of its own grants itself nothing.  The
+       ;; auxiliary syntax (`...', `_', `else' and `=>') travels with it: a
+       ;; `syntax-rules' form whose module cannot see `...' treats every ellipsis as
+       ;; a pattern variable and refuses the macro, and the clause form this
+       ;; language offers is a macro.
+       define define-syntax syntax-rules ... _ else => lambda let let* letrec if cond
+       case when unless and or begin do quote quasiquote unquote unquote-splicing set!
+       values receive
      ;; equivalence, types, pairs
      not eq? eqv? equal? boolean? null? pair? list? string? number? vector? symbol?
      char? procedure?
@@ -734,8 +808,28 @@ that does not exist yet, and it is made before the file system is touched."
    %language-names)
   module)
 
+(define (install-config-syntax! module)
+  "Bind the `anansi-config' clause form in MODULE.
+
+A syntax binding cannot travel through `module-define!' from the loader's own
+module, so the form is installed the same way `@' and `@@' are: by evaluating
+the definition in the module the configuration file reads."
+  ;; The custom ellipsis is what lets the rule be installed in a module whose
+  ;; language is the allow-list: the copied `syntax-rules` compares a bare
+  ;; `...` with `(guile)`'s binding, and an allow-list module has a copy rather
+  ;; than an import, so a bare ellipsis would be read as a pattern variable.
+  (eval '(define-syntax anansi-config
+           (syntax-rules ::: ()
+             ((_) (anansi!))
+             ((_ (name value :::) rest :::)
+              (begin
+                (anansi! 'name value :::)
+                (anansi-config rest :::)))))
+        module)
+  module)
+
 (define (config-user-module)
-  "A fresh module with the two configuration forms, the language and refusals.
+  "A fresh module with the three configuration forms, the language and refusals.
 
 The language is the allow-list `%language-names' imports, not the whole of
 `(guile)' (M7-06's R-1): the syntax and the pure procedures a settings file needs,
@@ -748,6 +842,7 @@ definitions and its rebindings out of the next file's."
     (module-define! module 'anansi! anansi!)
     (module-define! module 'anansi-include anansi-include)
     (module-define! module '%anansi-module-ref config-module-ref)
+    (install-config-syntax! module)
     (install-refusals! module)
     (install-reflectors! module)
     module))
@@ -1076,16 +1171,18 @@ refuses is the worst one to hand a person."
   (string-append
    ";; anansi's default configuration.\n"
    ";;\n"
-   ";; Read with plain Scheme.  A name may be a symbol or a keyword; a\n"
-   ";; closed-set value may be a symbol or a string.  Repeated calls overlay,\n"
-   ";; and (anansi-include \"fragment.scm\") reads another file beside this\n"
-   ";; one.  Unknown settings are reported, never fatal.\n\n"
+   ";; Read with plain Scheme.  `anansi-config` groups the rows by name; a\n"
+   ";; closed-set value may be a symbol or a string.  `anansi!` sets the same\n"
+   ";; rows a pair at a time or from an alist, and repeated rows overlay, last\n"
+   ";; write wins.  `(anansi-include \"local/keys.scm\")` reads another file\n"
+   ";; beside this one.  Unknown settings are reported, never fatal.\n\n"
+   "(anansi-config\n"
    (string-join
     (map (lambda (spec)
-           (format #f ";; ~a\n(anansi! '~a ~a)"
+           (format #f "  ;; ~a\n  (~a ~a)"
                    (key-spec-documentation spec)
                    (key-spec-name spec)
                    (default-value-text spec)))
          key-specs)
     "\n\n")
-   "\n"))
+   ")\n"))

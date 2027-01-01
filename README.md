@@ -38,10 +38,11 @@
 ## Status
 
 **1.x on Linux.** anansi is past 1.0: the browser and the public Scheme API are
-semver from 1.0, the last tag is `v1.1.41`, and Linux is the tier that ships.
+semver from 1.0, the last tag is `v1.1.42`, and Linux is the tier that ships.
 
 The version does not promise that nothing changes.  macOS and Windows have no
-port yet, Servo is an experiment, and the Emacs Lisp client is a first slice; the
+port yet, Servo is an experiment, and the Emacs Lisp client is a remote control
+whose second slice reaches tabs and buffers by id; the
 [release notes](docs/release-notes.md) say what each tag added and the
 [roadmap](docs/roadmap.md) says what is next.
 
@@ -79,12 +80,14 @@ up, and a Rust host that owns the platform.
   token-checked, its own protocol version) projects the session and runs
   commands by name.
 
-  [`editors/emacs/`](editors/emacs) is the client: a session buffer,
-  `completing-read` over the live registry and `client.search`, URL opening, tab
-  switching, an [Org](https://orgmode.org/) tab outline and Org links.
+  [`editors/emacs/`](editors/emacs) is the client: a session buffer whose header
+  line mirrors the browser's mode line and echo and whose tab and buffer rows
+  activate on `RET` or click, `completing-read` over the live registry and
+  `client.search`, switching tabs and buffers by id, a command describer, a
+  `browse-url` backend, an [Org](https://orgmode.org/) tab outline and Org links.
 
-  `maak emacs` byte-compiles it and runs its ERT suite against a protocol
-  double, with no core needed.
+  `maak emacs` byte-compiles it with warnings as errors and runs its ERT suite
+  against a protocol double, with no core needed.
 - **Compose and scale**: the window's input method is two-pass (the core's
   compiled keymap first, then GTK's context), and WebKit draws the pre-edit and
   inserts the commit through its own input method context.
@@ -129,8 +132,9 @@ up, and a Rust host that owns the platform.
   a compile-checked stub.
 
   The Emacs Lisp client has its first slice since `v1.1.9` (ADR-049, ADR-083)
-  and the rest of M13 (a non-Emacs client double, precise tab and buffer
-  activation by id, argument collection) is open.
+  and precise tab and buffer activation by id since `v1.1.42` (ADR-111); the
+  rest of M13 (a non-Emacs client double, core-side argument collection and a
+  client-wire fuzz corpus) is open.
 - **Chromium**: no document-start preloads; DevTools opens CEF's own window since
   `v1.1.11`, and the page's accessibility tree comes from CEF's accessibility
   handler since `v1.1.8`.
@@ -200,7 +204,7 @@ real-browser checks for deny, grant and a stored decision; its page
 accessibility tree is CEF's own windowless AX tree since `v1.1.8` (ADR-081),
 read over the AT-SPI bus by a screen-reader smoke test.
 
-macOS and Windows are planned ports (ADR-096), the Emacs client has its first slice, and Servo stays experimental for now.
+macOS and Windows are planned ports (ADR-096), the Emacs client has its second slice, and Servo stays experimental for now.
 
 ## Documentation
 
@@ -303,8 +307,8 @@ does the same build, asks the built app its version, the host's version,
 a single-file bundle you can copy to another machine:
 
 ```shell
-maak flatpak-package    # → reports/packaging/flatpak/anansi-1.1.41.flatpak
-flatpak install --user reports/packaging/flatpak/anansi-1.1.40.flatpak
+maak flatpak-package    # → reports/packaging/flatpak/anansi-1.1.42.flatpak
+flatpak install --user reports/packaging/flatpak/anansi-1.1.42.flatpak
 ```
 
 Inside the sandbox your configuration is

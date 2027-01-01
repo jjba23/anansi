@@ -189,6 +189,23 @@ across buffers; the manual, extensions chapter, core chapter, repository map
 and ADR index describe the path.  The tree's version stays `v1.1.35` until a
 release cuts it.
 
+## Settled in v1.1.42: the configuration reads as clauses, and the Emacs client reaches tabs by id
+
+The configuration gains `anansi-config`, a grouped clause form that expands to
+the same `anansi!` calls, and `anansi!` also accepts a single alist of dotted or
+clause entries; the starter file and the examples use the grouped form
+(ADR-110).  The configuration language's allow-list gains the auxiliary syntax
+a macro needs, and `anansi-config` uses a custom ellipsis so it installs without
+widening the sandbox.
+
+The Emacs client gains its second slice (ADR-111): the core adds `tab-activate`
+and `buffer-activate` with the `id` interactive argument kind, the transport
+fixes JSON booleans, tracks concurrent requests and reports refused handshakes
+and sockets as sentences, and the session buffer mirrors the mode line in its
+header line, activates tab and buffer rows on `RET` or click, annotates
+completion, describes commands and plugs into `browse-url`.  The release script
+checks the Emacs client's version beside its other copies.
+
 ## Settled in v1.1.41: the comparison against Nyxt 5, and 1.x said out loud
 
 A documentation release.  `docs/comparison.md` is rewritten against Nyxt 5 rather
@@ -752,15 +769,17 @@ token published mode 0600), with `client.hello`, `client.state`,
 projections (`client.state` and `client.registry`, one pending slot each,
 replaced never queued).
 
-The Emacs client in `editors/emacs/` mirrors the session state, runs the live
-registry through `completing-read`, opens URLs, switches tabs, writes an Org
-outline of the tab tree and an Org link to the focused page, and searches
-history and bookmarks through `client.search`; `maak emacs` byte-compiles it and
-runs its ERT suite against an in-process protocol double.
+The Emacs client in `editors/emacs/` mirrors the session state in a buffer whose
+header line carries the mode line and echo, runs the live registry through
+`completing-read`, opens URLs, switches tabs and buffers by id (through the core's
+`tab-activate` and `buffer-activate` added in `v1.1.42`, ADR-111), describes a
+command's documentation, plugs into `browse-url`, writes an Org outline of the
+tab tree and an Org link to the focused page, and searches history and bookmarks
+through `client.search`; `maak emacs` byte-compiles it with warnings as errors
+and runs its ERT suite against an in-process protocol double.
 
 What is still M13's is the rest of its task list: a non-Emacs client double,
-precise tab/buffer activation by id, argument collection, and the client-wire
-fuzz corpus.
+core-side interactive argument collection, and the client-wire fuzz corpus.
 
 ## Then the post-1.0 line
 
@@ -772,6 +791,7 @@ control rather than a renderer; its first slice is `v1.1.9`'s).
 
 | Tag | What it is | Installable |
 | --- | --- | --- |
+| `1.1.42` | configuration and the Emacs client's second slice: `anansi-config` groups `(name value)` clauses and `anansi!` accepts an alist, the starter file uses the grouped form and the language's allow-list carries the auxiliary syntax a macro needs (ADR-110); the core adds `tab-activate` and `buffer-activate` with the `id` interactive argument kind, the Emacs transport treats JSON false honestly, tracks concurrent requests by id and reports socket, handshake and protocol failures as sentences, and the session buffer mirrors the mode line in its header line, activates tab and buffer rows on `RET` or click, annotates completion, describes commands, switches tabs and buffers by id and plugs into `browse-url` (ADR-111); docs/api.md regenerated, 22 ERT tests and `scripts/release.scm` checks the Emacs client version | yes |
 | `1.1.41` | docs: the comparison chapter rewritten against Nyxt 5 -- CEF as Nyxt 5's default renderer, its unpacked Chromium extensions, the panels, terminal, annotations, nosave buffers, MCP server and themes it added, the five modes 5.0.0 removed and that anansi still has, auto-rules as a Nyxt 3 feature Nyxt 4 and 5 dropped (ADR-109's context), BSD-3-Clause and a plainer chapter with each claim attributed -- and anansi's 1.x status said plainly in the README, the design chapter and the roadmap (the 1.x line starts at `v1.1.0`; no `v1.0.0` tag was cut) | yes |
 | `1.1.40` | auto-rules, the modes a site turns on (ADR-109): an `auto-rules` row of `"PATTERN mode ..."` lines -- a host, which covers its subdomains, or an absolute URL prefix -- read at start-up and on a reload and applied again whenever a page commits, with the modes a rule enabled recorded on the buffer so a page that stops matching turns them off and a mode toggled by hand is never taken away; `auto-rule-add`, `auto-rule-delete` and `list-auto-rules` as the commands, `*Auto-rules*` as the report, `(anansi auto-rule)` as the internal module and six names in `(anansi api)`, with `docs/api.md` regenerated and `(veritas unit auto-rule)` as the proof | yes |
 | `1.1.39` | building without maak: the README and the manual lead with the routes that need no task runner -- `flatpak-builder` (or Flathub's `org.flatpak.Builder` app, with `--disable-rofiles-fuse` and from the clone's directory) over `packaging/flatpak`'s manifest, and `cargo build --release --locked --features anansi-host/webkit-runtime` plus `guile scripts/install.scm` for a checkout -- with `maak flatpak-package`/`maak install` documented as the conveniences that also smoke and bundle; the manual names Guile 3's development files on `pkg-config`'s path as the build-time prerequisite `host/crates/guile-safe` implies (ADR-108's update) | yes |
