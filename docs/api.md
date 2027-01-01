@@ -161,6 +161,41 @@ redefines a face after this runs still wins.  Every argument is checked by name,
 so a bad blur radius, opacity or scale is a sentence rather than a stylesheet
 GTK drops half of.
 
+## `apply-auto-rules!`
+
+Enable the modes `session`'s auto-rules ask for on `buffer`'s page.
+
+This is the whole of what a rule does, and it is called when a page commits, when
+a reload changes the rules and by the two commands that edit them.  The rules
+that match the buffer's URL name the modes the page should have: the ones the
+buffer does not have yet are enabled (the rule is the person's instruction, so
+their capabilities are granted rather than asked about), and the modes a rule
+turned on for a page that no longer matches are disabled.  A mode the person
+enabled by hand stays on, because only the names in the buffer's
+`auto-rule-modes` variable are ever turned off.
+
+A rule whose mode name this session does not have enables nothing, and a mode
+callback that fails is a row rather than a refusal; answers those rows, oldest
+first, and writes no echo of its own.
+
+```
+(apply-auto-rules! session session-buffer)
+```
+
+## `apply-configured-auto-rules!`
+
+Read the configuration's `auto-rules' row and re-apply it to every buffer.
+
+Answers the finding rows: a row that is not a rule, a rule that names a mode this
+session does not have, and any row a mode change raised.  Every buffer the
+session shows is re-armed, so a reload that added a rule turns its modes on
+without a navigation and a reload that dropped one takes its modes away again --
+the same rule `reload-config' applies the `modes' row by.
+
+```
+(apply-configured-auto-rules! session (session-config session))
+```
+
 ## `argument-kind-prompt`
 
 Return the words that name `kind` to a user, without punctuation.
@@ -217,6 +252,41 @@ running host can actually serve is a different question, answered by the host.
 => #f
 (argument-value-valid? 'number "1.5")
 => #t
+```
+
+## `auto-rule-add`
+
+Add a rule that turns modes on for the sites the rule matches.
+
+This is the `auto-rule-add` command.  Its prompt takes one line typed the
+way a configuration row is written: a host such as `example.com`, which
+covers that host and its subdomains, or an absolute URL prefix such as
+`https://example.com/docs`, then the mode names to enable there, separated
+by spaces.  The row previews what the rule would do while it is typed, and a row
+that is not a rule says why.  Return adds the rule to this session and re-arms
+every buffer at once, so the page in focus changes without a reload; a mode name
+this session does not have, and a pattern the configuration's `auto-rules`
+row already rules, are refused by name.  A rule added here lives until the
+session ends: the configuration's row is what survives a restart.
+
+```
+(auto-rule-add session)
+```
+
+## `auto-rule-delete`
+
+Remove a rule this session added, choosing from the rules in force.
+
+This is the `auto-rule-delete` command.  Its prompt lists every rule in
+force -- the configuration's row first, then the rules commands added -- with the
+modes each enables and where it came from.  Choosing one this session holds
+removes it and re-arms every buffer, so a page whose modes the rule turned on
+loses them at once; choosing one the configuration's `auto-rules` row gave
+is refused by name, because the row is the file's and a reload would put the rule
+back.  A session with no rules says so and opens no prompt.
+
+```
+(auto-rule-delete session)
 ```
 
 ## `back`
@@ -1864,6 +1934,20 @@ Return `#t` when `value` is a keymap.
 A keymap is what `make-keymap` returns and what `key-scheme` answers;
 nothing else in the core is one.
 
+## `list-auto-rules`
+
+List the auto-rules in force and what each matches, in the *Auto-rules* buffer.
+
+This is the `list-auto-rules` command: the answer to "why is reader mode
+on for this site?".  It prints every rule in force -- the configuration's
+`auto-rules` row first, then the rules commands added -- with the modes it
+enables, where it came from and whether it matches the page in focus, in a
+buffer of its own (`anansi:auto-rules').  The report's rows are returned.
+
+```
+(list-auto-rules session)
+```
+
 ## `list-faces-text`
 
 Return one line per face in `registry`: its name and its documentation.
@@ -3499,6 +3583,16 @@ space.  A link whose address the root already holds replaces that link where it
 stands, so bookmarking a page twice does not make two rows that jump to the same
 place.  The tree's file, when it has one, is written at once; a session whose tree
 is still in memory writes nothing, which is what a test's session does.
+
+## `session-auto-rules`
+
+Return the auto-rules in force in `session`, in the order they were added.
+
+The configuration's `auto-rules` row first, then the rules a command added
+to this session, as `(anansi auto-rule)' rules.  The list is a value: reading it
+changes nothing, and `apply-auto-rules!' is what acts on it.  A session on the
+key table's defaults has none, which is why a page matches nothing until a rule
+names it.
 
 ## `session-bookmarks`
 

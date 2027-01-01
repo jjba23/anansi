@@ -1265,7 +1265,9 @@
                               hint hint-new-tab jump-heading describe-bindings
                               reload reload-config messages
                               stop restart back forward visit-tree
-                              describe-mode describe-key
+                              describe-mode
+                              auto-rule-add auto-rule-delete list-auto-rules
+                              describe-key
                               describe-face list-faces ui-preset
                               enable-frosted-glass disable-frosted-glass
                               toggle-frosted-glass set-blur set-chrome-opacity

@@ -116,7 +116,8 @@ thread, and the process id keeps two processes apart."
                                           theme
                                           interface context-menu ui-preset frosted-glass blur
                                           chrome-opacity accent-color ui-scale
-                                          modes blocklist adblock-lists adblock-allow
+                                          modes auto-rules
+                                          blocklist adblock-lists adblock-allow
                                           user-css repl client
                                           keepassxc-database keepassxc-key-file
                                           keepassxc-password-command

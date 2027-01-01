@@ -234,6 +234,20 @@
   ;; page-tree)'s, the same split `outline-file' has.
   #:use-module ((anansi page-tree)
                 #:select (default-page-tree-file write-page-tree!))
+  ;; The auto-rules (ADR-109): what a row is, and which rules match a page.  The
+  ;; matching is the module's; the applying -- which mode on which buffer -- is
+  ;; this module's, exactly as `(anansi hint)' owns the scripts and the session
+  ;; owns the commands.
+  #:use-module ((anansi auto-rule)
+                #:select (auto-rule?
+                          auto-rule-pattern
+                          auto-rule-modes
+                          auto-rule-row
+                          auto-rule-from-row
+                          auto-rule-host-pattern?
+                          auto-rule-matches?
+                          auto-rule-mode-names
+                          auto-rules-from-rows))
   #:use-module ((anansi history)
                 #:select (make-history
                           history-chrome
@@ -268,6 +282,12 @@
             enable-mode
             disable-mode
             describe-mode
+            apply-auto-rules!
+            apply-configured-auto-rules!
+            session-auto-rules
+            auto-rule-add
+            auto-rule-delete
+            list-auto-rules
             session-ui-presets
             ui-preset
             ui-preset-apply!
@@ -312,6 +332,7 @@
             clear-session-echo!
             session-echo-rows
             session-echo-message
+            session-say!
             session-mode-line
             session-mode-line-message
             session-publish-mode-line!
@@ -677,7 +698,12 @@
                  hint-prompt closed-tabs
                  ;; ADR-106: the user mode directory, the files already loaded and
                  ;; the mode names the configuration's row last managed.
-                 mode-directory mode-files configured-modes)
+                 mode-directory mode-files configured-modes
+                 ;; ADR-109: the auto-rules the configuration's `auto-rules' row
+                 ;; last gave, and the rules a command added to this session.
+                 ;; Both are `(anansi auto-rule)' rules; the configuration's come
+                 ;; first, so a session rule cannot shadow a row's pattern.
+                 configured-auto-rules auto-rules)
   %session?
   (request %session-request)
   (close %session-close)
@@ -835,7 +861,14 @@
   (mode-files %session-mode-files %set-session-mode-files!)
   ;; The mode names the configuration's `modes` row last managed, so a reload
   ;; turns off the configured modes the row dropped and leaves manual modes on.
-  (configured-modes %session-configured-modes %set-session-configured-modes!))
+  (configured-modes %session-configured-modes %set-session-configured-modes!)
+  ;; The auto-rules the `auto-rules` row last gave (ADR-109), re-read on a
+  ;; reload, and the rules `auto-rule-add` put in this session.  Both are kept
+  ;; because a reload must not silently drop a rule a command added, and a rule
+  ;; a command added must not outlive a reload that dropped its row.
+  (configured-auto-rules %session-configured-auto-rules
+                         %set-session-configured-auto-rules!)
+  (auto-rules %session-auto-rules %set-session-auto-rules!))
 
 ;; What each capability of a session is called with, in the words of the refusal
 ;; a caller that handed over something that is not a procedure reads.  A table
@@ -1147,7 +1180,10 @@ is reachable through `session-workspace' and the policy through
                                  #f '()
                                  ;; No user mode directory, no mode file loaded
                                  ;; yet and no configured modes applied yet.
-                                 mode-directory '() '())))
+                                 mode-directory '() '()
+                                 ;; No auto-rule read from a configuration and
+                                 ;; none added by a command yet (ADR-109).
+                                 '() '())))
     (set-buffer-page! buffer 'start (session-start-page-url session))
     (register-built-in-commands! session)
     ;; A program installs the modes it ships here (M3-08): the installer is
@@ -1178,6 +1214,13 @@ is reachable through `session-workspace' and the policy through
     ;; mode file that is missing is a finding, not a crash.
     (append-messages! session
                       (apply-configured-modes! session (%session-config session)))
+    ;; ADR-109: the configuration's `auto-rules' row is read once here, so a page
+    ;; that commits has rules to match against.  A row that is not a rule, and a
+    ;; rule naming a mode this core lacks, are findings in *Messages* and stop
+    ;; nothing -- the same rule the `modes' row above follows.
+    (append-messages! session
+                      (apply-configured-auto-rules!
+                       session (%session-config session)))
     ;; The host is handed the compiled keymap once, right after the handshake;
     ;; the session records that value so a later focus or mode change only sends
     ;; when the map really differs.  A session with no `#:send' still records the
@@ -1330,6 +1373,183 @@ is reachable through `session-workspace' and the policy through
     (%set-session-configured-modes! session
                                     (delete-duplicates (append managed kept)))
     rows))
+
+;; ====== Auto-rules: the modes a site turns on (ADR-109) ======
+;;
+;; A rule is a pattern and the modes it enables there: a host covers that host
+;; and its subdomains, an absolute URL prefix covers everything under it.  The
+;; rules come from two places -- the configuration's `auto-rules' row, and the
+;; rules `auto-rule-add' puts in this session -- and `(anansi auto-rule)' is
+;; where a row is parsed, validated and matched, with no session anywhere near
+;; it.
+;;
+;; What the session owns is the applying.  When a page commits, the modes the
+;; matching rules name are enabled on its buffer, and the modes a rule turned on
+;; that no rule wants any more are turned off again.  A mode the *person*
+;; turned on by hand is never turned off: the buffer variable below records the
+;; modes auto-rules enabled, and only those are ever disabled.  That is the
+;; difference between a rule and a mode the user enabled once, and it is why the
+;; record is a buffer variable and not a recomputation.
+
+;; The buffer variable that records the mode names auto-rules enabled on a
+;; buffer.  It is the session's state, as the zoom factor is, and it lives in
+;; the buffer's variables for the same reason: a buffer is where the state of a
+;; page belongs, and a buffer that is closed takes it along.
+(define %auto-rule-variable 'auto-rule-modes)
+
+(define (buffer-auto-rule-modes buffer)
+  "Return the mode names auto-rules enabled on @var{buffer}, in enable order.
+
+@code{'()} for a buffer no rule has enabled anything on.  It is what tells a mode
+a rule turned on -- which a page that matches no rule turns off again -- from a
+mode the person enabled by hand, which no rule ever turns off."
+  (or (buffer-variable buffer %auto-rule-variable) '()))
+
+;; The whole variable list is replaced, as `set-buffer-variables!' requires: one
+;; writer per state, and nothing has to know whether the old list was shared.
+(define (set-buffer-auto-rule-modes! buffer names)
+  (set-buffer-variables!
+   buffer
+   (cons (cons %auto-rule-variable names)
+         (filter (lambda (entry) (not (eq? (car entry) %auto-rule-variable)))
+                 (buffer-variables buffer))))
+  buffer)
+
+(define (session-auto-rules session)
+  "Return the auto-rules in force in @var{session}, in the order they were added.
+
+The configuration's @code{auto-rules} row first, then the rules a command added
+to this session, as `(anansi auto-rule)' rules.  The list is a value: reading it
+changes nothing, and `apply-auto-rules!' is what acts on it.  A session on the
+key table's defaults has none, which is why a page matches nothing until a rule
+names it."
+  (append (%session-configured-auto-rules session)
+          (%session-auto-rules session)))
+
+;; The mode names of RULES this session has no mode for, as finding sentences.
+;; A rule that names a mode the registry lacks would enable nothing, so it is
+;; named rather than left to look like a rule that fired and did nothing.
+(define (auto-rule-unknown-modes session rules)
+  (let ((registry (%session-modes session)))
+    (filter-map
+     (lambda (rule)
+       (let ((unknown (filter (lambda (name)
+                                (not (mode-registry-ref registry name)))
+                              (auto-rule-modes rule))))
+         (and (pair? unknown)
+           (format #f
+                   "the auto-rule ~a names ~a, and this core has ~s"
+                   (auto-rule-row rule)
+                   (string-join (map symbol->string unknown) ", ")
+                   (map mode-name (mode-registry-modes registry))))))
+     rules)))
+
+(define (apply-auto-rules! session buffer)
+  "Enable the modes @var{session}'s auto-rules ask for on @var{buffer}'s page.
+
+This is the whole of what a rule does, and it is called when a page commits, when
+a reload changes the rules and by the two commands that edit them.  The rules
+that match the buffer's URL name the modes the page should have: the ones the
+buffer does not have yet are enabled (the rule is the person's instruction, so
+their capabilities are granted rather than asked about), and the modes a rule
+turned on for a page that no longer matches are disabled.  A mode the person
+enabled by hand stays on, because only the names in the buffer's
+@code{auto-rule-modes} variable are ever turned off.
+
+A rule whose mode name this session does not have enables nothing, and a mode
+callback that fails is a row rather than a refusal; answers those rows, oldest
+first, and writes no echo of its own.
+
+@example
+(apply-auto-rules! session session-buffer)
+@end example"
+  (let* ((registry (%session-modes session))
+         (rules (session-auto-rules session))
+         (url (buffer-url buffer))
+         (wanted (filter (lambda (name) (mode-registry-ref registry name))
+                         (auto-rule-mode-names rules url)))
+         (previous (buffer-auto-rule-modes buffer))
+         (rows '())
+         (kept '()))
+    (define (note! row)
+      (set! rows (append rows (list row))))
+    ;; One mode change, answering #t when it happened.  A callback that fails is
+    ;; one row and stops nothing else: the rule the configuration's `modes' row
+    ;; follows, because a broken mode callback is not a reason to leave the rest
+    ;; of the page unruled.
+    (define (change! name action thunk)
+      (catch #t
+             (lambda () (thunk) #t)
+             (lambda (key . arguments)
+               (if (eq? key 'ipc-error)
+                 (apply throw key arguments)
+                 (begin
+                   (note! (format #f "could not ~a the mode ~a on ~a: ~a"
+                                  action
+                                  name
+                                  (buffer-id buffer)
+                                  (exception-sentence key arguments)))
+                   #f)))))
+    ;; A mode a rule turned on that no rule wants here any more.  A disable that
+    ;; fails keeps the name managed, so the next page tries again instead of
+    ;; forgetting a mode that is still on.
+    (for-each
+     (lambda (name)
+       (unless (memq name wanted)
+         (when (and (memq name (buffer-modes buffer))
+                 (mode-registry-ref registry name))
+           (unless (change! name "disable"
+                            (lambda ()
+                              (disable-mode session name #:buffer buffer)))
+             (set! kept (append kept (list name)))))))
+     previous)
+    ;; A mode a rule wants that the buffer does not have.  A mode the person
+    ;; already turned on is left where it is and is not recorded as the rule's:
+    ;; a page that stops matching must not take the person's own mode away.
+    (let* ((still (filter (lambda (name)
+                            (and (memq name wanted)
+                              (memq name (buffer-modes buffer))))
+                          previous))
+           (enabled
+            (filter-map
+             (lambda (name)
+               (and (not (memq name (buffer-modes buffer)))
+                 ;; The configuration and a command are the person's own
+                 ;; instruction, so a rule's modes are granted without a
+                 ;; question (M7-06, R-3).
+                 (change! name "enable"
+                          (lambda ()
+                            (enable-mode session name
+                                         #:buffer buffer
+                                         #:grant #t)))
+                 name))
+             wanted)))
+      (set-buffer-auto-rule-modes!
+       buffer
+       (delete-duplicates (append kept still enabled) eq?)))
+    rows))
+
+(define (apply-configured-auto-rules! session config)
+  "Read the configuration's `auto-rules' row and re-apply it to every buffer.
+
+Answers the finding rows: a row that is not a rule, a rule that names a mode this
+session does not have, and any row a mode change raised.  Every buffer the
+session shows is re-armed, so a reload that added a rule turns its modes on
+without a navigation and a reload that dropped one takes its modes away again --
+the same rule `reload-config' applies the `modes' row by.
+
+@example
+(apply-configured-auto-rules! session (session-config session))
+@end example"
+  (call-with-values
+    (lambda () (auto-rules-from-rows (config-value config 'auto-rules)))
+    (lambda (rules findings)
+      (%set-session-configured-auto-rules! session rules)
+      (let ((rows (append findings (auto-rule-unknown-modes session rules))))
+        (for-each (lambda (buffer)
+                    (set! rows (append rows (apply-auto-rules! session buffer))))
+                  (session-buffers session))
+        rows))))
 
 ;; ====== Installing a configuration, and the UI presets that bundle one ======
 
@@ -4723,6 +4943,20 @@ area; a page with no focused editable field refuses by name."
                     "Describe the modes enabled in the focused buffer."
                     describe-mode
                     #:interactive '())
+    ;; ADR-109: the modes a site turns on.  Each takes no argument -- its prompt
+    ;; supplies the row -- so `M-x' reaches every one of them.
+    (define-command registry 'auto-rule-add '()
+                    "Add a rule that enables modes on a host or URL prefix."
+                    auto-rule-add
+                    #:interactive '())
+    (define-command registry 'auto-rule-delete '()
+                    "Remove a rule this session added, choosing from the rules in force."
+                    auto-rule-delete
+                    #:interactive '())
+    (define-command registry 'list-auto-rules '()
+                    "List the auto-rules in force and what each matches."
+                    list-auto-rules
+                    #:interactive '())
     (define-command registry 'describe-key '()
                     "Describe what a key sequence does, reading the sequence in a prompt."
                     describe-key-command
@@ -5532,6 +5766,10 @@ directory for new user mode files, so adding a file under `modes/` and running
                      (applied (apply-ui-preset-underlay session config))
                      (changed (session-install-config! session applied))
                      (mode-rows (apply-configured-modes! session applied))
+                     ;; ADR-109: the rules follow on the same reload, and every
+                     ;; open buffer is re-armed, so a rule the file added or
+                     ;; dropped acts on the pages already showing.
+                     (rule-rows (apply-configured-auto-rules! session applied))
                      (report (if (null? changed)
                                '()
                                (list
@@ -5543,7 +5781,8 @@ directory for new user mode files, so adding a file under `modes/` and running
                                    report
                                    diagnostics
                                    mode-findings
-                                   mode-rows)))
+                                   mode-rows
+                                   rule-rows)))
                 (append-messages! session rows)
                 (%set-session-echo! session
                                     (append (%session-echo session) rows))
@@ -7840,6 +8079,275 @@ buffer of its own (`anansi:mode'); the text is returned."
     (show-report-page session %mode-address %mode-buffer-name (text->rows text))
     text))
 
+;; ====== The auto-rule commands (ADR-109) ======
+
+;; One rule as the words a row and a report use.  One wording for both, so the
+;; mode names a prompt's detail prints and the ones *Auto-rules* lists cannot
+;; disagree.
+(define (auto-rule-detail rule)
+  "Return the modes RULE enables, as the words a prompt row shows."
+  (string-join (map symbol->string (auto-rule-modes rule)) " "))
+
+;; What a rule's pattern covers, in the words a preview uses: a host covers its
+;; subdomains, and a URL prefix covers everything under it.
+(define (auto-rule-scope-text rule)
+  "Return what RULE's pattern matches, as one phrase a preview can carry."
+  (if (auto-rule-host-pattern? (auto-rule-pattern rule))
+    (format #f "~a and its subdomains" (auto-rule-pattern rule))
+    (format #f "every page whose address starts with ~a" (auto-rule-pattern rule))))
+
+;; A rule as one line of the *Auto-rules* report: the pattern, the modes, where
+;; the rule came from, and whether it matches the page in focus.
+(define (auto-rule-report-line rule source url)
+  (format #f "  ~a  ~a  ~a~a"
+          (string-pad-right (auto-rule-pattern rule) 34)
+          (string-pad-right (auto-rule-detail rule) 20)
+          (string-pad-right source 8)
+          (cond
+            [(not url) "no page in focus"]
+            [(auto-rule-matches? rule url) "matches this page"]
+            [else "does not match this page"])))
+
+;; Re-apply the session's auto-rules to every buffer it shows, answering the
+;; rows a mode callback raised.  A rule is session-wide, so adding or removing
+;; one re-arms every page at once rather than waiting for each to navigate.
+(define (session-rearm-auto-rules! session)
+  "Re-apply @var{session}'s auto-rules to every buffer and answer the rows."
+  (let ((rows '()))
+    (for-each (lambda (buffer)
+                (set! rows (append rows (apply-auto-rules! session buffer))))
+              (session-buffers session))
+    rows))
+
+;; Put RULE into this session's own rules and re-arm every buffer, or refuse by
+;; name.  A rule whose pattern the configuration's row already uses is refused
+;; rather than shadowed: the next reload would put the row's rule back, and two
+;; rules for one pattern with different modes is a question nobody asked.  A
+;; pattern this session already has a rule for replaces it, which is how a
+;; person adds a mode to a site they already ruled.
+(define (session-auto-rule-add! session rule)
+  "Add @var{rule} to @var{session}'s own auto-rules and re-arm every buffer.
+
+A rule the session's registry cannot honour is refused by name: an unknown mode,
+a pattern the configuration's @code{auto-rules} row already rules.  The rule is
+read by @code{(anansi auto-rule)} before it gets here, so what is left to check
+is what only the session knows -- which modes it has and which rules it already
+holds.  Answers the rule."
+  (unless (auto-rule? rule)
+    (refuse-command 'auto-rule-add "~s is not an auto-rule" rule))
+  (let* ((pattern (auto-rule-pattern rule))
+         (registry (%session-modes session))
+         (configured (find (lambda (existing)
+                             (string=? pattern (auto-rule-pattern existing)))
+                           (%session-configured-auto-rules session)))
+         (unknown (filter (lambda (name) (not (mode-registry-ref registry name)))
+                          (auto-rule-modes rule)))
+         (existing (find (lambda (existing)
+                           (string=? pattern (auto-rule-pattern existing)))
+                         (%session-auto-rules session))))
+    (when configured
+      (refuse-command
+       'auto-rule-add
+       "the configuration's auto-rules row already rules ~a: edit config.scm and reload"
+       pattern))
+    (unless (null? unknown)
+      (refuse-command 'auto-rule-add
+                      "there is no mode named ~a; this session has ~s"
+                      (string-join (map symbol->string unknown) ", ")
+                      (map mode-name (mode-registry-modes registry))))
+    (%set-session-auto-rules!
+     session
+     (if existing
+       (map (lambda (held) (if (eq? held existing) rule held))
+            (%session-auto-rules session))
+       (append (%session-auto-rules session) (list rule))))
+    (for-each (lambda (row) (append-messages! session (list row)))
+              (session-rearm-auto-rules! session))
+    (session-say! session
+                  (format #f "auto-rule ~a: ~a"
+                          (if existing "updated" "added")
+                          (auto-rule-row rule)))
+    rule))
+
+;; The removal of a rule this session holds: the configuration's rules are the
+;; file's, so removing one is refused with the file named rather than pretended.
+(define (session-auto-rule-remove! session rule)
+  "Remove @var{rule} from @var{session}'s own auto-rules and re-arm every buffer.
+
+A rule the configuration's @code{auto-rules} row gave is refused by name: the row
+is the file's, and a reload would put the rule back.  Answers the rule."
+  (unless (and (auto-rule? rule)
+            (memq rule (%session-auto-rules session)))
+    (refuse-command
+     'auto-rule-delete
+     "the auto-rule ~a is not one this session added; edit config.scm and reload"
+     (if (auto-rule? rule) (auto-rule-row rule) rule)))
+  (%set-session-auto-rules! session (delq rule (%session-auto-rules session)))
+  (for-each (lambda (row) (append-messages! session (list row)))
+            (session-rearm-auto-rules! session))
+  (session-say! session (format #f "auto-rule removed: ~a" (auto-rule-row rule)))
+  rule)
+
+(define (auto-rule-add-rows session query)
+  "Return the rows of the `auto-rule-add` prompt for @var{query}."
+  (let ((text (string-trim-both query)))
+    (if (string-null? text)
+      (list
+       (make-prompt-row
+        #:id "auto-rule-empty"
+        #:title "Type a rule such as example.com reader"
+        #:detail "a host, or an absolute URL prefix, then the modes to enable"
+        #:preview (string-append
+                   "Type a host such as example.com -- which covers its "
+                   "subdomains -- then the modes to enable there, such as "
+                   "reader dark.")
+        #:action (lambda (row)
+                   (refuse-command
+                    'auto-rule-add
+                    "type a host or a URL prefix and the modes to enable there, such as example.com reader"))))
+      (let ((rule (catch 'auto-rule-error
+                        (lambda () (auto-rule-from-row text))
+                        (lambda (key . arguments) (exception-sentence key arguments)))))
+        (if (auto-rule? rule)
+          (list
+           (make-prompt-row
+            #:id "auto-rule"
+            #:title (auto-rule-row rule)
+            #:detail (format #f "enable ~a" (auto-rule-detail rule))
+            #:annotation (format #f "on ~a" (auto-rule-scope-text rule))
+            #:preview (format #f "Enable ~a on ~a."
+                              (auto-rule-detail rule)
+                              (auto-rule-scope-text rule))
+            #:action (lambda (row) (session-auto-rule-add! session rule))))
+          (list
+           (make-prompt-row
+            #:id "auto-rule-invalid"
+            #:title text
+            #:detail "not a rule"
+            #:preview rule
+            #:action (lambda (row)
+                       (refuse-command 'auto-rule-add "~a" rule)))))))))
+
+(define (auto-rule-delete-row session rule source)
+  "Return the `auto-rule-delete` prompt row for @var{rule} from @var{source}."
+  (make-prompt-row
+   #:id (format #f "auto-rule-~a-~a" source (auto-rule-row rule))
+   #:title (auto-rule-pattern rule)
+   #:detail (auto-rule-detail rule)
+   ;; The annotation is text, not a symbol: a prompt row is what the window draws.
+   #:annotation (symbol->string source)
+   #:preview (format #f "Stop auto-enabling ~a on ~a."
+                     (auto-rule-detail rule)
+                     (auto-rule-scope-text rule))
+   #:action
+   (lambda (row)
+     (if (eq? source 'session)
+       (session-auto-rule-remove! session rule)
+       (refuse-command
+        'auto-rule-delete
+        "the auto-rule ~a comes from the configuration's auto-rules row: remove it from config.scm and reload"
+        (auto-rule-row rule))))))
+
+(define (auto-rule-delete-rows session query)
+  "Return the rows of the `auto-rule-delete` prompt: every rule in force."
+  (append
+   (map (lambda (rule) (auto-rule-delete-row session rule 'config))
+        (%session-configured-auto-rules session))
+   (map (lambda (rule) (auto-rule-delete-row session rule 'session))
+        (%session-auto-rules session))))
+
+(define (auto-rule-add session)
+  "Add a rule that turns modes on for the sites the rule matches.
+
+This is the @code{auto-rule-add} command.  Its prompt takes one line typed the
+way a configuration row is written: a host such as @code{example.com}, which
+covers that host and its subdomains, or an absolute URL prefix such as
+@code{https://example.com/docs}, then the mode names to enable there, separated
+by spaces.  The row previews what the rule would do while it is typed, and a row
+that is not a rule says why.  Return adds the rule to this session and re-arms
+every buffer at once, so the page in focus changes without a reload; a mode name
+this session does not have, and a pattern the configuration's @code{auto-rules}
+row already rules, are refused by name.  A rule added here lives until the
+session ends: the configuration's row is what survives a restart.
+
+@example
+(auto-rule-add session)
+@end example"
+  (show-command-prompt!
+   session "Add auto-rule: PATTERN MODE ..." 'auto-rule
+   (lambda (query) (auto-rule-add-rows session query))))
+
+(define (auto-rule-delete session)
+  "Remove a rule this session added, choosing from the rules in force.
+
+This is the @code{auto-rule-delete} command.  Its prompt lists every rule in
+force -- the configuration's row first, then the rules commands added -- with the
+modes each enables and where it came from.  Choosing one this session holds
+removes it and re-arms every buffer, so a page whose modes the rule turned on
+loses them at once; choosing one the configuration's @code{auto-rules} row gave
+is refused by name, because the row is the file's and a reload would put the rule
+back.  A session with no rules says so and opens no prompt.
+
+@example
+(auto-rule-delete session)
+@end example"
+  (if (null? (session-auto-rules session))
+    (session-say! session
+                  "no auto-rule is in force: add one with auto-rule-add, or the configuration's auto-rules row")
+    (show-command-prompt!
+     session "Delete auto-rule" 'auto-rule
+     (lambda (query) (auto-rule-delete-rows session query)))))
+
+(define (auto-rules-report session)
+  "Return the text of the *Auto-rules* report: the rules in force, and what
+each matches.
+
+This is what the @code{list-auto-rules} command shows.  Every rule in force is
+one line: its pattern, the modes it enables, whether it came from the
+configuration's row or from this session, and whether it matches the page in
+focus."
+  (let* ((configured (%session-configured-auto-rules session))
+         (own (%session-auto-rules session))
+         (buffer (session-buffer session))
+         (url (and buffer (buffer-url buffer))))
+    (string-append
+     (format #f "~a auto-rule~a in force: ~a from the configuration, ~a from this session~%~%"
+             (+ (length configured) (length own))
+             (if (= 1 (+ (length configured) (length own))) "" "s")
+             (length configured)
+             (length own))
+     (if (and (null? configured) (null? own))
+       (string-append
+        "  no rule is in force: `auto-rule-add' adds one to this session, and the\n"
+        "  configuration's `auto-rules' row adds the ones that outlive it\n")
+       (string-append
+        (string-join
+         (append
+          (map (lambda (rule) (auto-rule-report-line rule "config" url)) configured)
+          (map (lambda (rule) (auto-rule-report-line rule "session" url)) own))
+         "\n")
+        "\n"))
+     (if url
+       (format #f "~%the page in focus is ~a\n" url)
+       "\n"))))
+
+(define (list-auto-rules session)
+  "List the auto-rules in force and what each matches, in the *Auto-rules* buffer.
+
+This is the @code{list-auto-rules} command: the answer to \"why is reader mode
+on for this site?\".  It prints every rule in force -- the configuration's
+@code{auto-rules} row first, then the rules commands added -- with the modes it
+enables, where it came from and whether it matches the page in focus, in a
+buffer of its own (`anansi:auto-rules').  The report's rows are returned.
+
+@example
+(list-auto-rules session)
+@end example"
+  (let* ((text (auto-rules-report session))
+         (rows (text->rows text)))
+    (show-report-page session %auto-rules-address %auto-rules-buffer-name rows)
+    rows))
+
 ;; ====== A buffer of the core's own rows (M3-07, M3-09) ======
 
 ;; Show an internal page in the focused window, in a buffer of its own.
@@ -7907,6 +8415,8 @@ resolve."
 (define %mode-buffer-name "*Mode*")
 (define %policy-address "anansi:policy")
 (define %policy-buffer-name "*Policy*")
+(define %auto-rules-address "anansi:auto-rules")
+(define %auto-rules-buffer-name "*Auto-rules*")
 
 (define (show-report-page session address title rows)
   "Show ROWS as the internal report page at ADDRESS, in a buffer named TITLE.

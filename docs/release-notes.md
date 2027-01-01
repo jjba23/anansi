@@ -1,3 +1,67 @@
+# v1.1.40 -- a mode for the site you are on
+
+This is `v1.1.40`.  A mode whose answer is the site -- reader on the articles of
+one publication, dark on the sites that never shipped a theme, zoom on that one
+intranet -- is now a configuration row rather than a key pressed on every page:
+`auto-rules` (ADR-109).
+
+## The row
+
+- A rule is one line, `"PATTERN mode ..."`.  A pattern with no path is a **host**
+  and covers that host and every subdomain of it; a pattern with a scheme is a
+  **URL prefix** and covers every page under it.
+
+  ```scheme
+  (anansi! 'auto-rules '("example.com reader"
+                         "https://example.com/docs dark zoom"))
+  ```
+
+- A pattern that is neither, a row that names no mode and a token that cannot be
+  a mode name are refused with a sentence that says what a good row looks like.
+  A bad row is a finding in `*Messages*` and stops neither the other rows nor
+  the start-up.
+- The row is read at start-up and on every `M-x reload-config`, like `modes`.
+
+## What a rule does to a page
+
+- When a page commits, the modes the matching rules name are enabled on its
+  buffer, and the modes a rule turned on for a page that no longer matches are
+  turned off again.  A rule is the person's own instruction, so the modes it
+  enables are granted their capabilities rather than asked about.
+- A mode you turned on by hand is never taken away -- even one a rule also
+  names.  Only the names a rule enabled are recorded on the buffer
+  (`auto-rule-modes`), and only those are ever disabled.
+- A rule naming a mode this core does not have enables nothing and is named in
+  `*Messages*`.
+
+## The commands
+
+- `auto-rule-add` reads a rule as it is typed, previews what it would do, and
+  puts it in this session -- re-arming every buffer at once.  A mode name this
+  session lacks and a pattern the configuration's row already rules are refused
+  by name.
+- `auto-rule-delete` lists the rules in force with their modes and their source,
+  removes one this session added, and refuses a rule the configuration gave with
+  the file named.
+- `list-auto-rules` opens `*Auto-rules*`: every rule, its modes, where it came
+  from, and whether it matches the page in focus.
+
+## Underneath
+
+- `(anansi auto-rule)` is the module: it reads a row, validates a pattern and a
+  mode name, matches a rule against a URL and answers the mode names a list of
+  rules asks for at one address.  It knows no session and no registry and stays
+  internal, as `(anansi hint)` does.
+- The session gained the two rule lists, the buffer variable and one call in the
+  load path; six names join `(anansi api)` (`auto-rule-add`, `auto-rule-delete`,
+  `list-auto-rules`, `session-auto-rules`, `apply-auto-rules!`,
+  `apply-configured-auto-rules!`) and `docs/api.md` is regenerated.
+- `(veritas unit auto-rule)` is the proof: 24 tests, 69 assertions, no display
+  and no host.
+- The manual has a section on auto-rules and a row in the settings table, the
+  extensions chapter and the comparison chapter (against Nyxt, which is where
+  the idea comes from) say what the row is, and ADR-109 records the decision.
+
 # v1.1.39 -- building anansi without maak
 
 This is `v1.1.39`.  Building the browser no longer looks like it needs `maak`:

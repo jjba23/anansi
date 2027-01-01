@@ -450,11 +450,11 @@ members = ["host/crates/*"]
 # view has its own request context and proxy, and block, upgrade and redirect
 # rules are applied in the resource request handler.
 # `maak release' (M8-05) is what will move it from here.
-# 1.1.39 documents the build for people without `maak`: the Flatpak manifest is
-# built by `flatpak-builder` alone and a checkout by `cargo` plus
-# scripts/install.scm, and both routes are now what the README and the manual
-# lead with (ADR-108's update).
-version = "1.1.39"
+# 1.1.40 gives a mode a site: the `auto-rules` row names the sites a mode is
+# turned on for, the core applies it when a page commits and on a reload, and
+# `auto-rule-add`, `auto-rule-delete` and `list-auto-rules` are the commands
+# (ADR-109).
+version = "1.1.40"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

@@ -188,6 +188,21 @@ across buffers; the manual, extensions chapter, core chapter, repository map
 and ADR index describe the path.  The tree's version stays `v1.1.35` until a
 release cuts it.
 
+## Settled in v1.1.40: a mode for the site you are on
+
+Auto-rules (ADR-109) are the modes a site turns on.  A rule is `"PATTERN mode
+..."`: a host, which covers its subdomains, or an absolute URL prefix, then the
+modes to enable there.  The `auto-rules` configuration row is read at start-up
+and on a reload, and the core applies it again whenever a page commits: the
+matching rules' modes are enabled on the buffer, and the modes a rule turned on
+for a page that no longer matches are disabled.  A mode the person turned on by
+hand is never taken away -- the names a rule enabled live in the buffer's
+`auto-rule-modes` variable and only those are ever disabled.  `(anansi auto-rule)`
+owns what a rule is and which rules match an address, with no session in the way;
+`auto-rule-add`, `auto-rule-delete` and `list-auto-rules` are the commands, and
+`(veritas unit auto-rule)` proves the read, the matching, the commands and the
+reload headless.
+
 ## Settled in v1.1.39: building anansi without maak
 
 The Flatpak manifest never needed the tree's task runner, and neither did a
@@ -741,6 +756,7 @@ control rather than a renderer; its first slice is `v1.1.9`'s).
 
 | Tag | What it is | Installable |
 | --- | --- | --- |
+| `1.1.40` | auto-rules, the modes a site turns on (ADR-109): an `auto-rules` row of `"PATTERN mode ..."` lines -- a host, which covers its subdomains, or an absolute URL prefix -- read at start-up and on a reload and applied again whenever a page commits, with the modes a rule enabled recorded on the buffer so a page that stops matching turns them off and a mode toggled by hand is never taken away; `auto-rule-add`, `auto-rule-delete` and `list-auto-rules` as the commands, `*Auto-rules*` as the report, `(anansi auto-rule)` as the internal module and six names in `(anansi api)`, with `docs/api.md` regenerated and `(veritas unit auto-rule)` as the proof | yes |
 | `1.1.39` | building without maak: the README and the manual lead with the routes that need no task runner -- `flatpak-builder` (or Flathub's `org.flatpak.Builder` app, with `--disable-rofiles-fuse` and from the clone's directory) over `packaging/flatpak`'s manifest, and `cargo build --release --locked --features anansi-host/webkit-runtime` plus `guile scripts/install.scm` for a checkout -- with `maak flatpak-package`/`maak install` documented as the conveniences that also smoke and bundle; the manual names Guile 3's development files on `pkg-config`'s path as the build-time prerequisite `host/crates/guile-safe` implies (ADR-108's update) | yes |
 | `1.1.38` | the Flatpak (M8-08, ADR-108): `packaging/flatpak/org.jointhefreeworld.anansi.yml` builds bdw-gc 8.2.12, Guile 3.0.11 and guile-json 4.8.0 into the GNOME 51 runtime and installs this workspace with the WebKitGTK engine through `scripts/install.scm`; an appdata module renames the desktop entry, icon and AppStream metadata to `org.jointhefreeworld.anansi`; `maak flatpak-package` builds, smokes (`--version`, `--doctor`, `--engines` in the build sandbox) and bundles it, skipping by name without flatpak or a builder; `maak release-check` reads the metadata's newest release and the packaging CI job runs the task | yes |
 | `1.1.37` | a patch for the strip a tab outside a group sends: `tab.strip` rows write an absent `group-id` as the wire's `null` instead of `#f`, which the host refused as "invalid type: boolean `false`, expected u64" and answered by disconnecting the core; a Veritas test asserts the encoding inside and outside a group, and the demo film and manual clips are re-recorded with `ui-scale 140` and the frosted glass on | yes |

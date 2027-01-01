@@ -699,6 +699,17 @@
                enable-mode
                disable-mode
                describe-mode
+               ;; ADR-109: the modes a site turns on.  A rule is a host or a URL
+               ;; prefix and the modes it enables there; the rules come from the
+               ;; configuration's `auto-rules' row and from `auto-rule-add'.
+               ;; `(anansi auto-rule)' owns what a rule is and which rules match
+               ;; a page, and stays internal: what a user runs is the command.
+               apply-auto-rules!
+               apply-configured-auto-rules!
+               session-auto-rules
+               auto-rule-add
+               auto-rule-delete
+               list-auto-rules
                ;; The chrome's named shapes: the presets a session offers, the
                ;; switch that applies one now, and the way a mode defines one.
                session-ui-presets
@@ -816,7 +827,7 @@
 ;;          the command and nothing else.
 
 (define %version
-  "1.1.39")
+  "1.1.40")
 
 (define (anansi-version)
   "Return the version of this checkout as a string.

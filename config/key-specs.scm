@@ -367,6 +367,19 @@ config module is what interprets these values; a row only states them."
      "Modes to enable and keep enabled, by name, such as (\"blocklist\" \"zoom\"). "
      "At start-up they are enabled on the start buffer; `reload-config' applies "
      "the row to every open buffer and disables configured modes the row dropped."))
+   ;; ADR-109: the modes a site turns on.  Each row is a pattern and the modes to
+   ;; enable there, written "PATTERN mode ...": a host (which covers its
+   ;; subdomains) or an absolute URL prefix.  The core reads the row at start-up
+   ;; and on a reload, and applies it again when a page commits.
+   (make-key-spec
+    #:name 'auto-rules
+    #:type 'string-list
+    #:default '()
+    #:documentation
+    (string-append
+     "Modes to enable on the sites a row matches, each \"PATTERN mode ...\" with a "
+     "host such as example.com (covering its subdomains) or an absolute URL prefix "
+     "such as https://example.com/docs, such as (\"example.com reader\")."))
    (make-key-spec
     #:name 'blocklist
     #:type 'string-list

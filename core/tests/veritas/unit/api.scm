@@ -208,6 +208,10 @@ the set, not the walk."
     describe-modes
     buffer-modes session-modes session-keymap session-key-mode
     enable-mode disable-mode describe-mode
+    ;; ADR-109: the modes a site turns on -- the rules in force, the procedure
+    ;; that arms a buffer, and the three commands a person runs.
+    session-auto-rules apply-auto-rules! apply-configured-auto-rules!
+    auto-rule-add auto-rule-delete list-auto-rules
     ;; The chrome's named shapes: the session's preset registry, the `ui-preset'
     ;; command and the switch behind it, and the preset record a mode defines one
     ;; with.

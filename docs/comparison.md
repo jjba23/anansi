@@ -78,6 +78,12 @@ the browser *is* when it does it.
 - **Modes as values.**  A Nyxt mode attaches to a buffer, adds keys and hooks;
   an anansi mode is a value with a keymap, a priority, the events it wants, the
   capabilities it may ask for and the rules it compiles for the host.
+- **Per-site modes.**  Nyxt's auto-rules turn modes on for the URLs they match;
+  so does anansi's `auto-rules` row (`"example.com reader"`), read at start-up and
+  on a reload and applied whenever a page commits, with `auto-rule-add`,
+  `auto-rule-delete` and `list-auto-rules` beside it (ADR-109).  The one
+  difference in the model is what a page that stops matching does: anansi turns
+  off the modes a *rule* enabled and leaves a mode you toggled by hand alone.
 - **Emacs first, vi available.**  Both default to Emacs keys and offer a vi
   scheme; both are for people who already live in an editor.
 - **Free software, packaged for Guix and Nix.**  Both are in Guix, both have a

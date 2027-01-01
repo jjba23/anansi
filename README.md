@@ -41,7 +41,7 @@
 core that owns the browser state and reloads from source while the window stays
 up, and a Rust host that owns the platform.
 
-The last tag is `v1.1.38`; the [release notes](docs/release-notes.md) say what
+The last tag is `v1.1.40`; the [release notes](docs/release-notes.md) say what
 each tag added and the [roadmap](docs/roadmap.md) says what is next.
 
 ### What works today
@@ -298,8 +298,8 @@ does the same build, asks the built app its version, the host's version,
 a single-file bundle you can copy to another machine:
 
 ```shell
-maak flatpak-package    # → reports/packaging/flatpak/anansi-1.1.39.flatpak
-flatpak install --user reports/packaging/flatpak/anansi-1.1.39.flatpak
+maak flatpak-package    # → reports/packaging/flatpak/anansi-1.1.40.flatpak
+flatpak install --user reports/packaging/flatpak/anansi-1.1.40.flatpak
 ```
 
 Inside the sandbox your configuration is

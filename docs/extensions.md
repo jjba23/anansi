@@ -58,6 +58,23 @@ Turn them on by name in the configuration:
 (anansi! 'adblock-allow '("example.org"))
 ```
 
+The `modes` row is the modes you want on every page.  For the ones whose answer
+is the site -- reader on one publication, dark on the sites that never shipped a
+theme, zoom on that one intranet -- write an `auto-rules` row instead: each entry
+is `"PATTERN mode ..."`, where the pattern is a host (which covers its subdomains)
+or an absolute URL prefix (ADR-109).
+
+```scheme
+(anansi! 'auto-rules '("example.com reader"          ; the host and its subdomains
+                       "https://example.com/docs zoom"))
+```
+
+The page that commits gets the modes its rules name, and a page that matches no
+rule loses the modes a rule turned on; a mode you toggled by hand is never taken
+away.  `M-x auto-rule-add` puts a rule in the running session, `M-x
+auto-rule-delete` removes one, and `M-x list-auto-rules` shows every rule in force
+with what it matches -- [the manual](manual.md) has the whole story.
+
 `M-x describe-mode` shows what is enabled on the focused buffer, with each
 mode's documentation, events, capabilities, granted capabilities, claimed keys
 and any key conflicts.  A mode is per buffer, so a toggle in one tab does not

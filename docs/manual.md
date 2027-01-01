@@ -147,7 +147,7 @@ another machine:
 
 ```shell
 maak flatpak-package                                   # build, smoke, write the bundle
-flatpak install --user reports/packaging/flatpak/anansi-1.1.39.flatpak
+flatpak install --user reports/packaging/flatpak/anansi-1.1.40.flatpak
 flatpak run org.jointhefreeworld.anansi
 ```
 
@@ -1609,6 +1609,57 @@ mode file uses.  Closing a tab does not run its buffers' `disable` callbacks
 yet: the callback runs when a mode is turned off, and buffer teardown is still
 to come.
 
+## Auto-rules: the modes a site turns on
+
+The `modes` row is the modes you want *everywhere*.  A mode whose answer is the
+site -- reader on the articles of one publication, dark on the sites that never
+shipped a theme, zoom on the one intranet with tiny fonts -- is a row of
+`auto-rules` instead (ADR-109).
+
+```scheme
+(anansi! 'auto-rules '("example.com reader"
+                       "https://example.com/docs dark zoom"
+                       "news.example.org reader"))
+```
+
+**A rule is a pattern and the modes it enables.**  A pattern with no path is a
+host, and it covers that host and every subdomain of it, so `example.com` is
+`example.com` and `docs.example.com` with one row.  A pattern with a scheme is a
+URL prefix and covers every page whose address starts with it.  A pattern that is
+neither -- a path with no scheme, a word that is not a host -- is refused with a
+sentence that says what a good row looks like, as is a row that names no mode.
+
+**When a page commits, the rules act.**  The modes the matching rules name are
+enabled on that page (a rule is your own instruction, so a mode's capabilities
+are granted rather than asked about), and the modes a rule turned on for a page
+you have left are turned off again.  A mode you turned on by hand stays on: only
+the modes a rule enabled are ever taken away, so `C-c D` on one page is your
+decision and not a rule's.
+
+**The commands.**  All three are in `M-x` and none is bound to a key.
+
+| Command | What it does |
+| --- | --- |
+| `auto-rule-add` | type one rule, `PATTERN mode ...`, in a prompt that previews it; Return adds it to this session and re-arms every buffer at once |
+| `auto-rule-delete` | pick a rule in force to remove; a rule this session added goes, a rule the configuration row gave is refused with the file named |
+| `list-auto-rules` | the `*Auto-rules*` report: every rule, its modes, where it came from, and whether it matches the page in focus |
+
+`auto-rule-add` refuses a mode name this session does not have and a pattern the
+configuration's `auto-rules` row already rules -- the row is the file's, so the
+two say the same thing only when the file says it.  A rule a command adds lives
+until the session ends; the `auto-rules` row is what survives a restart.  Adding
+a rule for a pattern this session already holds replaces its modes, which is how
+one more mode joins a site you already ruled.
+
+`list-auto-rules` is the answer to "why is reader mode on here?": each line names
+the pattern, the modes, whether the rule came from `config.scm` or from this
+session, and whether it matches the page you are looking at.
+
+A row that is not a rule, and a rule naming a mode the core does not have, are
+rows in `*Messages*` at start-up and on `M-x reload-config`; neither stops the
+other rows.  `M-x reload-config` applies the row to the pages already showing, as
+it does for `modes`, so editing `config.scm` and reloading is the whole loop.
+
 # Hooks
 
 A hook is how a mode hears about an event without the core knowing the mode
@@ -2424,6 +2475,7 @@ never hang on a config.  docs/security.md records what the sandbox still is not
 | `accent-color` | a CSS colour string | `""` | the accent colour; empty keeps the built-in accent |
 | `ui-scale` | integer 50-300 | `100` | the chrome's UI scale as a percentage: text, spacing, borders, radii and shadows scale together |
 | `modes` | a list of names | `()` | modes to enable at start-up; a reload applies the row to every open buffer |
+| `auto-rules` | a list of `PATTERN mode ...` entries | `()` | modes to enable on the sites a rule matches: a host, or an absolute URL prefix |
 | `blocklist` | a list of host patterns | `()` | what the blocklist mode refuses |
 | `adblock-lists` | a list of file paths | `()` | the filter-list files the adblock mode reads and compiles |
 | `adblock-allow` | a list of host patterns | `()` | hosts the adblock mode always allows as allow rules, with their subdomains |
@@ -2449,6 +2501,15 @@ The blocklist, adblock and user CSS rows are read by the modes that own them
 a reload applies the row to every open buffer, including buffers opened since
 start-up.  `repl` is read at
 start-up only: the socket is bound once, and a reload cannot move it.
+
+`auto-rules` is the per-site half of `modes`: each entry is one line `"PATTERN
+mode ..."` -- a host such as `example.com`, which covers that host and its
+subdomains, or an absolute URL prefix such as `https://example.com/docs` -- and
+the modes that page turns on.  The rows are read at start-up and on a reload, and
+applied again whenever a page commits, so a rule for `example.com` turns reader
+mode on in every article on that host and turns it off again on a page that no
+rule matches.  A mode you turned on by hand is never taken away; see
+**Auto-rules: the modes a site turns on**.
 
 `client` is the same: the editor client socket is bound at start-up only, and a
 reload cannot move or open it.

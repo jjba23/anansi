@@ -128,6 +128,7 @@
                                        session-view-tab-unloaded?
                                        resize-frame!
                                        apply-buffer-zoom!
+                                       apply-auto-rules!
                                        note-view-load! note-title! note-url!
                                        note-new-tab-request! note-find-report!
                                        tab-click!
@@ -135,6 +136,7 @@
                                        show-error-page show-crash-page
                                        session-echo session-publish-echo!
                                        clear-session-echo!
+                                       session-say!
                                        ;; ADR-051: the mode line is the core's, so
                                        ;; the loop publishes it after every event
                                        ;; and the handshake sends the first one.
@@ -1181,6 +1183,15 @@
                ;; URL that failed so `reload' can retry it.
                (when (equal? state "failed")
                  (show-error-page session view url error))
+               ;; ADR-109: a page that finished committing is the moment the
+               ;; auto-rules act on it.  The rules are the configuration's and the
+               ;; session's, so the buffer gets the modes its address asks for and
+               ;; loses the ones a rule turned on for a page it has left.  What a
+               ;; mode callback raised is a row in *Messages*: a rule that failed
+               ;; is a report, not a broken load.
+               (when (equal? state "finished")
+                 (for-each (lambda (row) (session-say! session row))
+                           (apply-auto-rules! session buffer)))
                (or (equal? state "finished") (equal? state "failed")))]))]
       ;; A renderer's death is not a load state: the page is gone, and the core's
       ;; answer is the crash page built from the URL the buffer keeps.  The view

@@ -1,3 +1,18 @@
+anansi (1.1.40-1) unstable; urgency=medium
+
+  * Auto-rules: the `auto-rules` configuration row names the sites a mode is
+    turned on for -- a host (which covers its subdomains) or an absolute URL
+    prefix, then the modes to enable there -- and the core applies it when a
+    page commits and on a reload.  A page that matches no rule loses the modes a
+    rule turned on, and a mode toggled by hand is never taken away (ADR-109).
+  * Three commands: `auto-rule-add` reads a rule in a prompt and enables it on
+    this page, `auto-rule-delete` removes a rule this session added, and
+    `list-auto-rules` reports every rule in force and what it matches.
+  * `(anansi auto-rule)` owns what a rule is and which rules match a URL, with
+    no session in the way; the six names join `(anansi api)`.
+
+ -- Josep Bigorra <jjbigorra@gmail.com>  Thu, 31 Dec 2026 15:30:00 +0100
+
 anansi (1.1.39-1) unstable; urgency=medium
 
   * Building without maak: the README and the manual now lead with the routes
