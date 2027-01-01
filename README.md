@@ -37,12 +37,17 @@
 
 ## Status
 
-**Experimental.** anansi runs: two real engines behind one contract, a Guile
+**1.x on Linux.** anansi is past 1.0: the browser and the public Scheme API are
+semver from 1.0, the last tag is `v1.1.41`, and Linux is the tier that ships.
+
+The version does not promise that nothing changes.  macOS and Windows have no
+port yet, Servo is an experiment, and the Emacs Lisp client is a first slice; the
+[release notes](docs/release-notes.md) say what each tag added and the
+[roadmap](docs/roadmap.md) says what is next.
+
+anansi runs: two real engines behind one contract, a Guile
 core that owns the browser state and reloads from source while the window stays
 up, and a Rust host that owns the platform.
-
-The last tag is `v1.1.40`; the [release notes](docs/release-notes.md) say what
-each tag added and the [roadmap](docs/roadmap.md) says what is next.
 
 ### What works today
 
@@ -117,11 +122,11 @@ each tag added and the [roadmap](docs/roadmap.md) says what is next.
 
 ### What is not here yet
 
-- **1.0**: Linux is the tier-1 platform.  macOS and Windows have a platform
-  crate each and no port yet: since `v1.1.21` the macOS crate answers its
-  Library directories and the POSIX capabilities and refuses its twelve
-  framework services by name (ADR-096), while Windows is still a compile-checked
-  stub.
+- **macOS, Windows and the rest of the client**: Linux is the tier-1 platform.
+  macOS and Windows have a platform crate each and no port yet: since `v1.1.21`
+  the macOS crate answers its Library directories and the POSIX capabilities and
+  refuses its twelve framework services by name (ADR-096), while Windows is still
+  a compile-checked stub.
 
   The Emacs Lisp client has its first slice since `v1.1.9` (ADR-049, ADR-083)
   and the rest of M13 (a non-Emacs client double, precise tab and buffer
@@ -170,7 +175,7 @@ program their browser than fill in a settings page.
 
 | Requirement | Why | Notes |
 | --- | --- | --- |
-| Linux (tier 1) | the 1.0 platform | [Wayland](https://wayland.freedesktop.org/), or [X11](https://www.x.org/) with a performance caveat |
+| Linux (tier 1) | the platform anansi ships on | [Wayland](https://wayland.freedesktop.org/), or [X11](https://www.x.org/) with a performance caveat |
 | Rust 1.92+, edition 2024 | the host, the adapter, the tests | `rustup` or the Guix manifest |
 | Guile 3 with [`guile-json`](https://github.com/aconchillo/guile-json), and its development files | the core, and the host's `libguile` boundary | the gate picks an interpreter that can `(use-modules (json))`; `host/crates/guile-safe` links `libguile` through `pkg-config`, so a build needs `pkg-config --modversion guile-3.0` to answer |
 | GTK 4.18 or newer, with its development files | the browser window, and the `anansi-chrome` crate every workspace build compiles | `gtk4-devel` on Void and Fedora, `libgtk-4-dev` on Debian, `gtk4` on Arch; 4.16 is too old for `gtk4-rs`' `v4_18` feature. Build-time only, no display is needed to compile it |
@@ -298,7 +303,7 @@ does the same build, asks the built app its version, the host's version,
 a single-file bundle you can copy to another machine:
 
 ```shell
-maak flatpak-package    # → reports/packaging/flatpak/anansi-1.1.40.flatpak
+maak flatpak-package    # → reports/packaging/flatpak/anansi-1.1.41.flatpak
 flatpak install --user reports/packaging/flatpak/anansi-1.1.40.flatpak
 ```
 

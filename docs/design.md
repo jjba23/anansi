@@ -32,7 +32,7 @@ a file a person can read, copy and rewrite while the browser runs.
 The engine is a replaceable component behind a contract; the browser's behaviour
 — its trees, its keys, its history, its data — belongs to the person using it.
 
-## The engine portfolio (fixed for 1.0)
+## The engine portfolio (fixed at 1.0)
 
 | Engine | Embedding | Status | Milestone |
 | --- | --- | --- | --- |
@@ -205,7 +205,7 @@ where anansi stands and in the issues, not left implicit.
   intercept is worse than an honest gap.
 - Pixel-identical chrome across platforms.  Same state, different renderers.
 - A terminal renderer, WebExtension compatibility in v1, and any young engine
-  as a 1.0 blocker.
+  as a release blocker.
 - A browser inside Emacs, and page text rendered in an editor buffer.
   xwidgets are not a supported embedding and never will be: the Emacs client
   (M13, ADR-049) is a remote control that reads the browser's state and runs its
@@ -224,7 +224,13 @@ where anansi stands and in the issues, not left implicit.
 - Automatic tab grouping heuristics.  A mode may group; the browser does not
   rearrange a user's tabs by itself.
 
-## Success criteria for 1.0
+## What 1.0 had to show
+
+The 1.x line starts at `v1.1.0` (no `v1.0.0` tag was cut), and M8's remaining
+packaging landed in the 1.1.x tags: the pinned CEF runtime in `v1.1.13`, the
+Debian and Void recipes, the Flatpak in `v1.1.38`.  The criteria below are the
+ones each release is held to; what is not met yet is named in
+[the roadmap](roadmap.md).
 
 - Daily driving on Hacker News, GitHub, YouTube, Google Docs (view),
   Wikipedia, a bank and a webmail: video plays, forms submit, IME works,
@@ -357,8 +363,8 @@ and one pull request; a decision that changes an interface is an ADR first;
 `maak ci` is green at every step, and each engine task also runs its
 conformance suite.
 
-1. **Close the remaining 1.0 blockers in M6/M7/M8**, in parallel where they do
-   not touch the same seam.
+1. **Close the loose ends the Linux line left in M6/M7/M8**, in parallel where
+   they do not touch the same seam.
 
    M9 closed in `v1.1.0` (#36, the native widget, ADR-080; #45 closed its last
    named gap by labelling each pane wrapper so the native shape exports the

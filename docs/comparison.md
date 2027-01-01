@@ -1,417 +1,265 @@
-# anansi — Comparison: anansi, Nyxt and other browsers
+# anansi — Comparison: anansi, Nyxt 5 and other browsers
 
-*Where anansi sits beside the browsers it borrows from*
+*anansi beside the browser it is closest to, and the rest of the field*
 
 > This is part of the anansi spec, whose entry point is [the README](../README.md).  The
 > documentation map in the README says which chapter holds what; when the source
 > names a chapter's heading -- "the engine capability matrix", "element hints" --
 > it means that chapter, wherever it now lives.
 
-# What this chapter is, and how to read it
-
-Anansi is not the first keyboard-driven browser, and it is not the first browser
-written in a Lisp.  Nyxt came first to both, and the browsers that came before
-Nyxt -- Conkeror, uzbl, vimperator, Emacs's own EWW -- are the reason a keyboard
-user has habits at all.  This chapter says where anansi stands beside them, at
-length for Nyxt because that is the browser anansi is closest to, and in one
-paragraph each for the rest.
-
-Two rules hold the chapter honest.
-
-**What anansi does is quoted from this tree.**  The claims about anansi are the
-ones [the design](design.md), [the architecture](architecture.md) and
-[the manual](manual.md) make; where a fact has an answer a reader can check
-without trusting prose, it names the answer -- `anansi --engines`,
-`anansi --capabilities`, `anansi --doctor`, or a task in
-[the repository layout](repository.md).
-
-**What another browser does is quoted from its own documentation**, as this
-project's author read it.  Browsers move: a claim about Nyxt or qutebrowser can
-go stale without anything in this tree changing, and where the two disagree the
-other project's manual is right.
-
-A comparison is not a scoreboard.  Every browser here answers a question well,
-and the questions differ.  Anansi answers "what if the browser were a program I
-can rewrite while it runs, with a real engine underneath?" -- and this chapter
-says what that answer costs as well as what it buys.
-
 # The short version
 
-| Browser | Engine(s) | What its policy is | Where it differs from anansi |
+| Browser | Renderer | Policy | Notes |
 | --- | --- | --- | --- |
-| **anansi** | Chromium through CEF, WebKitGTK 6.0, experimental Servo, a mock double | Guile 3 Scheme in a core process of its own | it is the subject of this chapter |
-| **Nyxt** | WebKitGTK, behind a renderer abstraction since Nyxt 3 | Common Lisp on SBCL, in the browser's own image | one Lisp image instead of three processes; one supported renderer instead of a required engine |
-| **qutebrowser** | QtWebEngine (Chromium), optionally QtWebKit | Python and Qt stylesheets, re-sourced from the browser | a program configured in Python rather than a browser that reloads its own behaviour from source |
-| **Vimium, Vimium C, Tridactyl** | the host browser's, through WebExtensions | a JavaScript extension, and for Tridactyl a native messenger | they add a keyboard layer to a browser that keeps its own policy |
-| **luakit, vimb, surf** | WebKitGTK | Lua, or a config file, or `config.h` and a recompile | minimal browsers whose policy is the program |
-| **Emacs EWW** | shr: HTML rendered into an Emacs buffer, no JavaScript engine | Emacs Lisp | EWW renders an editor buffer; anansi renders a page in a real engine and talks to Emacs as a client |
-| **Firefox, Chromium, Brave, LibreWolf** | Gecko, Blink | WebExtensions and a settings UI | they are the browsers anansi takes its engine from, and its keys from Emacs |
-| **Ladybird** | its own LibWeb | in development | a new engine, not a new policy layer |
+| **anansi** | Chromium through CEF required, WebKitGTK 6.0 supported, Servo experimental | Guile 3 Scheme in a core process of its own | the subject of this chapter |
+| **Nyxt 5** | Chromium through CEF by default; WebKitGTK selectable | Common Lisp on SBCL, in the browser's own image | the browser anansi is closest to |
+| **qutebrowser** | QtWebEngine (Chromium), QtWebKit optional | Python and Qt stylesheets | keyboard-driven, configuration as code |
+| **Vimium, Vimium C, Tridactyl** | the host browser's | a JavaScript WebExtension | a keyboard layer, not a browser |
+| **luakit, vimb, surf** | WebKitGTK | Lua, a config file, or `config.h` and a recompile | minimal browsers |
+| **Emacs EWW** | shr, an HTML renderer in Emacs; no JavaScript | Emacs Lisp | a browser in an editor buffer |
+| **Firefox, Chromium, Brave, LibreWolf** | Gecko, Blink | WebExtensions and a settings UI | where anansi's engine comes from |
+| **Ladybird** | its own LibWeb | in development | a new engine, not a policy layer |
 
-# anansi and Nyxt
+# anansi and Nyxt 5
 
-Nyxt is the browser anansi is closest to in spirit (ADR-094 says so where it
-borrows Nyxt's element hints).  Both are free software browsers whose behaviour
-is a Lisp program a person edits: both put a command palette over every
-operation, both label the page's links for the keyboard, both ship modes as
-values you attach to a buffer, and both refuse to hide policy in a settings
-dialog.  A reader who knows Nyxt will read anansi's Scheme quickly; a reader who
-knows anansi will find Nyxt's manual organised the way they expect.
+Both browsers render with a real engine and keep their policy in a Lisp a person
+edits while the browser runs.  Both reach every behaviour through a named command
+with a docstring, label links for the keyboard, ship Emacs and vi key schemes, and
+treat an extension as a file rather than a package from a store.
 
-The differences are not in what you can ask the browser to do.  They are in what
-the browser *is* when it does it.
+What Nyxt 5 is below is read from its release notes for 5.0.0 to 5.4.0 (November
+and December 2026) and from the repository at 5.4.0.  What anansi is comes from
+this tree.
 
-## What the two share
+## What they share
 
-- **The browser is a program, not a panel.**  Nyxt's commands, modes, hooks and
-  prompts are Common Lisp; anansi's are Scheme in
-  [the extensions chapter](extensions.md)'s sense: `define-command`,
-  `define-mode`, `define-key`, hooks and a prompt stack.
-- **A command palette over everything.**  Nyxt's command prompt and anansi's
-  `M-x` both list the live registry with docstrings, filter as you type and
-  take arguments through further prompts.
-- **Element hints.**  Nyxt's `hint` labels the page's links and controls for one
-  keystroke; so does anansi's `hint`, with the labels painted by the page itself
-  so every engine draws them the same way (ADR-094).
-- **The page's outline for the keyboard.**  Nyxt's `jump-to-heading` is
-  anansi's `jump-heading`: the headings of the page as rows a prompt offers.
-- **Modes as values.**  A Nyxt mode attaches to a buffer, adds keys and hooks;
-  an anansi mode is a value with a keymap, a priority, the events it wants, the
-  capabilities it may ask for and the rules it compiles for the host.
-- **Per-site modes.**  Nyxt's auto-rules turn modes on for the URLs they match;
-  so does anansi's `auto-rules` row (`"example.com reader"`), read at start-up and
-  on a reload and applied whenever a page commits, with `auto-rule-add`,
-  `auto-rule-delete` and `list-auto-rules` beside it (ADR-109).  The one
-  difference in the model is what a page that stops matching does: anansi turns
-  off the modes a *rule* enabled and leaves a mode you toggled by hand alone.
-- **Emacs first, vi available.**  Both default to Emacs keys and offer a vi
-  scheme; both are for people who already live in an editor.
-- **Free software, packaged for Guix and Nix.**  Both are in Guix, both have a
-  Nix flake, both install from a distribution package or a Flatpak.
-- **Bookmarks and history as data you own.**  Both keep them on disk in a format
-  the project documents, and both let you export and import.
+- **A command palette over everything.**  Nyxt's `execute-command` and anansi's
+  `M-x` filter the live registry as you type and take arguments in further
+  prompts.
+- **Modes as values.**  A Nyxt mode attaches to a buffer, adds keys and hooks; an
+  anansi mode is a value with a keymap, a priority, the events it wants, the
+  capabilities it may ask for, and the rules it compiles for the host.
+- **Element hints.**  Nyxt's `hint` labels the links and controls the page shows;
+  anansi's `hint` does the same, painting the labels in the page so both engines
+  draw them identically (ADR-094).
+- **The page's outline.**  Nyxt's `jump-to-heading` and `jump-to-heading-buffers`,
+  anansi's `jump-heading`.
+- **Self-description from the running image.**  `describe-command`,
+  `describe-key`, `describe-mode`, a list of every binding in force.
+- **Emacs, vi and CUA key schemes**, with Emacs as the default in both.
+- **Multiple marking.**  Rows in a prompt can be marked and the command runs on all
+  of them (Nyxt's "multiple marking", anansi's `prompt-toggle-mark!`).
+- **Bookmarks with tags, and import from another browser.**
+- **Free software, packaged for Guix and Nix** in both cases.
 
-## Where they part: one image, or three processes
+## The difference that shapes the rest: one image against three processes
 
-Nyxt is a Lisp image that is the browser.  Its Common Lisp runtime on SBCL holds
-the buffers, the modes, the history and the policy, and it drives the GTK and
-WebKitGTK library in the same process: the Lisp object and the page are in one
-address space.
+Nyxt is a single SBCL image.  Buffers, modes, prompts, history and the renderer's
+own objects live in the same Lisp process, and since 5.0 the CEF message loop runs
+on that process's main thread.  The renderer's window, browser and buffer classes
+are installed into Nyxt's own class hierarchy, so a buffer is a Lisp object and a
+page is a slot on it.
 
-Anansi splits the same responsibilities across processes on purpose
-([the architecture](architecture.md)).  A Rust **host** owns the platform: the
-window, the embedded engine, the frame clock, the input router, the compiled key
-map, the derived SQLite index and the socket to the other half.  A Guile 3
-**core** owns the policy: buffers, windows, frames, tabs, workspaces, modes,
-commands, hooks, prompts, the visit tree, bookmarks and the REPL.  And the
-window is a third process while it is open, because GTK 4 and CEF's message pump
-both need the main thread (ADR-043).
+anansi splits the same work across processes on purpose
+([the architecture](architecture.md)): a Rust host owns the platform (the window,
+the engine, the frame clock, the input router, the compiled keymap, the derived
+SQLite index), a Guile 3 core owns the policy (buffers, windows, frames, tabs,
+modes, commands, hooks, prompts, the visit tree, bookmarks), and the window is a
+third process while it is open, because GTK 4 and CEF's message pump both want the
+main thread (ADR-043).
 
-What the split buys:
+The split buys three things.  No Lisp runs in the frame loop or on the input path:
+typing is routed in Rust against a keymap the core compiled.  The core can be
+reloaded from source, or die and be restarted, without the window going away.  And
+an engine is a crate and a capability table, not a class the rest of the browser
+inherits from.
 
-- **Nothing in the frame loop waits on Lisp.**  Typing never crosses into
-  Scheme: the host routes keys against a key map the core compiled and the input
-  path is Rust.  No Guile garbage collection can pause a page.
-- **The core can die or reload without the window going away.**  Reloading a
-  mode is a reload of the core's modules from source, not a patch to a live
-  image; the window, the engine and the pages stay up.
-- **An engine is not a branch.**  Adding one adds a crate and a capability table
-  (see the next section), not a condition in `buffer-load`.
+It costs two things.  A command that touches the page is a message to the host and
+a script in the view, where Nyxt makes a function call.  And there is a protocol
+between the halves that has to be versioned, schema-checked and fuzzed
+([the port contract](port-contract.md)).
 
-What the split costs, and what Nyxt therefore does better:
+## Renderers
 
-- **Immediacy.** In Nyxt the command you type, the function you redefine and the
-  object you inspect are in one image: a SLY session can be attached to the
-  running browser over Nyxt's SLYNK server, and the browser is the debugger.  In
-  anansi the REPL is a socket to a different process than the engine, and
-  patching one function inside the running core is a `M-x` away but not the
-  same thing as evaluating a `defun` in the browser's own image.
-- **Fewer moving parts.** One image, one socket, one supervisor is less code
-  than a launcher, a host, a window and a core with a versioned protocol between
-  them.  Anansi pays for that protocol with a schema, fixtures, a fuzz corpus
-  and a port contract ([the port contract](port-contract.md)).
-- **Round trips.** A command that reads the page is a message to the host and a
-  script in the view; in an image that holds the view, it is a function call.
+Nyxt 5 renders with Chromium.  The 5.0.0 release added a CEF renderer and made it
+the default; the Electron renderer was removed, and WebKitGTK remains available by
+setting `NYXT_RENDERER` to `gtk` at build time.  Nyxt 5 also loads unpacked
+Chromium extensions (Manifest V2 and V3), which the CEF renderer brought with it.
 
-Both designs are deliberate, and neither is a superset: this is the decision
-that most separates the two browsers.
+anansi requires Chromium in the same way, and has since 1.0: a pinned CEF
+distribution ships as a release dependency, and the sandbox is never disabled.
+WebKitGTK 6.0 is a supported second engine rather than a build option -- the gate
+builds without either engine, and `anansi --capabilities` prints the capability
+matrix row by row with the evidence behind each answer.  Servo is an experimental,
+opt-in adapter that is never a release gate (ADR-082).
 
-## Where they part: the engine
+The difference is in what happens when an engine cannot do something.  Nyxt 5's
+5.0.0 notes remove `force-https-mode`, `proxy-mode`, `no-webgl-mode`,
+`no-script-mode` and `certificate-exception-mode` along with the Electron
+renderer.  anansi has those modes and a proxy context per view ([Tor](https://www.torproject.org/)
+or direct), certificate exceptions, and per-site permissions; where WebKitGTK
+cannot honour a rule -- `upgrade`, `redirect`, `headers`, rules that combine
+included and excluded page domains -- anansi refuses it by name with the
+capability's name and a sentence.
 
-Nyxt renders with WebKitGTK through GTK.  Nyxt 3 introduced a renderer
-abstraction so the rendering half is not hard-wired, and that work is where
-Nyxt's own roadmap continues; the renderer you get is WebKitGTK.
+## The language and the configuration
 
-Anansi has a **required** engine and a **portfolio**:
+Nyxt is Common Lisp.  Its configuration is Lisp in the config directory, its
+classes are CLOS classes and its commands are CLOS generic functions.
 
-- **Chromium through CEF** is the engine a tier is not finished without: a
-  pinned CEF distribution and its helper binaries ship as a release dependency,
-  and the sandbox is never disabled.
-- **WebKitGTK 6.0** is the supported second engine on Linux, as an
-  in-process view whose native widget sits in the chrome window's page area
-  (ADR-080), with a capability audit of its own.
-- **Servo** is an experimental, opt-in adapter (`libservo` 0.9, the
-  `servo-runtime` feature off by default), never a release gate, honest about
-  every gap it has (ADR-082).
-- **A mock** is the scripted double the gate runs the engine contract against.
+anansi is Guile 3 Scheme, configured with `(anansi!)` forms that only name rows
+from an inventory in `config/key-specs.scm` -- name, type, default, clamp,
+documentation.  The docs-consistency gate fails when the manual's settings table
+disagrees with that inventory, so a setting has one home.  `(anansi api)` is the
+public surface: the docs gate refuses any exported procedure without a docstring,
+and `docs/api.md` is generated from the live module.
 
-One `Engine` contract hides the difference, and no policy in the core branches
-on the engine's name.  A capability an engine lacks is a named, tested refusal
-with a sentence, not a stub that pretends; `anansi --capabilities` prints the
-whole matrix with the evidence behind each row, and `anansi --engines` says what
-this build carries.
+Both reload: Nyxt by redefining in the running image, anansi by reloading the
+core's modules from source and re-applying `config.scm` with `M-x reload-config`,
+which keeps buffers, layout and scroll positions.
 
-The trade is plain.  Anansi gets Chromium's compatibility (video, video
-conferencing, complex web apps), a second engine that proves the contract is a
-contract, and a capability table a user can read before they are surprised.  It
-also carries a browser's worth of third-party code as a release dependency and
-inherits Chromium's security cadence as release work.  Nyxt carries WebKitGTK
-as a system library and installs smaller.
+## Tabs, panels and history
 
-## Where they part: the language
+anansi's tabs are a forest per workspace: a tab opened from another is its child,
+groups are named, coloured and collapsible nodes of the same forest, closing is
+undoable, and an unloaded tab keeps its modes and history and reloads when you
+activate it.  A split lives inside a tab, so switching tabs never loses a layout.
 
-Nyxt is Common Lisp and anansi is Guile 3 Scheme.  Both are Lisps a person can
-extend in, and the two differ exactly where a browser's extension language is
-interesting.
+Nyxt 5's model is buffers reached by name, with splits in a window and, since 5.1,
+**panels**: a buffer list, a history list, a buffer's own history, bookmarks, a
+minimap of the page, the page's outline, and an annotation list, all beside the
+page and resizable.  anansi has none of those panels, and no equivalent of the
+minimap or the annotation list.
 
-- **The dialect and the module system.**  Nyxt is one image's package and class
-  system: `defmethod`, CLOS classes, special variables.  Anansi is Guile's
-  module system with a checked public surface: `(anansi api)` is the only stable
-  import, records carry their own predicates and accessors, and the docs gate
-  refuses an exported procedure without a docstring.
-- **Configuration is declared, not just evaluated.**  Anansi's settings are an
-  inventory of rows -- name, type, default, clamp, documentation -- in
-  `config/key-specs.scm`, and the docs-consistency gate fails when the manual's
-  settings table disagrees with the inventory.  A Nyxt setting is a slot with an
-  initform, which is more flexible and has no second copy to drift, because it
-  has no generated table to drift from.
-- **Reloading.**  Anansi's core reloads its modules from source while the window
-  stays up, and `M-x reload-config` applies an edited `config.scm` at once.  In
-  Nyxt a redefinition lands in the running image, which is the stronger version
-  of the same idea.
-- **The client.**  Anansi's Emacs support is an opt-in client endpoint on
-  `client.sock` (ADR-049, ADR-083): Emacs reads a projection of the session and
-  runs commands by name, and renders nothing.  Nyxt's Emacs story is the other
-  way round -- Emacs is the editor that attaches to Nyxt, not a client the
-  browser knows about.
+anansi's history is a **visit tree**: going back and then somewhere else adds a
+branch instead of truncating one, and a buffer's back and forward are a cursor
+over a path in it.  Nyxt 5's buffer history lists the last hundred visits of a
+buffer with a preview (5.4.0); its 5.0.0 notes say the README no longer advertises
+history as a tree.
 
-## Where they part: the state a browser owns
+## What Nyxt 5 has and anansi does not
 
-- **Tabs are a tree.**  Anansi's tabs are a forest per workspace: a tab opened
-  from another is its child, groups are named, coloured and collapsible interior
-  nodes of the same forest, and the strip is one of four presentations of that
-  model (horizontal, vertical left, vertical right, off).  Closing pushes onto a
-  twenty-deep reopen stack, and an unloaded tab keeps its buffer, cursor, modes
-  and history and reloads on activation.
+| Nyxt 5 | anansi |
+| --- | --- |
+| side panels: buffers, history, bookmarks, minimap, outline, annotations, hotkeys | no panels |
+| a terminal: a shell on an in-process pseudoterminal, drawn with libghostty, with a copy mode | none |
+| annotations on pages | none |
+| nosave (private) buffers | none |
+| an MCP server (5.3.0) | none |
+| unpacked Chromium extensions, Manifest V2 and V3, with `install-web-extension` | no WebExtensions; a mode is a Scheme file |
+| ten themes, and the Settings page that lists them | light, dark or system, over faces you rewrite |
+| an authenticator (TOTP, 5.0.0) | passwords through pass, KeePassXC and 1Password |
+| built on SBCL 2.6.10, with a debugger and an inspector in the browser's image | the core can be attached to from a REPL; the image is not the browser |
+| AppImage, a signed macOS app bundle, Flatpak | Guix, Nix, Debian, Void, Flatpak, and `maak install` from a checkout |
+| macOS, with a CUA scheme that binds Command | no port; the macOS crate answers its library paths and refuses its framework services (ADR-096) |
+| Windows (announced as in development) | a compile-checked stub |
+| a longer history and a much larger user base | released 1.x on Linux since `v1.1.0` |
 
-  Nyxt's model is buffers in a window's pane tree, with the prompt as the index:
-  you reach a buffer by naming it, not by finding it in a strip.
-- **The visit tree.**  Anansi's history is a tree of visits, not a list: going
-  back and then somewhere else adds a branch, a buffer's back and forward are a
-  cursor over a path in it, and exporting and re-importing yields the same tree.
-- **Splits inside tabs.**  A split lives in a tab's frame, so switching tabs
-  never throws a layout away, and each pane can hold its own independent buffer.
-- **Modes that state rules instead of running code.**  An anansi mode does not
-  sit on the request or content path.  It states rules -- block, allow, upgrade
-  or set headers on a request; a stylesheet or a script for content; selectors
-  to include or exclude from hinting -- and the host applies them.  A rule the
-  host cannot apply is refused where the mode is defined, because a policy that
-  silently does nothing is worse than a missing feature.
-- **Adblocking from standard lists.**  The `adblock` mode compiles Adblock
-  Plus/EasyList sheets, hosts files and bare hostnames in the core into
-  engine-neutral block, allow and element-hiding rules (ADR-103), and its report
-  names the rule classes the engine contract cannot apply yet.
+## What anansi has and Nyxt 5 does not
 
-## Where they part: the data formats
+- **Per-site modes from the configuration.**  `auto-rules` (ADR-109): a row of
+  `"PATTERN mode ..."` lines, each a host (covering its subdomains) or a URL
+  prefix, applied when a page commits and on a reload.  A mode a rule turned on is
+  turned off again on a page that no longer matches; a mode you toggled by hand is
+  never taken away.  Nyxt 3 had auto-rules; 4.0 and 5 dropped them, and the
+  difference in anansi is that the rule is a configuration row rather than a
+  Lisp predicate.
+- **A proxy context per view**, and certificate exceptions, and `force-https`,
+  `blocklist`, `no-image`-style modes -- the five Nyxt 5 removed in 5.0.0.
+- **A second engine through one contract.**  Both engines pass the same
+  conformance suite and probe; a buffer can be switched from WebKit to Chromium
+  and keep its buffers, modes, history and keys, and no policy branches on the
+  engine's name.
+- **A history that branches.**  The visit tree is a tree in the data model, not a
+  list with previews.
+- **The gate.**  A frozen port contract, the conformance suite, budget ceilings, a
+  protocol fuzz corpus, a soak, an SBOM and a byte-reproducible release run
+  ([the quality chapter](quality.md)).
+- **An editor client on a socket of its own.**  `client.sock` is a versioned,
+  token-checked protocol with a projection of the session; `editors/emacs/` is the
+  client, byte-compiled and tested against a protocol double with no core
+  ([the manual](manual.md)).
 
-Anansi writes its own data as Scheme and reads other people's:
-
-- **Bookmarks** are one `lenkesamler` file, read and written unchanged by that
-  sibling project, and importing a browser export and exporting HTML, XBEL, Org,
-  Markdown, CSV or JSON are commands.
-- **A crawl** of one site becomes an outline and a sitemap through `araneola`,
-  as a supervised job that never touches the frame loop.
-- **Passwords** come from an injected backend: `pass`, KeePassXC's CLI and
-  1Password's, each an adapter behind one interface (ADR-054, ADR-105),
-  matched on the canonical website origin.
-- **A proxy context** is a core value a view is turned with -- Tor or direct --
-  rather than a global switch (ADR-055).
-- **The index** is SQLite, and it is derived: rebuildable, never the truth,
-  never queried with SQL from Scheme.
-
-## Where they part: the platform, the licence, the packaging
-
-| | anansi | Nyxt |
-| --- | --- | --- |
-| Licence | MIT | GPL-3.0 |
-| Implemented in | Rust host, Guile 3 core | Common Lisp on SBCL, with GTK and WebKitGTK through FFI |
-| Tier-1 platform | Linux | Linux (and the BSDs) |
-| Other platforms | macOS and Windows crates exist and refuse their services by name (ADR-096); no port yet | macOS support has come and gone across major versions |
-| Packaging | Guix, Nix, Debian, Void, Flatpak, and `maak install` from a checkout | Guix, Nix, Flatpak and distribution packages |
-| WebExtensions | not in v1, and a named non-goal | no |
-| Maturity | pre-1.0, experimental, two engines behind one contract | a longer history, a released 3.x line and a wider user base |
-
-## What Nyxt has that anansi does not
-
-- **An image you can debug.**  A live CLOS image with the inspector, the
-  debugger and the condition system behind it is a different kind of hackable
-  than a module that reloads from source.
-- **One renderer, delivered.**  Nyxt ships one engine and makes it work: no
-  capability matrix, no per-engine refusals, no "which engine did I build".
-- **Years of users.**  A larger mode collection written by other people, a
-  longer issue history and more of the failures a browser only learns from a
-  crowd.
-- **Batteries a first-time user notices.**  Nyxt's own manuals, its status and
-  message buffers and its prompt ergonomics have had more hands on them.
-
-## What anansi has that Nyxt does not
-
-- **Chromium as a first-class engine.**  Sites that only work in Blink work here,
-  and a second engine behind the same contract is the price of admission for the
-  first one.
-- **Policy in a process that can crash.**  The core restarts without losing the
-  window, and no Lisp runs on the frame or input path (a design invariant, and
-  the budget bench gates the input latency).
-- **Tabs as a tree, and workspaces.**  Parent tabs, named collapsible groups,
-  drag or keyboard re-parenting, pinning, idle unloading, subtree close, an
-  undoable close and a visit tree that branches.
-- **The gate.**  A frozen port contract, an engine conformance suite that runs
-  against the mock, Chromium and WebKitGTK, budget ceilings, a fuzz corpus for
-  the protocol, a soak, an SBOM and a reproducibility check in the release
-  ritual ([the quality chapter](quality.md)).
-- **An Emacs client as a first-class endpoint.**  `client.sock` is a protocol
-  with a version, a token and a documented projection, with an Emacs Lisp client
-  and an ERT suite that needs no core.
-- **Modes that state rules the host applies**, with the refusal at definition
-  time rather than at run time.
-
-# anansi and the other browsers
-
-The rest of the field is easier to place, and none of it is a rival: each
-browser below solved a part of the problem anansi also solves, in a way anansi
-chose partly to copy and partly to refuse.
-
-## The keyboard layers: Vimium, Vimium C and Tridactyl
-
-These are extensions, not browsers.  Vimium and Vimium C add vi-like keys,
-element hints and a command line to Chrome or Firefox through WebExtensions;
-Tridactyl does the same for Firefox with a configuration language of its own
-and a native messenger for the things an extension cannot reach.
-
-They are what most people mean by "keyboard-driven browser" today, and they are
-genuinely good at it.  What they cannot be is a browser whose policy is its
-own: an extension sees the tabs, the bookmarks and the page the browser's
-extension API exposes, and everything below that -- the engine, the network
-stack, the profile, the proxy, the certificate exceptions -- stays the host
-browser's.  Anansi is a browser, so a mode can state a request rule that the
-host applies before the engine sees the request at all.
-
-ADR-094's own note is that anansi's hints come after Nyxt's, and Nyxt's after
-Vimium's, and Vimium's after Emacs's `ace-link`.
-
-## The minimal WebKitGTK browsers: luakit, vimb and surf
-
-A short line of programs -- luakit in Lua, vimb in C with a config file, surf
-from suckless with `config.h` and a recompile -- make the same bet: a browser is
-a widget, a key map and a config file.
-
-They are small, fast and legible, and anansi borrows their lesson that a
-browser's policy can be a file.  What they do not have is a policy process
-separate from the display, a model of tabs and splits richer than a list, or a
-second engine: WebKitGTK is the program.  When WebKit cannot do a thing, the
-browser cannot do it either, and there is no capability to name.
+# The rest of the field
 
 ## qutebrowser
 
-qutebrowser is the closest thing in the wider world to anansi's ergonomics: a
-keyboard-driven browser with a command line over everything, hints, tabs, a
-prompt for every argument, and a config that is code.
+The closest thing outside the Lisp world: a keyboard-driven browser with a command
+line over everything, hints, tabs and a configuration that is code.  It is a
+Python application over Qt and QtWebEngine, and its configuration is Python plus
+Qt stylesheets, re-sourced when you ask.  anansi's disagreement is not about the
+keys; it is that anansi's policy is a separate process that reloads from source,
+its engines are behind a capability table rather than Python branches, and its
+engine contract is something a conformance suite can fail.
 
-The difference is the shape of the code.  qutebrowser is a Python application
-over Qt and QtWebEngine (Chromium, behind Qt's layer), and its config is Python
-plus Qt stylesheets, re-sourced from the browser when you ask it to be.  Anansi
-puts its policy in a Guile core that reloads from source while the window stays
-up, keeps the Rust host below it free of policy, states engine differences as a
-capability table rather than a set of Python branches, and treats the engine
-contract as a thing a conformance suite can fail.
+## The keyboard layers: Vimium, Vimium C, Tridactyl
 
-Both projects gate themselves; qutebrowser's tests and anansi's `maak ci` are
-each serious.  The bet each makes about where behaviour should live is what
-differs.
+WebExtensions for Firefox and Chrome that add vi-like keys, element hints and a
+command line.  They are what most people mean by a keyboard-driven browser.  What
+they cannot be is the browser's policy: they see what a WebExtension API exposes,
+and the engines, the request path, the profile, the proxy and the certificate
+store stay the host browser's.  anansi's hints follow Nyxt's hints, Nyxt's follow
+Vimium's, and Vimium's follow Emacs's `ace-link`.
+
+## luakit, vimb, surf
+
+Small WebKitGTK browsers whose configuration is a Lua file, a config file, or
+`config.h` and a recompile.  They are the shortest proof that a browser's policy
+can be a file, and anansi takes that part.  They have no policy process apart from
+the display, no model of tabs richer than a list, and one renderer: when WebKit
+cannot do something there is no capability to name.
 
 ## Emacs EWW
 
-EWW -- the Emacs web wowser -- is a browser written in Emacs Lisp that renders
-HTML into an Emacs buffer through shr.  It is the purest form of "the browser is
-my editor", and for reading documentation it is excellent.
+EWW renders HTML into an Emacs buffer through shr and has no JavaScript engine.
+Reading documentation in it is pleasant and it cannot run the web anansi's engines
+run.  Emacs ships a WebKit widget, and anansi lists a browser inside Emacs as a
+non-goal ([the design](design.md)): the Emacs client in `editors/emacs/` reads the
+session and runs commands by name, gets no pixels, reads no page text and writes no
+tree, and the page stays in anansi's window.
 
-It has no JavaScript engine of its own, so it cannot run the web anansi's
-engines run.  Emacs does ship a widget that embeds WebKit, and anansi lists a
-browser inside Emacs -- and page text rendered in an editor buffer -- among its
-non-goals: the Emacs client in `editors/emacs/` is a remote control that reads
-the browser's session and runs commands by name, gets no pixels, reads no page
-text and writes no tree (ADR-049).  The engine still renders in anansi's window.
+## Firefox, Chromium, Brave, LibreWolf
 
-EWW and `ace-link` and `which-key` are, of course, where anansi's keys come
-from.
+anansi's Chromium comes from the same codebase, and these are the browsers most of
+its users' tabs are in today.  They have WebExtensions, a settings UI, sync, DRM
+and a security team; anansi has a live Lisp for policy and no settings page.  Gecko
+is out of scope ([the design](design.md)): it has no supported desktop embedding
+API, and supporting it would force a second architecture.
 
-## The mainstream engines: Firefox, Chromium, Brave, LibreWolf
+## Ladybird and Servo
 
-Anansi's Chromium is CEF's Chromium, and the mainstream browsers are where most
-of its users' tabs live today.  They are not the alternative to anansi; they are
-the engine underneath it, and the setting anansi deliberately refuses to
-reimplement.
-
-What they have that anansi does not: WebExtensions, a settings UI, sync, DRM,
-a decade of compatibility work and a security team.  What anansi has that they
-do not: a live Lisp for browser policy, no settings page to click through, and
-the ability to write the behaviour down in a file that reloads while the window
-stays up.
-
-Gecko is out of scope by design ([the design](design.md)): it has no supported
-desktop embedding API, and supporting it would force a second architecture.
-
-## The new engines: Ladybird and Servo
-
-Ladybird writes its own engine, LibWeb, in the open; Servo writes one in Rust.
-Neither is a policy layer: a new engine is a new renderer, and a browser that
-uses it still decides how tabs, keys and history work.
-
-Anansi's answer is the capability matrix.  Servo is an opt-in experimental
-adapter behind `servo-runtime`, never a release gate, with its gaps named
-(ADR-082); Ladybird is a distant, unplanned possibility that gates nothing.  A
-young engine is not a thing to promise a user and then quietly fail to render
-their bank in.
+Both write their own engine -- LibWeb and Servo -- and neither is a policy layer.
+anansi treats a young engine as an adapter with a capability table: Servo is
+opt-in, experimental and never a release gate (ADR-082), and Ladybird is an
+unplanned possibility that gates nothing.
 
 # What anansi does not claim
 
-- **It is not 1.0.**  Linux is the tier-1 platform; macOS answers its library
-  directories and its POSIX capabilities and refuses its framework services by
-  name (ADR-096), and Windows is a compile-checked stub.
-- **Its engines are not interchangeable in pixels.**  Anansi normalises browser
-  behaviour, not page pixels: each engine's rendering, codecs and compatibility
-  are its own, and a capability one engine lacks is refused with a sentence.
-- **Chromium still refuses a document-start rule** and has no document-start
-  preload; WebKit refuses `upgrade`, `redirect`, `headers` and rules combining
-  included and excluded page domains; a WebKit pre-edit is not drawn in a page.
-- **No WebExtensions**, in v1 or planned for it.  A mode is a Scheme file, not a
-  packaged extension.
-- **No browser inside Emacs.**  The Emacs client is a remote control.
-- **No terminal renderer**, and no HTML parser, CSS engine, text layout or
+- **No macOS and no Windows.**  Linux is the tier-1 platform.  The macOS crate
+  answers its library directories and its POSIX capabilities and refuses its
+  framework services by name (ADR-096); Windows is a compile-checked stub.
+- **The engines are not interchangeable in pixels.**  anansi normalises browser
+  behaviour, not page pixels.  Chromium has no document-start preload; WebKitGTK
+  refuses `upgrade`, `redirect`, `headers` and rules that combine included and
+  excluded page domains, does not draw a pre-edit in a page, and skips video on a
+  WebKitGTK without GStreamer's good plugins.
+- **No WebExtensions**, in 1.x or planned for it.
+- **No terminal, no panels, no minimap, no annotations, no MCP server.**  Nyxt 5
+  has all five; anansi has the tab strip, the mode line, the echo area and prompts.
+- **No browser inside Emacs**, and no HTML parser, CSS engine, text layout or
   compositor of its own.
-- **Not as mature as Nyxt.**  Anansi is the younger project by years, with fewer
-  users, fewer third-party modes and fewer years of a crowd finding its bugs.
+- **Not as old as Nyxt.**  Nyxt 5 is the fifth major line of a browser that has
+  been public since 2018, with a larger user base and more third-party modes.
 
-# Where each of these is a better choice
+# Where each of these is the better choice
 
-- **Nyxt**, if you want one image you can debug, a single renderer that ships,
-  or a project with a longer history.
-- **qutebrowser** for now, or **Vimium C** today, if you want a keyboard-driven
-  browser without building from a Lisp toolchain -- and on Windows or macOS,
-  where anansi has no port yet.
-- **luakit or surf**, if you want a browser whose entire source you can read in
-  an afternoon, with no Lisp process in the middle.
-- **EWW**, if the page you want is text and the editor you are in is Emacs.
-- **anansi**, if you want a real engine, tabs that are a tree, a Lisp that
-  reloads while the window stays up, and a browser whose behaviour is a file you
-  own.
+- **Nyxt 5**, for panels, a terminal in the browser, annotations, private buffers,
+  WebExtensions, or macOS today.
+- **qutebrowser** or **Vimium C**, for a keyboard-driven browser without a Lisp
+  toolchain, and on a platform anansi does not ship on.
+- **luakit or surf**, for a browser whose whole source you can read in an afternoon
+  with no Lisp process in the middle.
+- **EWW**, for a text page inside Emacs.
+- **anansi**, for Chromium and WebKitGTK behind one contract, tabs that are a tree,
+  a Lisp that reloads while the window stays up, per-view proxy contexts, and a
+  browser whose behaviour is a file you own.

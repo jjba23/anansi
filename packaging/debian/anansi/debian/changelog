@@ -1,3 +1,16 @@
+anansi (1.1.41-1) unstable; urgency=medium
+
+  * Documentation release.  The comparison chapter is rewritten against Nyxt 5
+    (its CEF default renderer, unpacked Chromium extensions, panels, terminal,
+    annotations, nosave buffers, MCP server and themes; the five modes 5.0.0
+    removed and anansi still has; auto-rules as a Nyxt 3 feature Nyxt 4 and 5
+    dropped; BSD-3-Clause) in plainer prose with every claim attributed.
+  * The README, the design chapter and the roadmap stop saying anansi is not yet
+    1.0: the 1.x line starts at v1.1.0, no v1.0.0 tag was cut, and the version
+    is not a promise that nothing changes.
+
+ -- Josep Bigorra <jjbigorra@gmail.com>  Thu, 31 Dec 2026 18:00:00 +0100
+
 anansi (1.1.40-1) unstable; urgency=medium
 
   * Auto-rules: the `auto-rules` configuration row names the sites a mode is

@@ -5,8 +5,8 @@
 # Where the work is tracked
 
 The task list is not a document in this tree.  Every open task is a GitHub
-issue, grouped by the milestone that has to finish before 1.0 or before the
-next engine or platform.  A task keeps its stable id (`M6-01`) in the title and
+issue, grouped by the milestone that finishes an engine, a platform or a release
+line.  A task keeps its stable id (`M6-01`) in the title and
 in the branch, so old references still resolve.
 
 | Milestone | Tracking issue | Tasks |
@@ -23,8 +23,9 @@ the exit criteria; each task issue holds its scope and its "done when".
 
 # The active plan (2026-12-30, v1.1.35)
 
-M9 is closed; the Linux 1.0 blockers in M6/M7/M8 are what stands between this
-tree and 1.0.0.
+anansi is on the 1.x line: `v1.1.0` is the first 1.x tag, M8's packaging is what
+1.0 asked for, and the line has run to `v1.1.40` since.  What is left of the
+Linux line is the loose ends in M6/M7/M8 below.
 The order below is what the tree expects next, not a promise of dates; each
 issue is the authority on its own scope and "done when".
 
@@ -51,7 +52,7 @@ WebKit budgets) in `v0.51.0` (ADR-072), #41 (M9-10) and #40 (M9-04) in `v0.53.0`
 Every one of M9's ten task lines is closed and #18's exit criteria are verified;
 the milestone's release is 1.1.0.
 
-## Close the Linux 1.0 blockers beside M9 (M6/M7/M8)
+## The Linux loose ends beside M9 (M6/M7/M8)
 
 | Issue | Task | What settling it means |
 | --- | --- | --- |
@@ -67,7 +68,7 @@ the milestone's release is 1.1.0.
 
 The v1.1.0 and v1.1.1 cycles left five issues of their own, grouped under the
 **WebKit follow-ups (post-1.1.0)** milestone and M7/M8 where they belong; none of
-them is a 1.0 blocker:
+them holds a release:
 
 - [#45](https://github.com/jjba23/anansi/issues/45): settled in `v1.1.6` -- each pane wrapper is a labelled accessible
   group (`anansi webkit view <n>`), so the native shape exports each view's own
@@ -187,6 +188,21 @@ config-directory fallback, the launcher's environment variable and reload
 across buffers; the manual, extensions chapter, core chapter, repository map
 and ADR index describe the path.  The tree's version stays `v1.1.35` until a
 release cuts it.
+
+## Settled in v1.1.41: the comparison against Nyxt 5, and 1.x said out loud
+
+A documentation release.  `docs/comparison.md` is rewritten against Nyxt 5 rather
+than Nyxt 3: 5.0.0 made CEF the default renderer and loads unpacked Chromium
+extensions, 5.1 to 5.4 added panels, a terminal, annotations, nosave buffers, an
+MCP server and ten themes, and 5.0.0 removed `force-https-mode`, `proxy-mode`,
+`no-script-mode`, `no-webgl-mode` and `certificate-exception-mode`.  Auto-rules
+were a Nyxt 3 feature (`auto-rules.lisp` in 3.12.0) that Nyxt 4 and 5 no longer
+have, which ADR-109's context now records, and Nyxt's source is BSD-3-Clause.  The
+chapter is plainer and attributes every claim.
+
+The README, `docs/design.md` and this file stop saying anansi is not yet 1.0: the
+1.x line starts at `v1.1.0`, no `v1.0.0` tag was cut, and the version is not a
+promise that nothing changes.
 
 ## Settled in v1.1.40: a mode for the site you are on
 
@@ -647,7 +663,7 @@ output's manifest records the commit, the sites and the tools.
 ## Settled in v1.1.13: the pinned CEF runtime is a package (#43)
 
 M8-06 ([#43](https://github.com/jjba23/anansi/issues/43), ADR-088) was the last
-in-tree packaging blocker for 1.0: both package recipes left the `cef-runtime`
+in-tree packaging blocker: both package recipes left the `cef-runtime`
 feature off, so an **installed** anansi answered WebKit and no Chromium -- the
 pinned runtime reached only a developer's cache, through `maak cef-fetch`.
 
@@ -756,6 +772,7 @@ control rather than a renderer; its first slice is `v1.1.9`'s).
 
 | Tag | What it is | Installable |
 | --- | --- | --- |
+| `1.1.41` | docs: the comparison chapter rewritten against Nyxt 5 -- CEF as Nyxt 5's default renderer, its unpacked Chromium extensions, the panels, terminal, annotations, nosave buffers, MCP server and themes it added, the five modes 5.0.0 removed and that anansi still has, auto-rules as a Nyxt 3 feature Nyxt 4 and 5 dropped (ADR-109's context), BSD-3-Clause and a plainer chapter with each claim attributed -- and anansi's 1.x status said plainly in the README, the design chapter and the roadmap (the 1.x line starts at `v1.1.0`; no `v1.0.0` tag was cut) | yes |
 | `1.1.40` | auto-rules, the modes a site turns on (ADR-109): an `auto-rules` row of `"PATTERN mode ..."` lines -- a host, which covers its subdomains, or an absolute URL prefix -- read at start-up and on a reload and applied again whenever a page commits, with the modes a rule enabled recorded on the buffer so a page that stops matching turns them off and a mode toggled by hand is never taken away; `auto-rule-add`, `auto-rule-delete` and `list-auto-rules` as the commands, `*Auto-rules*` as the report, `(anansi auto-rule)` as the internal module and six names in `(anansi api)`, with `docs/api.md` regenerated and `(veritas unit auto-rule)` as the proof | yes |
 | `1.1.39` | building without maak: the README and the manual lead with the routes that need no task runner -- `flatpak-builder` (or Flathub's `org.flatpak.Builder` app, with `--disable-rofiles-fuse` and from the clone's directory) over `packaging/flatpak`'s manifest, and `cargo build --release --locked --features anansi-host/webkit-runtime` plus `guile scripts/install.scm` for a checkout -- with `maak flatpak-package`/`maak install` documented as the conveniences that also smoke and bundle; the manual names Guile 3's development files on `pkg-config`'s path as the build-time prerequisite `host/crates/guile-safe` implies (ADR-108's update) | yes |
 | `1.1.38` | the Flatpak (M8-08, ADR-108): `packaging/flatpak/org.jointhefreeworld.anansi.yml` builds bdw-gc 8.2.12, Guile 3.0.11 and guile-json 4.8.0 into the GNOME 51 runtime and installs this workspace with the WebKitGTK engine through `scripts/install.scm`; an appdata module renames the desktop entry, icon and AppStream metadata to `org.jointhefreeworld.anansi`; `maak flatpak-package` builds, smokes (`--version`, `--doctor`, `--engines` in the build sandbox) and bundles it, skipping by name without flatpak or a builder; `maak release-check` reads the metadata's newest release and the packaging CI job runs the task | yes |
@@ -857,7 +874,7 @@ control rather than a renderer; its first slice is `v1.1.9`'s).
 M0–M5 are done and their issues are closed or never opened, and M9 is done (#36
 closed in `v1.1.0`, ADR-080).
 
-What is left before 1.0.0 is the Linux blockers beside it: M6 has #2 open (with
+What is left of the Linux line is the loose ends beside it: M6 has #2 open (with
 #28 for the runner image); Chromium's permission handler (#30, M6-01c) settled
 in `v1.1.7`; M7 has every task settled -- #10 (M7-03, accessibility) in `v1.1.8`
 and #11 (M7-04) with ADR-084 -- with #42 closed in `v0.54.0` (its client-wire

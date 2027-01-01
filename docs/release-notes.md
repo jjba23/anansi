@@ -1,3 +1,56 @@
+# v1.1.41 -- the comparison against Nyxt 5, and 1.x said out loud
+
+This is `v1.1.41`.  A documentation release: no browser change.
+
+## The comparison chapter, rewritten against Nyxt 5
+
+`docs/comparison.md` was written against Nyxt 3.  Nyxt is on 5.4.0, and 5.x is a
+different browser from the one the chapter described.
+
+- **The renderer.**  Nyxt 5.0.0 added a CEF renderer and made it the default;
+  the Electron renderer was removed and WebKitGTK remains selectable by setting
+  `NYXT_RENDERER` to `gtk`.  Nyxt 5 also loads unpacked Chromium extensions,
+  Manifest V2 and V3.  anansi requires Chromium the same way, and answers for a
+  second engine with a capability matrix rather than a build option.
+- **What Nyxt 5 added that anansi has no equivalent of**: side panels (buffers,
+  history, bookmarks, minimap, outline, annotations, hotkeys), a terminal drawn
+  with libghostty, annotations, nosave buffers, an MCP server (5.3.0), ten
+  themes, an authenticator, macOS (signed app bundle), Windows in development.
+- **What Nyxt 5 removed**: `force-https-mode`, `proxy-mode`, `no-webgl-mode`,
+  `no-script-mode` and `certificate-exception-mode`.  anansi has all five, and a
+  proxy context per view.
+- **Auto-rules are a Nyxt 3 feature.**  Nyxt 3.12.0 shipped `auto-rules.lisp` --
+  rules with a URL test and the modes to include or exclude; Nyxt 4.0 and 5 have
+  no such file and no such name.  anansi's `auto-rules` row (ADR-109) takes the
+  idea from a release Nyxt no longer has, and ADR-109's context now says so.
+- **Licence.**  Nyxt's source is BSD-3-Clause (Atlas Engineer LLC); the chapter
+  said GPL-3.0.
+
+The chapter is also plainer.  Each claim about Nyxt 5 is attributed to its
+release notes for 5.0.0 to 5.4.0 or to the repository at 5.4.0, the claims about
+anansi are the tree's own, and the hedging asides ("a comparison is not a
+scoreboard") and the bold lead-ins are gone.  The rest of the field -- qutebrowser,
+Vimium and Tridactyl, luakit, vimb and surf, EWW, the mainstream engines,
+Ladybird -- is one short section each.
+
+## anansi is 1.x, and the version says only what it says
+
+The README opened its status with "**Experimental**" and listed **1.0** under
+"What is not here yet", the design chapter called its engine portfolio "fixed for
+1.0" and its roadmap said the Linux 1.0 blockers stood between the tree and
+1.0.0.  The tree has been on 1.x since `v1.1.0`.
+
+- The README now says what is true: semver from 1.0, `v1.1.40` was the last tag
+  (this one is next), Linux is the tier that ships.  The version is not a promise
+  that nothing changes -- macOS and Windows have no port, Servo is an experiment,
+  the Emacs Lisp client is a first slice.
+- `docs/design.md`'s "what 1.0 had to show" notes that the 1.x line starts at
+  `v1.1.0` (no `v1.0.0` tag was cut) and that M8's remaining packaging landed in
+  the 1.1.x tags: the pinned CEF runtime in `v1.1.13`, the Debian and Void
+  recipes, the Flatpak in `v1.1.38`.
+- `docs/roadmap.md`'s active plan no longer puts 1.0.0 ahead of the tree: what is
+  left of the Linux line is the loose ends in M6/M7/M8, and the ports come after.
+
 # v1.1.40 -- a mode for the site you are on
 
 This is `v1.1.40`.  A mode whose answer is the site -- reader on the articles of

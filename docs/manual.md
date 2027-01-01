@@ -147,7 +147,7 @@ another machine:
 
 ```shell
 maak flatpak-package                                   # build, smoke, write the bundle
-flatpak install --user reports/packaging/flatpak/anansi-1.1.40.flatpak
+flatpak install --user reports/packaging/flatpak/anansi-1.1.41.flatpak
 flatpak run org.jointhefreeworld.anansi
 ```
 

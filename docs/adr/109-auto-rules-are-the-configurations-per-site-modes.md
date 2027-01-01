@@ -19,9 +19,11 @@ small; small web is for the corners of the web a person wants quiet.  Today the
 only answer is to press the toggle on each page, every time, which is the
 settings-page habit this browser exists to refuse.
 
-Nyxt answers this with auto-rules: a list of `(URL-pattern . modes)` pairs the
-browser applies when a buffer's URL matches.  It is the one Nyxt feature the
-comparison chapter could not claim an equivalent of.
+Nyxt had auto-rules in its 3.x line: a list of rules, each a URL test and the
+modes to include or exclude, kept in an auto-rules file and applied when a
+buffer's URL matched (`auto-rules.lisp` in the 3.12.0 source).  Nyxt 4 and 5
+dropped it, so this is a feature anansi takes from a Nyxt release that no longer
+has it.
 
 Two shapes were possible for anansi.  A mode could compile its own matching
 rules, as `adblock` compiles filter lists, and each mode would answer "does this
