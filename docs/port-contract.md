@@ -121,7 +121,7 @@ window's input method.
 | `tabs` | object | `{"revision":0,"rows":[]}` | the tab strip: `{revision, rows: [TabRow]}` |
 | `prompt` | object or `null` | `null` | the open prompt, or `null` |
 | `faces` | object | `{"theme":"system","light":"","dark":""}` | the core's stylesheets and the theme that chose them |
-| `layout` | object | `{"interface":"browser","strip-position":"horizontal","strip-width":20,"strip-title-max-chars":32,"strip-close-glyph":"×"}` | the chrome's arrangement: the interface, the tab strip's placement and its drawing constants |
+| `layout` | object | `{"interface":"browser","strip-position":"horizontal","strip-width":20,"strip-title-max-chars":32,"strip-close-glyph":"×"}` | the chrome's arrangement: the interface, the tab strip's placement and its drawing constants, and the optional back/forward button placements (`back-button`, `forward-button`; absent means `off`) |
 | `which_key` | object or `null` | `null` | the pending-prefix panel, or `null` |
 
 A **span** is `{"role": <SpanRole>, "text": <string>}`.  The text is stored exactly
@@ -172,13 +172,17 @@ means "follow the platform's preference"; a backend that has no preference uses
 `light`.
 
 `layout` is
-`{interface, strip-position, strip-width, strip-title-max-chars, strip-close-glyph}`:
+`{interface, strip-position, strip-width, strip-title-max-chars, strip-close-glyph, back-button?, forward-button?}`:
 `interface` is `browser` or `emacs`, `strip-position` is `horizontal`, `left`,
 `right` or `off`, `strip-width` is the vertical strip's width in columns (10
 through 60), `strip-title-max-chars` is the most characters a tab title asks for
 before it is ellipsized (8 through 200; absent means 32), and
 `strip-close-glyph` is the glyph the close mark draws (absent means `×`; both
-carry the core's config, ADR-098).
+carry the core's config, ADR-098).  `back-button` and `forward-button` are
+optional placements (`off`, `strip-start`, `strip-end`, `mode-line-start`,
+`mode-line-end`, `echo-start` or `echo-end`; absent means `off`) for the
+clickable history buttons, which send the command event's `back` or `forward`
+when clicked (ADR-113).
 
 The window draws the arrangement the core states: a horizontal strip above the
 page, a vertical one beside it, or none at all; the Emacs interface hides the

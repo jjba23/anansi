@@ -230,6 +230,26 @@ config module is what interprets these values; a row only states them."
     #:default "×"
     #:documentation
     "The glyph the tab close mark draws; the empty string draws no mark.")
+   ;; The pointer's history buttons (ADR-113): each one can be placed
+   ;; independently at either end of the tab strip, the mode line or the echo
+   ;; area, or left off.  The host draws the button and the click reaches the
+   ;; core as the same `back` or `forward` command the keyboard runs.
+   (make-key-spec
+    #:name 'back-button
+    #:type 'closed-set
+    #:default 'off
+    #:choices '(off strip-start strip-end mode-line-start mode-line-end
+                    echo-start echo-end)
+    #:documentation
+    "Where the clickable back button is drawn: off, strip-start, strip-end, mode-line-start, mode-line-end, echo-start or echo-end.")
+   (make-key-spec
+    #:name 'forward-button
+    #:type 'closed-set
+    #:default 'off
+    #:choices '(off strip-start strip-end mode-line-start mode-line-end
+                    echo-start echo-end)
+    #:documentation
+    "Where the clickable forward button is drawn: off, strip-start, strip-end, mode-line-start, mode-line-end, echo-start or echo-end.")
    ;; The new-tab page's content (ADR-104): the heading and message a person reads,
    ;; the quick links (each written "Label = URL" and kept only for an http or https
    ;; address), and whether the keyboard cheat sheet is shown.  The core renders

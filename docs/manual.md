@@ -147,7 +147,7 @@ another machine:
 
 ```shell
 maak flatpak-package                                   # build, smoke, write the bundle
-flatpak install --user reports/packaging/flatpak/anansi-1.1.43.flatpak
+flatpak install --user reports/packaging/flatpak/anansi-1.1.44.flatpak
 flatpak run org.jointhefreeworld.anansi
 ```
 
@@ -2490,6 +2490,8 @@ never hang on a config.  docs/security.md records what the sandbox still is not
 | `strip-width` | integer 10-60 | `20` | the vertical strip's width |
 | `strip-title-max-chars` | integer 8-200 | `32` | the most characters a tab title asks for before it is ellipsized |
 | `strip-close-glyph` | a string | `×` | the glyph the tab close mark draws; empty draws no mark |
+| `back-button` | `off`, `strip-start`, `strip-end`, `mode-line-start`, `mode-line-end`, `echo-start`, `echo-end` | `off` | where the clickable back history button is drawn |
+| `forward-button` | `off`, `strip-start`, `strip-end`, `mode-line-start`, `mode-line-end`, `echo-start`, `echo-end` | `off` | where the clickable forward history button is drawn |
 | `start-page-heading` | a string | `anansi` | the heading the start page shows; empty falls back to `anansi` |
 | `start-page-message` | a string | `A keyboard-driven browser whose policy is Guile Scheme.` | the sentence under the start page heading; empty hides it |
 | `start-page-links` | a list of `Label = URL` entries | `()` | clickable quick links on the start page; only http and https links are kept |
@@ -2551,6 +2553,20 @@ the configured width, and `off` hides it.
 ellipsizes, and `strip-close-glyph` is the character the close mark draws; both
 ride on `chrome.layout` to the window (ADR-098), so a mode or a theme names
 them.
+
+`back-button` and `forward-button` put clickable history buttons in the chrome
+(ADR-113).  Each is placed independently at `strip-start` or `strip-end` (the
+tab strip's ends), `mode-line-start` or `mode-line-end` (the bottom bar), or
+`echo-start` or `echo-end` (the echo area), and `off` (the default) draws none.
+A click runs the same `back` or `forward` command the keyboard does, so the
+visit tree stays the one owner of history; the buttons wear the `nav-button`
+face and travel on `chrome.layout`:
+
+```scheme
+(anansi-config
+  (back-button 'strip-start)
+  (forward-button 'mode-line-end))
+```
 
 The four `start-page-*` rows are read whenever the start page is built: at
 start-up, for `new-tab` and `C-x 4 n`, and after `M-x reload-config`.  A link

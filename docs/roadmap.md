@@ -189,6 +189,17 @@ across buffers; the manual, extensions chapter, core chapter, repository map
 and ADR index describe the path.  The tree's version stays `v1.1.35` until a
 release cuts it.
 
+## Settled in v1.1.44: clickable back and forward buttons
+
+`back-button` and `forward-button` are closed-set rows (`off`, `strip-start`,
+`strip-end`, `mode-line-start`, `mode-line-end`, `echo-start`, `echo-end`) that
+place clickable history buttons independently at the ends of the tab strip, mode
+line or echo area (ADR-113).  The placements travel as optional `chrome.layout`
+fields (off omitted), the window draws `←`/`→` buttons with a `nav-button` face
+and accessible names and reparents them with the layout, and a click writes
+`back`/`forward` to the host, which sends the core the same command event the
+keyboard uses.  The page sees no pointer event and no protocol event was added.
+
 ## Settled in v1.1.43: one command upgrades the engines
 
 `scripts/engine-pins.scm` checks every engine pin offline (`maak engines-check`
@@ -803,6 +814,7 @@ control rather than a renderer; its first slice is `v1.1.9`'s).
 
 | Tag | What it is | Installable |
 | --- | --- | --- |
+| `1.1.44` | clickable history buttons (ADR-113): `back-button` and `forward-button` placement rows (`off`, `strip-start`, `strip-end`, `mode-line-start`, `mode-line-end`, `echo-start`, `echo-end`) carried as optional `chrome.layout` fields (off omitted from the wire), a native `nav-button` face and `←`/`→` buttons with `Button` roles that reparent with the layout, window `back`/`forward` input lines and host routing to the core's `back`/`forward` command events, the manual settings rows and a configuration section, port-contract optional fields, and state/native/window/browser/Veritas tests | yes |
 | `1.1.43` | engine maintenance: `scripts/engine-pins.scm` is the one checker/upgrader for CEF, WebKit bindings and Servo (`maak engines-check` runs offline in `maak ci`, `maak engines-update` fetches the latest crates/CEF distribution, hashes its archive, rewrites every copy and runs `cargo update`; ADR-112); CEF moves to `158.0.7` (Chromium `158.0.8127.108`, `cef` crates `158.1.1+158.0.7`), 77 Rust packages move to their latest Rust 1.92-compatible releases, Servo stays on `0.9.0`, `webkit6`/`gtk4` stay on `0.6.1`/`0.11.5`, the Nix flake lock and Guix channel pins are refreshed, adapter tests use the pin constants, and docs/hacking gains "Upgrade an engine" | yes |
 | `1.1.42` | configuration and the Emacs client's second slice: `anansi-config` groups `(name value)` clauses and `anansi!` accepts an alist, the starter file uses the grouped form and the language's allow-list carries the auxiliary syntax a macro needs (ADR-110); the core adds `tab-activate` and `buffer-activate` with the `id` interactive argument kind, the Emacs transport treats JSON false honestly, tracks concurrent requests by id and reports socket, handshake and protocol failures as sentences, and the session buffer mirrors the mode line in its header line, activates tab and buffer rows on `RET` or click, annotates completion, describes commands, switches tabs and buffers by id and plugs into `browse-url` (ADR-111); docs/api.md regenerated, 22 ERT tests and `scripts/release.scm` checks the Emacs client version | yes |
 | `1.1.41` | docs: the comparison chapter rewritten against Nyxt 5 -- CEF as Nyxt 5's default renderer, its unpacked Chromium extensions, the panels, terminal, annotations, nosave buffers, MCP server and themes it added, the five modes 5.0.0 removed and that anansi still has, auto-rules as a Nyxt 3 feature Nyxt 4 and 5 dropped (ADR-109's context), BSD-3-Clause and a plainer chapter with each claim attributed -- and anansi's 1.x status said plainly in the README, the design chapter and the roadmap (the 1.x line starts at `v1.1.0`; no `v1.0.0` tag was cut) | yes |

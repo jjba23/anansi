@@ -1,3 +1,15 @@
+anansi (1.1.44-1) unstable; urgency=medium
+
+  * Clickable history buttons (ADR-113): `back-button` and `forward-button`
+    configuration rows place a back and a forward button independently at
+    `strip-start`, `strip-end`, `mode-line-start`, `mode-line-end`,
+    `echo-start` or `echo-end` (or `off`); the placements ride on
+    `chrome.layout` as optional fields, the window draws `←`/`→` buttons styled
+    by the new `nav-button` face, and a click runs the core's `back`/`forward`
+    command through the existing command event.
+
+ -- Josep Bigorra <jjbigorra@gmail.com>  Fri, 01 Jan 2027 16:00:00 +0100
+
 anansi (1.1.43-1) unstable; urgency=medium
 
   * Engine maintenance: `scripts/engine-pins.scm` checks every CEF/WebKit/

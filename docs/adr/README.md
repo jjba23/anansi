@@ -81,6 +81,7 @@
 | [ADR-110](110-the-configuration-reads-as-clauses.md) | the configuration reads as clauses, and `anansi!` takes an alist | accepted | 2027-01-01 | the configuration language (v1.1.42; after ADR-079 and ADR-106) |
 | [ADR-111](111-the-editor-client-reaches-tabs-and-buffers-by-id.md) | the editor client reaches tabs and buffers by id, and mirrors the mode line | accepted | 2027-01-01 | M13 (#22, the second Emacs-client slice; after ADR-049 and ADR-083) |
 | [ADR-112](112-the-engine-pins-are-checked-and-upgraded-by-one-script.md) | the engine pins are checked and upgraded by one script | accepted | 2027-01-01 | the engine portfolio maintenance (after ADR-041, ADR-058, ADR-064 and ADR-082) |
+| [ADR-113](113-the-history-buttons-are-configurable-and-clickable.md) | the history buttons are configurable and clickable | accepted | 2027-01-01 | the chrome's pointer affordances (v1.1.44; after ADR-051, ADR-071 and ADR-085) |
 
 # The numbers that have no file
 

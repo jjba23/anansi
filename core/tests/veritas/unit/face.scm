@@ -481,7 +481,8 @@
            "anansi-echo" "anansi-message" "anansi-error"
            "anansi-tab-strip" "anansi-tab" "anansi-tab-active"
            "anansi-tab-pinned" "anansi-tab-unloaded"
-           "anansi-tab-crashed" "anansi-tab-new" "anansi-which-key" "anansi-prompt"
+           "anansi-tab-crashed" "anansi-tab-new" "anansi-nav-button"
+           "anansi-which-key" "anansi-prompt"
            "anansi-context-menu" "anansi-prompt-row" "anansi-prompt-title"
            "anansi-prompt-input"
            "anansi-prompt-selected" "anansi-prompt-preview"))

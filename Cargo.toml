@@ -463,7 +463,10 @@ members = ["host/crates/*"]
 # 158.0.7 (Chromium 158.0.8127.108, cef crates 158.1.1+158.0.7), refreshes the
 # Rust dependency graph (`cargo update`), the Nix flake lock and the Guix channel
 # pins (ADR-112).
-version = "1.1.43"
+# 1.1.44 adds configurable clickable back and forward history buttons (`back-button`
+# and `forward-button` placement rows, optional `chrome.layout` fields, a native
+# `nav-button` face and window input routes; ADR-113).
+version = "1.1.44"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

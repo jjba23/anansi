@@ -111,6 +111,7 @@ thread, and the process id keeps two processes apart."
                                           split-buffer search-engine
                                           strip-position strip-width
                                           strip-title-max-chars strip-close-glyph
+                                          back-button forward-button
                                           start-page-heading start-page-message
                                           start-page-links start-page-show-keys
                                           theme
@@ -154,6 +155,12 @@ thread, and the process id keeps two processes apart."
         (assert-equal #:expect "×"
           #:got (config-value defaults 'strip-close-glyph)
           #:name "the close mark draws the multiplication sign")
+        (assert-equal #:expect 'off
+          #:got (config-value defaults 'back-button)
+          #:name "the back button is off until a file places it")
+        (assert-equal #:expect 'off
+          #:got (config-value defaults 'forward-button)
+          #:name "and so is the forward button")
         (assert-equal #:expect 1800
           #:got (config-value defaults 'tab-unload-idle)
           #:name "a hidden tab idles for half an hour")

@@ -1,3 +1,52 @@
+# v1.1.44 -- clickable back and forward buttons, placed where you want them
+
+This is `v1.1.44`.  The chrome gains configurable history buttons: two rows,
+`back-button` and `forward-button`, place a clickable back and a clickable
+forward button independently at the start or end of the tab strip, the mode
+line or the echo area, or leave them off (ADR-113).
+
+## Two rows, six places
+
+```scheme
+(anansi-config
+  (back-button 'strip-start)
+  (forward-button 'mode-line-end))
+```
+
+Each row is a closed set: `off` (the default), `strip-start`, `strip-end`,
+`mode-line-start`, `mode-line-end`, `echo-start` or `echo-end`.  The two are
+independent, so back can sit at the strip's start while forward sits at the mode
+line's end; a reload moves them at once because the placements ride on
+`chrome.layout` as optional fields.  An off placement is omitted from the wire,
+so the window-state fixture and a state from before the rows stay byte for byte
+the same.
+
+## What the window draws and what a click runs
+
+- The window draws `←` and `→` labels with `Button` accessibility roles and
+  `Back`/`Forward` names, styled by the new `nav-button` face
+  (`anansi-nav-button`, including its hover tint).  They are reparented between
+  the tab strip, the mode line and the echo area by the layout, and the strip's
+  `+` button stays last when no history button is placed at `strip-end`.
+- A click writes `back` or `forward` on the window's pipe; the host parses it
+  and sends the core the same `command` event the keyboard binding sends
+  (`back-button`/`forward-button` as the sequence).  The page sees no pointer
+  event and the visit tree stays the single history owner; no protocol event was
+  added.
+
+## Underneath
+
+- `config/key-specs.scm` gains the two rows, the manual's settings table and a
+  configuration section describe them, and `docs/port-contract.md` documents the
+  optional layout fields.
+- `host/crates/chrome` gains `NavButtonPlacement`, the native buttons and
+  placement function, the `back`/`forward` input words and parse tests;
+  `host/crates/anansi-host` routes `WindowInput::Back`/`Forward` to the core.
+- Tests cover the layout round trip and off-omission (`tests/state.rs`), the
+  placement helpers (`native.rs`), the pipe parser (`window.rs`), the host's
+  command events (`browser.rs`), the config rows and layout message (Veritas
+  config/session/face suites).
+
 # v1.1.43 -- one command upgrades the engines, and the pins are checked on every gate
 
 This is `v1.1.43`.  Maintenance release: the three engine pins now live under

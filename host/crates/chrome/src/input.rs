@@ -84,6 +84,15 @@ pub(crate) const TAB_PREFIX: &str = "tab ";
 /// uses.  The word is separate from `tab ` so the two tab lines stay readable.
 pub(crate) const NEW_TAB_LINE: &str = "new-tab";
 
+/// The whole line the clickable back history button writes.
+///
+/// The button hit-tests itself and asks for the core's `back` command; the host
+/// routes the line as the same command event a keyboard binding sends (ADR-113).
+pub(crate) const BACK_LINE: &str = "back";
+
+/// The whole line the clickable forward history button writes.
+pub(crate) const FORWARD_LINE: &str = "forward";
+
 /// The prefix that makes a line the display the window is on.
 ///
 /// The window is the only process that knows its surface's scale and the display's
@@ -177,6 +186,16 @@ impl Outbox {
     /// Write the click on the tab strip's + button, as the word the host reads.
     pub(crate) fn new_tab(&self) {
         let _ = self.line(NEW_TAB_LINE);
+    }
+
+    /// Write a click on the back history button, as the word the host reads.
+    pub(crate) fn back(&self) {
+        let _ = self.line(BACK_LINE);
+    }
+
+    /// Write a click on the forward history button, as the word the host reads.
+    pub(crate) fn forward(&self) {
+        let _ = self.line(FORWARD_LINE);
     }
 
     /// Write one input event, as the line the host reads (ADR-045).

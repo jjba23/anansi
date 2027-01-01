@@ -38,7 +38,7 @@
 ## Status
 
 **1.x on Linux.** anansi is past 1.0: the browser and the public Scheme API are
-semver from 1.0, the last tag is `v1.1.43`, and Linux is the tier that ships.
+semver from 1.0, the last tag is `v1.1.44`, and Linux is the tier that ships.
 
 The version does not promise that nothing changes.  macOS and Windows have no
 port yet, Servo is an experiment, and the Emacs Lisp client is a remote control
@@ -111,8 +111,9 @@ up, and a Rust host that owns the platform.
   `anansi --capabilities` prints every row of the engine capability matrix with
   the evidence behind it.
 - **A real window**: [GTK 4](https://docs.gtk.org/gtk4/) chrome (tab strip, mode
-  line, echo area, prompt, which-key panel) with `native`, `texture` and `frame`
-  view backends and a headless frame backend for tests.
+  line, echo area, prompt, which-key panel, and configurable clickable back and
+  forward buttons at the strip, mode line or echo area's ends) with `native`,
+  `texture` and `frame` view backends and a headless frame backend for tests.
 
   What the window shows is the core's: the stylesheet is its faces (hover states
   included), and the mode line and the window's title come from the core.  No
@@ -307,8 +308,8 @@ does the same build, asks the built app its version, the host's version,
 a single-file bundle you can copy to another machine:
 
 ```shell
-maak flatpak-package    # → reports/packaging/flatpak/anansi-1.1.43.flatpak
-flatpak install --user reports/packaging/flatpak/anansi-1.1.43.flatpak
+maak flatpak-package    # → reports/packaging/flatpak/anansi-1.1.44.flatpak
+flatpak install --user reports/packaging/flatpak/anansi-1.1.44.flatpak
 ```
 
 Inside the sandbox your configuration is

@@ -1400,6 +1400,8 @@ fn collect(inputs: &Receiver<WindowInput>, patience: Duration) -> Result<Vec<Pag
                 | WindowInput::PromptOutside
                 | WindowInput::TabClick { .. }
                 | WindowInput::NewTab
+                | WindowInput::Back
+                | WindowInput::Forward
                 | WindowInput::Display(_)
                 | WindowInput::Resized { .. },
             ) => {}

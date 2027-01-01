@@ -1178,6 +1178,55 @@ pub enum StripPosition {
     Off,
 }
 
+/// Where a clickable history button (back or forward) is drawn (ADR-113).
+///
+/// The core's `back-button` and `forward-button` rows choose one of these per
+/// button; the host draws the widget at that place and routes a click as the
+/// same `back`/`forward` command the keyboard runs.  Off is the default, and it
+/// is omitted from the serialized layout so a state from before the rows draws
+/// exactly as it did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NavButtonPlacement {
+    /// No button is drawn.
+    #[default]
+    Off,
+    /// At the start of the tab strip.
+    StripStart,
+    /// At the end of the tab strip.
+    StripEnd,
+    /// At the start of the mode line.
+    ModeLineStart,
+    /// At the end of the mode line.
+    ModeLineEnd,
+    /// At the start of the echo area.
+    EchoStart,
+    /// At the end of the echo area.
+    EchoEnd,
+}
+
+impl NavButtonPlacement {
+    /// Whether this placement draws no button, so the field can be omitted.
+    #[must_use]
+    pub const fn is_off(&self) -> bool {
+        matches!(self, Self::Off)
+    }
+
+    /// The placement's name as the wire and a report spell it.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::StripStart => "strip-start",
+            Self::StripEnd => "strip-end",
+            Self::ModeLineStart => "mode-line-start",
+            Self::ModeLineEnd => "mode-line-end",
+            Self::EchoStart => "echo-start",
+            Self::EchoEnd => "echo-end",
+        }
+    }
+}
+
 /// The chrome's layout: the interface and the strip's placement (M3-06's
 /// appearance work).
 ///
@@ -1192,6 +1241,10 @@ pub struct ChromeLayout {
     strip_width: u32,
     strip_title_max_chars: u32,
     strip_close_glyph: String,
+    #[serde(skip_serializing_if = "NavButtonPlacement::is_off")]
+    back_button: NavButtonPlacement,
+    #[serde(skip_serializing_if = "NavButtonPlacement::is_off")]
+    forward_button: NavButtonPlacement,
 }
 
 impl Default for ChromeLayout {
@@ -1202,6 +1255,8 @@ impl Default for ChromeLayout {
             strip_width: 20,
             strip_title_max_chars: 32,
             strip_close_glyph: "\u{00D7}".to_owned(),
+            back_button: NavButtonPlacement::default(),
+            forward_button: NavButtonPlacement::default(),
         }
     }
 }
@@ -1222,6 +1277,8 @@ impl ChromeLayout {
             strip_width,
             strip_title_max_chars,
             strip_close_glyph: strip_close_glyph.into(),
+            back_button: NavButtonPlacement::default(),
+            forward_button: NavButtonPlacement::default(),
         }
     }
 
@@ -1253,6 +1310,32 @@ impl ChromeLayout {
     #[must_use]
     pub fn strip_close_glyph(&self) -> &str {
         &self.strip_close_glyph
+    }
+
+    /// Where the clickable back button is drawn.
+    #[must_use]
+    pub const fn back_button(&self) -> NavButtonPlacement {
+        self.back_button
+    }
+
+    /// Where the clickable forward button is drawn.
+    #[must_use]
+    pub const fn forward_button(&self) -> NavButtonPlacement {
+        self.forward_button
+    }
+
+    /// The layout with the back button at `placement`.
+    #[must_use]
+    pub const fn with_back_button(mut self, placement: NavButtonPlacement) -> Self {
+        self.back_button = placement;
+        self
+    }
+
+    /// The layout with the forward button at `placement`.
+    #[must_use]
+    pub const fn with_forward_button(mut self, placement: NavButtonPlacement) -> Self {
+        self.forward_button = placement;
+        self
     }
 }
 

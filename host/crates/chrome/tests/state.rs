@@ -16,8 +16,8 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
 use anansi_chrome::{
-    ChromeLayout, ChromeState, Echo, EchoKind, Interface, ModeLine, Prompt, PromptRow, Span,
-    SpanRole, StripPosition, WhichKey, WhichKeyRow,
+    ChromeLayout, ChromeState, Echo, EchoKind, Interface, ModeLine, NavButtonPlacement, Prompt,
+    PromptRow, Span, SpanRole, StripPosition, WhichKey, WhichKeyRow,
 };
 use anansi_view::LoadState;
 
@@ -68,6 +68,59 @@ fn a_chrome_layout_is_part_of_the_state_and_crosses_the_wire() {
         serde_json::from_str(r#"{"mode_line":{"spans":[]},"echo":{"kind":"none","spans":[]}}"#)
             .expect("a state without a layout is readable");
     assert_eq!(older.layout(), ChromeLayout::default());
+}
+
+#[test]
+fn a_layout_can_place_the_back_and_forward_buttons() {
+    let plain = finished();
+    assert_eq!(
+        plain.layout().back_button(),
+        NavButtonPlacement::Off,
+        "no button is drawn until the core places one"
+    );
+    assert_eq!(plain.layout().forward_button(), NavButtonPlacement::Off);
+
+    let placed = ChromeLayout::default()
+        .with_back_button(NavButtonPlacement::StripStart)
+        .with_forward_button(NavButtonPlacement::ModeLineEnd);
+    assert_eq!(placed.back_button(), NavButtonPlacement::StripStart);
+    assert_eq!(placed.forward_button(), NavButtonPlacement::ModeLineEnd);
+    let state = plain.clone().with_layout(placed.clone());
+    let wire = serde_json::to_string(&state).expect("chrome state is JSON");
+    assert!(
+        wire.contains("\"back-button\":\"strip-start\""),
+        "the back placement is on the wire: {wire}"
+    );
+    assert!(
+        wire.contains("\"forward-button\":\"mode-line-end\""),
+        "the forward placement is on the wire: {wire}"
+    );
+    let back: ChromeState = serde_json::from_str(&wire).expect("the state reads back whole");
+    assert_eq!(back, state);
+
+    // A layout that leaves both buttons off keeps the older wire shape byte for
+    // byte, so a core before the rows and a configured-off one are one state.
+    let plain_wire = serde_json::to_string(&plain).expect("chrome state is JSON");
+    assert!(!plain_wire.contains("back-button"));
+    assert!(!plain_wire.contains("forward-button"));
+}
+
+#[test]
+fn nav_button_placements_round_trip_by_name() {
+    for placement in [
+        NavButtonPlacement::Off,
+        NavButtonPlacement::StripStart,
+        NavButtonPlacement::StripEnd,
+        NavButtonPlacement::ModeLineStart,
+        NavButtonPlacement::ModeLineEnd,
+        NavButtonPlacement::EchoStart,
+        NavButtonPlacement::EchoEnd,
+    ] {
+        let json = serde_json::to_string(&placement).expect("a placement is JSON");
+        assert_eq!(json, format!("\"{}\"", placement.name()));
+        let back: NavButtonPlacement = serde_json::from_str(&json).expect("and reads back");
+        assert_eq!(back, placement);
+    }
 }
 
 #[test]

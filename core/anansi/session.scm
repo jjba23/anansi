@@ -919,16 +919,19 @@ apart: both ask this one place."
 (define (layout-message-for config)
   "Return the `chrome.layout' message CONFIG describes.
 
-It carries the interface, where the tab strip goes, its width in columns and
-the strip's two drawing constants (the title's truncation width and the close
-mark's glyph; ADR-098): the host draws the arrangement it names and decides
-none of it."
+It carries the interface, where the tab strip goes, its width in columns, the
+strip's two drawing constants (the title's truncation width and the close mark's
+glyph; ADR-098) and where the clickable back and forward buttons go (ADR-113):
+the host draws the arrangement it names and decides none of it."
   (list (cons "event" "chrome.layout")
         (cons "interface" (symbol->string (config-value config 'interface)))
         (cons "strip-position" (symbol->string (session-strip-position config)))
         (cons "strip-width" (config-value config 'strip-width))
         (cons "strip-title-max-chars" (config-value config 'strip-title-max-chars))
-        (cons "strip-close-glyph" (config-value config 'strip-close-glyph))))
+        (cons "strip-close-glyph" (config-value config 'strip-close-glyph))
+        (cons "back-button" (symbol->string (config-value config 'back-button)))
+        (cons "forward-button"
+              (symbol->string (config-value config 'forward-button)))))
 
 ;; The faces a session starts with for CONFIG: the chrome's default faces with
 ;; the configured frosted glass, opacity, blur, accent, interface and UI scale

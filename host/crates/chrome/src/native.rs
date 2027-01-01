@@ -83,8 +83,9 @@ use crate::window::TabPlacement;
 use crate::backend::{ChromeBackend, ChromeError};
 use crate::capabilities::{ChromeCapabilities, ChromeCapability};
 use crate::state::{
-    ChromeLayout, ChromeState, Echo, EchoKind, Faces, Prompt, PromptAnchor, PromptRow, Span,
-    SpanRole, StripPosition, TabKind, TabLifecycle, TabRow, TabStrip, Theme, WhichKey,
+    ChromeLayout, ChromeState, Echo, EchoKind, Faces, NavButtonPlacement, Prompt, PromptAnchor,
+    PromptRow, Span, SpanRole, StripPosition, TabKind, TabLifecycle, TabRow, TabStrip, Theme,
+    WhichKey,
 };
 
 /// The backend's name, as [`ChromeBackend::name`] and a report spell it.
@@ -160,6 +161,9 @@ const TAB_CLOSE: &str = "anansi-tab-close";
 /// It is a button rather than a tab: it opens a new tab and never selects one, and
 /// a stylesheet that styled it as a tab would say it is one of the rows it adds.
 const TAB_NEW: &str = "anansi-tab-new";
+
+/// The CSS class the clickable back and forward history buttons carry.
+const NAV_BUTTON: &str = "anansi-nav-button";
 
 /// What the close mark says when the core's layout has not named one.
 ///
@@ -625,8 +629,86 @@ pub enum TabChoice {
     New,
 }
 
+/// What a click on a history button asked for (ADR-113).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NavChoice {
+    /// The back button: run the core's `back` command.
+    Back,
+    /// The forward button: run the core's `forward` command.
+    Forward,
+}
+
+/// The callback the history buttons' gestures run.
+type NavClick = Rc<RefCell<Option<Rc<dyn Fn(NavChoice)>>>>;
+
 /// The callback a tab label's gesture runs, shared with labels built later.
 type TabClick = Rc<RefCell<Option<Rc<dyn Fn(TabChoice)>>>>;
+
+/// Build one clickable history button: its glyph, name, class and gesture.
+fn make_nav_button(
+    glyph: &str,
+    name: &str,
+    choice: NavChoice,
+    callback: &NavClick,
+) -> gtk::Label {
+    let button = gtk::Label::new(Some(glyph));
+    button.set_xalign(0.5);
+    button.add_css_class(NAV_BUTTON);
+    button.set_cursor_from_name(Some("pointer"));
+    button.set_tooltip_text(Some(name));
+    button.set_accessible_role(gtk::AccessibleRole::Button);
+    button.update_property(&[gtk::accessible::Property::Label(name)]);
+    button.set_visible(false);
+    let clicked = Rc::clone(callback);
+    let gesture = gtk::GestureClick::new();
+    gesture.set_button(gtk::gdk::BUTTON_PRIMARY);
+    gesture.connect_released(move |_gesture, _presses, _x, _y| {
+        if let Some(callback) = clicked.borrow().as_ref() {
+            callback(choice);
+        }
+    });
+    button.add_controller(gesture);
+    button
+}
+
+/// Whether `placement` puts a button in the tab strip.
+const fn nav_in_strip(placement: NavButtonPlacement) -> bool {
+    matches!(
+        placement,
+        NavButtonPlacement::StripStart | NavButtonPlacement::StripEnd
+    )
+}
+
+/// Whether `placement` puts a button in the echo area.
+const fn nav_in_echo(placement: NavButtonPlacement) -> bool {
+    matches!(
+        placement,
+        NavButtonPlacement::EchoStart | NavButtonPlacement::EchoEnd
+    )
+}
+
+/// Reparent `button` to the place `placement` names, or hide it when off.
+fn place_nav_button(
+    button: &gtk::Label,
+    placement: NavButtonPlacement,
+    tabs: &gtk::Box,
+    mode_line: &gtk::Box,
+    echo: &gtk::Box,
+) {
+    if button.parent().is_some() {
+        button.unparent();
+    }
+    button.set_visible(!placement.is_off());
+    match placement {
+        NavButtonPlacement::Off => {}
+        NavButtonPlacement::StripStart => tabs.prepend(button),
+        NavButtonPlacement::StripEnd => tabs.append(button),
+        NavButtonPlacement::ModeLineStart => mode_line.prepend(button),
+        NavButtonPlacement::ModeLineEnd => mode_line.append(button),
+        NavButtonPlacement::EchoStart => echo.prepend(button),
+        NavButtonPlacement::EchoEnd => echo.append(button),
+    }
+}
 
 /// The widgets one tab row owns: its label and the core's id for the tab it draws.
 ///
@@ -672,6 +754,10 @@ pub struct NativeChrome {
     /// The + button at the end of the strip: a pointer target that asks the core
     /// for a fresh tab.  It lives in the strip so it moves with a vertical strip.
     new_tab: gtk::Label,
+    /// The clickable back history button, placed by the core's layout row.
+    back_button: gtk::Label,
+    /// The clickable forward history button, placed by the core's layout row.
+    forward_button: gtk::Label,
     prompt: gtk::Box,
     which_key: gtk::Label,
     prompt_title: gtk::Label,
@@ -697,6 +783,8 @@ pub struct NativeChrome {
     /// The callback a tab-label click runs, installed the same way and for the same
     /// reason: a label built by a later render shares this cell.
     tab_click: TabClick,
+    /// The callback the history buttons' gestures run.
+    nav_click: NavClick,
     mode_labels: Vec<gtk::Label>,
     presented: bool,
     /// The provider installed for the core's stylesheet (M3-06), kept so a
@@ -834,6 +922,9 @@ impl NativeChrome {
         }
         let prompt_click: PromptClick = Rc::new(RefCell::new(None));
         let tab_click: TabClick = Rc::new(RefCell::new(None));
+        let nav_click: NavClick = Rc::new(RefCell::new(None));
+        let back_button = make_nav_button("←", "Back", NavChoice::Back, &nav_click);
+        let forward_button = make_nav_button("→", "Forward", NavChoice::Forward, &nav_click);
         // The new-tab button: a button a person clicks, with the same pointer
         // cursor and accessible name a tab's close mark has.  Its gesture runs
         // the shared tab-click cell so a bar without a callback ignores it.
@@ -898,6 +989,8 @@ impl NativeChrome {
             column,
             tabs,
             new_tab,
+            back_button,
+            forward_button,
             prompt,
             which_key,
             prompt_title,
@@ -913,6 +1006,7 @@ impl NativeChrome {
             prompt_click,
             prompt_is_menu: Rc::new(Cell::new(false)),
             tab_click,
+            nav_click,
             mode_labels: Vec::new(),
             presented: false,
             provider: None,
@@ -1122,7 +1216,9 @@ impl NativeChrome {
     /// with no row hides the whole row rather than leaving an empty bar line.
     fn show_tabs(&mut self, strip: &TabStrip) {
         let drawn = self.layout.strip_position() != StripPosition::Off;
-        self.tabs.set_visible(!strip.is_empty() && drawn);
+        let has_nav = nav_in_strip(self.layout.back_button())
+            || nav_in_strip(self.layout.forward_button());
+        self.tabs.set_visible((!strip.is_empty() || has_nav) && drawn);
         let fill = tab_rows_fill(self.layout.strip_position());
         let title_max_chars = i32::try_from(self.layout.strip_title_max_chars())
             .unwrap_or(DEFAULT_TAB_TITLE_MAX_CHARS)
@@ -1395,6 +1491,36 @@ impl NativeChrome {
     /// same as one built before it, and a bar without a callback simply ignores clicks.
     pub fn connect_tab_click(&mut self, callback: impl Fn(TabChoice) + 'static) {
         *self.tab_click.borrow_mut() = Some(Rc::new(callback));
+    }
+
+    /// Run `callback` for a click on the back or forward history button.
+    ///
+    /// The buttons are chrome input like the + button: the widget knows which
+    /// command it asks for, and the window sends it to the host, which hands the
+    /// core the same `back` or `forward` command a key binding runs (ADR-113).
+    pub fn connect_nav_click(&mut self, callback: impl Fn(NavChoice) + 'static) {
+        *self.nav_click.borrow_mut() = Some(Rc::new(callback));
+    }
+
+    /// Put the back and forward buttons where the core's layout names them.
+    fn apply_nav_buttons(&mut self, layout: &ChromeLayout) {
+        let tabs = self.tabs.clone();
+        let mode_line = self.mode_line.clone();
+        let echo = self.echo.clone();
+        place_nav_button(
+            &self.back_button,
+            layout.back_button(),
+            &tabs,
+            &mode_line,
+            &echo,
+        );
+        place_nav_button(
+            &self.forward_button,
+            layout.forward_button(),
+            &tabs,
+            &mode_line,
+            &echo,
+        );
     }
 
     /// Show `prompt` above the mode line, or hide the whole area when there is none.
@@ -1684,7 +1810,9 @@ impl NativeChrome {
                     label.set_text("");
                     label.set_visible(false);
                 }
-                self.echo.set_visible(false);
+                let has_nav = nav_in_echo(self.layout.back_button())
+                    || nav_in_echo(self.layout.forward_button());
+                self.echo.set_visible(has_nav);
                 return;
             }
             EchoKind::Message => (
@@ -1805,6 +1933,8 @@ impl ChromeBackend for NativeChrome {
         self.show_which_key(state.which_key());
         self.show_mode_line(state.mode_line_spans());
         self.show_echo(state.echo());
+        let layout = state.layout();
+        self.apply_nav_buttons(&layout);
         self.show_window_title(state.window_title());
         Ok(())
     }
@@ -1896,13 +2026,39 @@ mod tests {
     //! and a display exist (`tests/native.rs`).
 
     use super::{
-        context_menu_margins, context_menu_row_text, prompt_inset, prompt_row_text,
-        prompt_title_text, tab_row_text, tab_rows_fill, which_key_text,
+        context_menu_margins, context_menu_row_text, nav_in_echo, nav_in_strip, prompt_inset,
+        prompt_row_text, prompt_title_text, tab_row_text, tab_rows_fill, which_key_text,
     };
     use crate::state::{
-        Prompt, PromptAnchor, PromptRow, StripPosition, TabKind, TabLifecycle, TabRow, WhichKey,
-        WhichKeyRow,
+        NavButtonPlacement, Prompt, PromptAnchor, PromptRow, StripPosition, TabKind, TabLifecycle,
+        TabRow, WhichKey, WhichKeyRow,
     };
+
+    #[test]
+    fn nav_placements_name_the_region_they_are_drawn_in() {
+        for placement in [
+            NavButtonPlacement::StripStart,
+            NavButtonPlacement::StripEnd,
+        ] {
+            assert!(nav_in_strip(placement));
+            assert!(!nav_in_echo(placement));
+        }
+        for placement in [
+            NavButtonPlacement::EchoStart,
+            NavButtonPlacement::EchoEnd,
+        ] {
+            assert!(nav_in_echo(placement));
+            assert!(!nav_in_strip(placement));
+        }
+        for placement in [
+            NavButtonPlacement::Off,
+            NavButtonPlacement::ModeLineStart,
+            NavButtonPlacement::ModeLineEnd,
+        ] {
+            assert!(!nav_in_strip(placement));
+            assert!(!nav_in_echo(placement));
+        }
+    }
 
     #[test]
     fn only_a_vertical_strip_stretches_its_rows() {

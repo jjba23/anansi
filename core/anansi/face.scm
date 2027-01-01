@@ -1026,4 +1026,15 @@ red in both themes."
                     (:weight . bold) (:border-radius . "6px")
                     (:transition . "background-color 140ms ease, color 140ms ease")
                     (:hover (:background . "rgba(128, 128, 128, 0.18)"))))
+  (defface registry 'nav-button
+           "The clickable back and forward history buttons (ADR-113)."
+           #:class "anansi-nav-button"
+           #:light '((:foreground . "#444444") (:padding . "2px 8px")
+                     (:weight . bold) (:border-radius . "6px")
+                     (:transition . "background-color 140ms ease, color 140ms ease")
+                     (:hover (:background . "rgba(128, 128, 128, 0.18)")))
+           #:dark '((:foreground . "#bbbbbb") (:padding . "2px 8px")
+                    (:weight . bold) (:border-radius . "6px")
+                    (:transition . "background-color 140ms ease, color 140ms ease")
+                    (:hover (:background . "rgba(128, 128, 128, 0.18)"))))
   registry)

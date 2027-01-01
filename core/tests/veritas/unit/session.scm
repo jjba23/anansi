@@ -6624,6 +6624,12 @@
         (assert-equal #:expect 20
           #:got (assoc-ref message "strip-width")
           #:name "and the table's strip width")
+        (assert-equal #:expect "off"
+          #:got (assoc-ref message "back-button")
+          #:name "the back button is off until the file places it")
+        (assert-equal #:expect "off"
+          #:got (assoc-ref message "forward-button")
+          #:name "and so is the forward button")
         (call-with-config-file "(anansi! 'interface 'emacs)\n"
                                (lambda (path)
                                  (let* ((emacs (reloading-session path))
@@ -6635,7 +6641,9 @@
                                      #:got (assoc-ref layout "strip-position")
                                      #:name "and hides the strip unless the file names one"))))
         (call-with-config-file
-         "(anansi! 'interface 'emacs 'strip-position 'left 'strip-width 28)\n"
+         (string-append
+          "(anansi! 'interface 'emacs 'strip-position 'left 'strip-width 28\n"
+          "             'back-button 'strip-start 'forward-button 'mode-line-end)\n")
          (lambda (path)
            (let* ((emacs (reloading-session path))
                   (layout (session-layout-message emacs)))
@@ -6644,7 +6652,13 @@
                #:name "a strip row named in the file wins over the preset")
              (assert-equal #:expect 28
                #:got (assoc-ref layout "strip-width")
-               #:name "and the width travels with it"))))))
+               #:name "and the width travels with it")
+             (assert-equal #:expect "strip-start"
+               #:got (assoc-ref layout "back-button")
+               #:name "the back button travels at the strip start")
+             (assert-equal #:expect "mode-line-end"
+               #:got (assoc-ref layout "forward-button")
+               #:name "and the forward button at the mode line's end"))))))
 
     (test "a reload that changes the appearance rebuilds the faces and the layout"
       (call-with-config-file "(anansi! 'interface 'browser)\n"

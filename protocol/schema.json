@@ -1360,6 +1360,32 @@
           "strip-close-glyph": {
             "type": "string",
             "description": "The glyph the tab's close mark draws (ADR-098). Optional for a core before the field; the host then uses the multiplication sign."
+          },
+          "back-button": {
+            "type": "string",
+            "enum": [
+              "off",
+              "strip-start",
+              "strip-end",
+              "mode-line-start",
+              "mode-line-end",
+              "echo-start",
+              "echo-end"
+            ],
+            "description": "Where the clickable back button is drawn (ADR-113). Optional for a core before the field; absent means off."
+          },
+          "forward-button": {
+            "type": "string",
+            "enum": [
+              "off",
+              "strip-start",
+              "strip-end",
+              "mode-line-start",
+              "mode-line-end",
+              "echo-start",
+              "echo-end"
+            ],
+            "description": "Where the clickable forward button is drawn (ADR-113). Optional for a core before the field; absent means off."
           }
         }
       },

@@ -553,6 +553,12 @@ async fn pump(
                     WindowInput::NewTab => {
                         browser.new_tab();
                     }
+                    WindowInput::Back => {
+                        browser.navigate_back();
+                    }
+                    WindowInput::Forward => {
+                        browser.navigate_forward();
+                    }
                     WindowInput::Display(display) => {
                         browser.display_changed(display);
                     }

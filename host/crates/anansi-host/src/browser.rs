@@ -3455,6 +3455,23 @@ impl Browser {
         self.send_command("new-tab-button", "new-tab")
     }
 
+    /// Send the core the back command when the clickable back button was clicked.
+    ///
+    /// The button is chrome input like the strip's + button: it names no view,
+    /// and the host sends the same `command` event a keyboard binding sends,
+    /// naming the core's `back` command, so the visit tree stays the one owner.
+    /// Answers whether the command had a serving loop to reach.
+    pub fn navigate_back(&mut self) -> bool {
+        self.send_command("back-button", "back")
+    }
+
+    /// Send the core the forward command when the clickable forward button was clicked.
+    ///
+    /// Answers whether the command had a serving loop to reach.
+    pub fn navigate_forward(&mut self) -> bool {
+        self.send_command("forward-button", "forward")
+    }
+
     /// Whether the named view is currently in the window, or [`None`] when this host
     /// has no view called `handle`.
     #[must_use]
@@ -6475,6 +6492,34 @@ mod tests {
         assert_eq!(event.name, EventName::Command);
         assert_eq!(event.payload["command"], "new-tab");
         assert_eq!(event.payload["sequence"], "new-tab-button");
+        assert!(routed.try_recv().is_err(), "one click sends one command");
+    }
+
+    #[test]
+    fn the_history_buttons_send_the_back_and_forward_commands() {
+        let engine = double();
+        let mut browser = Browser::with_sink(Engines::Mock(engine), None, None);
+        assert!(
+            !browser.navigate_back() && !browser.navigate_forward(),
+            "a host with no serving loop has nowhere to send a click"
+        );
+        let (commands, mut routed) = tokio::sync::mpsc::unbounded_channel();
+        browser.set_command_sink(commands);
+        assert!(browser.navigate_back(), "the back button reaches the loop");
+        let back = routed.try_recv().expect("the back command reached the core");
+        assert_eq!(back.name, EventName::Command);
+        assert_eq!(back.payload["command"], "back");
+        assert_eq!(back.payload["sequence"], "back-button");
+        assert!(
+            browser.navigate_forward(),
+            "the forward button reaches the loop"
+        );
+        let forward = routed
+            .try_recv()
+            .expect("the forward command reached the core");
+        assert_eq!(forward.name, EventName::Command);
+        assert_eq!(forward.payload["command"], "forward");
+        assert_eq!(forward.payload["sequence"], "forward-button");
         assert!(routed.try_recv().is_err(), "one click sends one command");
     }
 

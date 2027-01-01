@@ -115,10 +115,11 @@ use crate::engine_host::{EngineHost, EngineQueue};
 use crate::engine_wire::ENGINE_PREFIX;
 use crate::inbox::{Inbox, Message};
 use crate::input::{
-    DISPLAY_PREFIX, INPUT_PREFIX, NEW_TAB_LINE, Outbox, PROMPT_HOVER_PREFIX, PROMPT_PREFIX,
-    Pointer, SIZE_PREFIX, Surface, TAB_PREFIX, connect_controllers, refresh_cursor,
+    BACK_LINE, DISPLAY_PREFIX, FORWARD_LINE, INPUT_PREFIX, NEW_TAB_LINE, Outbox,
+    PROMPT_HOVER_PREFIX, PROMPT_PREFIX, Pointer, SIZE_PREFIX, Surface, TAB_PREFIX,
+    connect_controllers, refresh_cursor,
 };
-use crate::native::{NativeChrome, PromptChoice, TabChoice, WHICH_KEY_INSET};
+use crate::native::{NativeChrome, NavChoice, PromptChoice, TabChoice, WHICH_KEY_INSET};
 use crate::page::{PageFrame, PageSurface};
 use crate::page_input::PageInput;
 use crate::repaint::Chrome;
@@ -179,6 +180,10 @@ pub enum WindowInput {
     },
     /// The person clicked the + button at the end of the tab strip.
     NewTab,
+    /// The person clicked the clickable back history button.
+    Back,
+    /// The person clicked the clickable forward history button.
+    Forward,
 }
 
 /// What a tab-strip click asked for, as the window's line spells it.
@@ -906,6 +911,8 @@ fn parse_line(line: &str) -> Option<WindowLine> {
         READY => Some(WindowLine::Ready),
         CLOSED => Some(WindowLine::Closed),
         NEW_TAB_LINE => Some(WindowLine::Input(WindowInput::NewTab)),
+        BACK_LINE => Some(WindowLine::Input(WindowInput::Back)),
+        FORWARD_LINE => Some(WindowLine::Input(WindowInput::Forward)),
         _ => {
             if let Some(json) = line.strip_prefix(INPUT_PREFIX) {
                 return Some(
@@ -1435,6 +1442,15 @@ fn build(
             placement,
         } => tab_outbox.tab_move(id, target, placement.name()),
         TabChoice::New => tab_outbox.new_tab(),
+    });
+
+    // A history button is the same kind of chrome input: it names no coordinate
+    // or tab, just the core command it asks for, and the host turns it into the
+    // `back` or `forward` command event a key binding sends (ADR-113).
+    let nav_outbox = Rc::clone(&outbox);
+    bar.connect_nav_click(move |choice| match choice {
+        NavChoice::Back => nav_outbox.back(),
+        NavChoice::Forward => nav_outbox.forward(),
     });
 
     // The engine the host asked this window to host (ADR-080).  Its views' widgets are
@@ -2047,6 +2063,17 @@ mod tests {
                 Some(WindowLine::Input(WindowInput::NewTab))
             ),
             "the strip's + button is its own chrome input word"
+        );
+        assert!(
+            matches!(parse_line("back"), Some(WindowLine::Input(WindowInput::Back))),
+            "the back history button is its own chrome input word"
+        );
+        assert!(
+            matches!(
+                parse_line("forward"),
+                Some(WindowLine::Input(WindowInput::Forward))
+            ),
+            "the forward history button is its own chrome input word"
         );
         match parse_line("tab {\"tab\":3,\"action\":\"activate\"}") {
             Some(WindowLine::Input(WindowInput::TabClick { id, action, .. })) => {
