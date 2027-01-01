@@ -13,7 +13,7 @@
 #
 # What the store path holds is `cef.scm`'s layout word for word:
 #
-#   158.0.6/cef_linux_x86_64/   the runtime, its resources, the headers, cmake/
+#   158.0.7/cef_linux_x86_64/   the runtime, its resources, the headers, cmake/
 #   share/doc/anansi-cef/       LICENSE.txt (BSD-3-Clause) and CREDITS.html
 #
 # `archive.json` is written by hand rather than by `cef-dll-sys`'s downloader,
@@ -91,15 +91,15 @@ let
     pango
   ];
 
-  version = "158.0.6";
-  chromium = "158.0.8127.89";
-  commit = "g23f1736";
+  version = "158.0.7";
+  chromium = "158.0.8127.108";
+  commit = "g8900448";
   archive = "cef_binary_${version}+${commit}+chromium-${chromium}_linux64_minimal.tar.bz2";
   top = "cef_binary_${version}+${commit}+chromium-${chromium}_linux64_minimal";
   platform = "cef_linux_x86_64";
   # The same archive `cef.scm` pins, by SHA-256 and by the SHA-1 CEF's own index
   # publishes (which is the value written into `archive.json`).
-  sha1 = "ec558d6b418d5e31c8ee630f53c3983128d1cbe0";
+  sha1 = "8254a68ce46a6eff19c76ad964dcab5f5d50b02d";
 in
 stdenv.mkDerivation {
   pname = "anansi-cef";
@@ -107,7 +107,7 @@ stdenv.mkDerivation {
 
   src = fetchurl {
     url = "https://cef-builds.spotifycdn.com/${archive}";
-    hash = "sha256-wLrHLPC8FeSZQNXll2jGyD9aC4g+euAbAlvzu2lj2wc=";
+    hash = "sha256-wwANHEBdCD7MhgeQihwhGh6gacIIoSneMtH99GI4EIU=";
   };
 
   nativeBuildInputs = [ bzip2 gnutar patchelf ];
@@ -191,7 +191,7 @@ stdenv.mkDerivation {
       The CEF distribution anansi's Chromium adapter is built against: the libcef
       runtime, its helper binaries and resources, the locales, and the headers and
       CMake project the bindings compile against, laid out under
-      <out>/158.0.6/cef_linux_x86_64 exactly as cef-dll-sys expects a distribution
+      <out>/${version}/cef_linux_x86_64 exactly as cef-dll-sys expects a distribution
       to be.  A fixed-output package: the archive is pinned by SHA-256, fetched
       once by Nix, and never by the browser at run time (ADR-088).
     '';

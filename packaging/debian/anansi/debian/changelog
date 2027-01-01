@@ -1,3 +1,16 @@
+anansi (1.1.43-1) unstable; urgency=medium
+
+  * Engine maintenance: `scripts/engine-pins.scm` checks every CEF/WebKit/
+    Servo pin offline (`maak engines-check`, a step of the gate) and upgrades
+    them from one command (`maak engines-update`), including the CEF archive's
+    hashes in Guix and Nix spellings and `cargo update` (ADR-112).
+  * CEF moves to 158.0.7 (Chromium 158.0.8127.108, cef crates
+    158.1.1+158.0.7); the Rust dependency graph, Nix flake lock and Guix channel
+    pins are refreshed; Servo stays on 0.9.0 and the WebKit bindings on
+    webkit6 0.6.1 / gtk4 0.11.5.
+
+ -- Josep Bigorra <jjbigorra@gmail.com>  Fri, 01 Jan 2027 15:00:00 +0100
+
 anansi (1.1.42-1) unstable; urgency=medium
 
   * Configuration reads as clauses: the `anansi-config` form groups one

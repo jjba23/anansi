@@ -15,6 +15,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use anansi_engine_chromium_cef::distribution::{
+    MINIMUM_VERSION, PINNED_CHROMIUM_VERSION, PINNED_VERSION,
+};
 use serde_json::Value;
 
 /// A counter so two tests never share a fake distribution.
@@ -194,7 +197,7 @@ fn a_distribution_without_the_adapter_is_still_reported_absent() {
     // must say so even when `ANANSI_CEF` names a supported distribution, and the
     // reason must name what is missing.
     let present = std::env::temp_dir().join(format!("anansi-cef-{}", std::process::id()));
-    write_header(&present, "158.0.6", Some("158.0.8127.89"));
+    write_header(&present, PINNED_VERSION, Some(PINNED_CHROMIUM_VERSION));
     let output = host()
         .arg("--engines")
         .env("ANANSI_CEF", &present)
@@ -543,7 +546,8 @@ fn doctor_reports_the_experimental_servo_adapter_and_its_pin() {
             "this build carries the experimental adapter"
         );
         assert_eq!(
-            servo["version"], "0.9.0",
+            servo["version"],
+            anansi_engine_servo::SERVO_VERSION,
             "the adapter reports the libservo pin it was built against"
         );
         assert!(
@@ -715,7 +719,7 @@ fn engine<'a>(report: &'a Value, name: &str) -> &'a Value {
 
 #[test]
 fn doctor_names_the_pinned_cef_the_minimum_and_the_discovered_version() {
-    let root = distribution("158.0.6", Some("158.0.8127.89"));
+    let root = distribution(PINNED_VERSION, Some(PINNED_CHROMIUM_VERSION));
     let report = json_of(
         host()
             .arg("--doctor")
@@ -724,17 +728,17 @@ fn doctor_names_the_pinned_cef_the_minimum_and_the_discovered_version() {
             .expect("the binary runs"),
     );
     assert_eq!(
-        report["cef"]["pinned"], "158.0.6",
+        report["cef"]["pinned"], PINNED_VERSION,
         "the pin is this build's"
     );
-    assert_eq!(report["cef"]["chromium"], "158.0.8127.89");
-    assert_eq!(report["cef"]["minimum"], "158.0.0");
+    assert_eq!(report["cef"]["chromium"], PINNED_CHROMIUM_VERSION);
+    assert_eq!(report["cef"]["minimum"], MINIMUM_VERSION);
     let found = &report["cef"]["distribution"];
     assert_eq!(
-        found["version"], "158.0.6",
+        found["version"], PINNED_VERSION,
         "the version is the one on disk"
     );
-    assert_eq!(found["chromium"], "158.0.8127.89");
+    assert_eq!(found["chromium"], PINNED_CHROMIUM_VERSION);
     assert_eq!(found["supported"], true);
     assert!(
         found["reason"].is_null(),
@@ -742,7 +746,7 @@ fn doctor_names_the_pinned_cef_the_minimum_and_the_discovered_version() {
     );
     assert_eq!(
         engine(&report, "chromium")["version"],
-        "158.0.6",
+        PINNED_VERSION,
         "the engine entry repeats the discovered version"
     );
     std::fs::remove_dir_all(&root).ok();
@@ -765,7 +769,7 @@ fn an_old_cef_is_reported_with_its_version_and_refused_by_name() {
         .as_str()
         .expect("a refused distribution says why");
     assert!(
-        reason.contains("157.0.2") && reason.contains("158.0.0"),
+        reason.contains("157.0.2") && reason.contains(MINIMUM_VERSION),
         "the sentence names the version and the floor: {reason}"
     );
     let chromium = engine(&report, "chromium");
@@ -794,7 +798,7 @@ fn a_library_without_a_header_is_present_with_an_unknown_version() {
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));
-    let platform = root.join("158.0.6").join("linux");
+    let platform = root.join(PINNED_VERSION).join("linux");
     std::fs::create_dir_all(&platform).expect("a temporary distribution");
     std::fs::write(platform.join("libcef.so"), b"not a real library").expect("a file");
     let report = json_of(

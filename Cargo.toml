@@ -458,7 +458,12 @@ members = ["host/crates/*"]
 # tab/buffer activation by id (`tab-activate`, `buffer-activate` and the `id`
 # argument kind, ADR-111), a hardened transport and a session buffer that mirrors
 # the mode line and is actionable.
-version = "1.1.42"
+# 1.1.43 adds the engine pin checker/updater (`scripts/engine-pins.scm`,
+# `maak engines-check` in the gate and `maak engines-update`), moves CEF to
+# 158.0.7 (Chromium 158.0.8127.108, cef crates 158.1.1+158.0.7), refreshes the
+# Rust dependency graph (`cargo update`), the Nix flake lock and the Guix channel
+# pins (ADR-112).
+version = "1.1.43"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

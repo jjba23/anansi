@@ -147,7 +147,7 @@ another machine:
 
 ```shell
 maak flatpak-package                                   # build, smoke, write the bundle
-flatpak install --user reports/packaging/flatpak/anansi-1.1.42.flatpak
+flatpak install --user reports/packaging/flatpak/anansi-1.1.43.flatpak
 flatpak run org.jointhefreeworld.anansi
 ```
 
@@ -441,6 +441,19 @@ same package as `ANANSI_CEF`, and the runtime's resources are installed beside
 the binaries, so an installed `anansi` starts and reports Chromium with no
 `LD_LIBRARY_PATH` and no cache (M8-06, ADR-088).
 
+## Upgrading the engines
+
+`maak engines-update` is the one command for an engine bump (ADR-112): it asks
+crates.io for the latest `cef`, `servo` and `webkit6`, takes the CEF release
+the newest `cef` crate pins from CEF's index, hashes the archive (or uses the
+file `ANANSI_CEF_ARCHIVE` names), rewrites every copy (`cef.scm`, `cef.nix`, the
+adapter constants, the crate requirements and `SERVO_VERSION`) and runs
+`cargo update` for the rest of the Rust graph.  `maak engines-check` is the
+offline check `maak ci` runs: it decodes CEF's Guix and Nix hashes and refuses
+any copy that disagrees.  WebKitGTK itself is the distribution's library and is
+upgraded with the system package; `anansi --doctor` names the version the
+linked library reports.
+
 # The tasks you will actually run
 
 | Task | What it does | Needs an engine? | Needs a display? |
@@ -454,6 +467,8 @@ the binaries, so an installed `anansi` starts and reports Chromium with no
 | `maak window` | the same visit, with the browser window, until you close it; a WebKit session hosts the engine in the window (ADR-080) | the same engine choice | yes |
 | `maak servo-probe` | the experimental Servo adapter's own probe against real libservo 0.9 | libservo (built from the pinned crates) | no |
 | `maak servo` | the whole pipeline with the experimental Servo engine (`ANANSI_ENGINE=servo`) | libservo (built from the pinned crates) | no |
+| `maak engines-check` | fail when an engine pin disagrees between its copies | no | no |
+| `maak engines-update` | upgrade CEF, the WebKit bindings and Servo to the latest releases and run `cargo update` | no | no |
 | `maak ci` | the gate: format, lint, docs, build, test | no | no |
 | `maak conformance` | the engine conformance suite against the scripted double | no | no |
 | `maak conformance-chromium` | the same suite against real Chromium | CEF (skips) | yes (or `xvfb-run`) |

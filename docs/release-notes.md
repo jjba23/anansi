@@ -1,3 +1,55 @@
+# v1.1.43 -- one command upgrades the engines, and the pins are checked on every gate
+
+This is `v1.1.43`.  Maintenance release: the three engine pins now live under
+one checker and one upgrader, and the tree moves to the latest CEF and Rust
+dependencies.
+
+## One script for the engine pins
+
+The CEF release is named in `cef.scm`, `cef.nix` (with its SHA-256 in Guix
+base32 and Nix SRI base64), the `cef`/`cef-dll-sys` crates and the adapter's
+`PINNED_VERSION`/`PINNED_CHROMIUM_VERSION`/`MINIMUM_VERSION`; Servo is an exact
+workspace pin and `SERVO_VERSION`; WebKit is the `webkit6` binding crate and
+`gtk4` (the system WebKitGTK library is probed at run time).  Upgrading one by
+hand meant editing four files and converting a 340 MB archive's digest by hand.
+
+- **`scripts/engine-pins.scm`** is now the one place that checks and moves those
+  copies (ADR-112).  `maak engines-check` is offline, runs in `maak ci`, and
+  refuses any disagreement: it decodes the Guix base32 and Nix SRI digests to
+  the same bytes, compares the adapter constants, locks and crate requirements,
+  Servo's pin/constant/lock and `webkit6`/`gtk4` against the lock.
+- **`maak engines-update`** asks crates.io for the latest `cef`, `servo` and
+  `webkit6`, takes the CEF distribution the newest `cef` crate pins from the CEF
+  index, downloads and hashes the archive (or uses `ANANSI_CEF_ARCHIVE`),
+  rewrites every copy and runs `cargo update` for the rest of the graph.
+- `cef.scm`'s description and `cef.nix`'s long description now interpolate the
+  version, and the adapter's tests use its constants instead of a literal copy.
+
+## Latest versions
+
+- **CEF 158.0.7** (Chromium `158.0.8127.108`, commit `g8900448`), with the
+  `cef` / `cef-dll-sys` crates at `158.1.1+158.0.7`; `cef.scm` and `cef.nix`
+  carry the new archive's SHA-1 and SHA-256 in both spellings.
+- **Servo** stays on the latest published `libservo` `0.9.0`; **WebKit bindings**
+  stay on the latest `webkit6` `0.6.1` and `gtk4` `0.11.5`.
+- **`cargo update`** moved 77 packages to their latest Rust 1.92-compatible
+  releases, including tokio 1.55.1, serde/serde_json 1.0.230/1.0.158, ureq 3.6.1,
+  rustls 0.23.49 and libc 0.2.192.
+- **Nix flake lock** refreshed to nixpkgs `0a961f2ba865a8881a7689536f72d7a37a9b0c9b`
+  and the **Guix channel pins** in `channels.scm` moved to the current `guix`
+  master (`bc8bb4b385c35ce3b4927f0122262eecd796fda6`) and
+  `guix-jointhefreeworld` trunk (`8ebfc672387fcbecf1e47bbcc4e5ac9378b1b833`).
+
+## Underneath
+
+- `host/crates/engine-chromium-cef/src/distribution.rs`'s tests read the pin
+  constants instead of a literal version, and the host's CLI tests use the same
+  constants; `cargo test -p anansi-engine-chromium-cef --lib` passes its 28
+  tests.
+- `docs/hacking.md` gains an "Upgrade an engine" section, the manual names
+  `maak engines-check` and `maak engines-update`, and ADR-112 records the
+  decision.
+
 # v1.1.42 -- the configuration reads as clauses, and the Emacs client reaches tabs by id
 
 This is `v1.1.42`.  A configuration ergonomics and Emacs-client release: the

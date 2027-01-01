@@ -15,11 +15,11 @@
 //!
 //! # What a version is
 //!
-//! `CEF_VERSION "158.0.6+g23f1736+chromium-158.0.8127.89"` is the header's own
+//! `CEF_VERSION "158.0.7+g8900448+chromium-158.0.8127.108"` is the header's own
 //! sentence, and it carries two versions: CEF's (the first number) and
 //! Chromium's (after `chromium-`).  The first is the one this adapter compares
 //! with its pin; the second is a fact a person reads in `--doctor`, because
-//! "CEF 158.0.6" tells a bug report less than "Chromium 158.0.8127.89" does.
+//! "CEF 158.0.7" tells a bug report less than "Chromium 158.0.8127.108" does.
 //!
 //! # What is absent, and what is unknown
 //!
@@ -42,18 +42,18 @@ use std::path::{Path, PathBuf};
 /// It is read by a test from `Cargo.lock`, so a bump of the bindings without this
 /// line fails the gate instead of leaving `--doctor` naming a version the browser
 /// does not run.  It is the version after the `+` in the crates' own version
-/// (`158.0.0+158.0.6`), because that is the distribution their build script
+/// (`158.0.0+158.0.7`), because that is the distribution their build script
 /// fetches.
-pub const PINNED_VERSION: &str = "158.0.6";
+pub const PINNED_VERSION: &str = "158.0.7";
 
 /// The Chromium version inside [`PINNED_VERSION`]: what the pinned CEF release
 /// embeds, as its own `CEF_VERSION` string spells it.
-pub const PINNED_CHROMIUM_VERSION: &str = "158.0.8127.89";
+pub const PINNED_CHROMIUM_VERSION: &str = "158.0.8127.108";
 
 /// The oldest CEF release this adapter will load.
 ///
 /// CEF's API version is a major-only number (`15800` for 158), and the structs
-/// the bindings were generated for were fixed at 158.0.6.  A 157 distribution is
+/// the bindings were generated for were fixed at 158.0.7.  A 157 distribution is
 /// a different API version and is refused; a 158 one is the same ABI family and
 /// is allowed, so a patch release newer than the pin is not a reason to refuse a
 /// working browser.  The number is a floor, not a pin: [PINNED_VERSION] is the
@@ -133,7 +133,7 @@ impl fmt::Display for ChromiumVersion {
 
 /// The first field of `text` as a number, or `None` when it is not one.
 ///
-/// A trailing field is the patch and may carry a suffix (`6+g23f1736`), so the
+/// A trailing field is the patch and may carry a suffix (`7+g8900448`), so the
 /// digits are taken and the rest is left to the caller's slice.
 fn number(text: &str) -> Option<u32> {
     let digits: String = text.chars().take_while(char::is_ascii_digit).collect();
@@ -395,7 +395,10 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU32, Ordering};
 
-    use super::{Discovery, MINIMUM_VERSION, PINNED_VERSION, Version, discover, refusal};
+    use super::{
+        Discovery, MINIMUM_VERSION, PINNED_CHROMIUM_VERSION, PINNED_VERSION, Version, discover,
+        refusal,
+    };
 
     /// A counter so two tests running at once never share a directory.
     static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -415,13 +418,17 @@ mod tests {
         let chromium = chromium
             .map(|version| format!("+chromium-{version}"))
             .unwrap_or_default();
+        let mut parts = palette.split('.');
+        let major = parts.next().unwrap_or("0");
+        let minor = parts.next().unwrap_or("0");
+        let patch = parts.next().unwrap_or("0");
         std::fs::write(
             include.join("cef_version.h"),
             format!(
                 "#define CEF_VERSION \"{palette}{chromium}\"\n\
-                 #define CEF_VERSION_MAJOR 158\n\
-                 #define CEF_VERSION_MINOR 0\n\
-                 #define CEF_VERSION_PATCH 6\n"
+                 #define CEF_VERSION_MAJOR {major}\n\
+                 #define CEF_VERSION_MINOR {minor}\n\
+                 #define CEF_VERSION_PATCH {patch}\n"
             ),
         )
         .expect("a header");
@@ -430,9 +437,9 @@ mod tests {
 
     #[test]
     fn a_version_is_three_numbers_and_a_display() {
-        let version = Version::parse("158.0.6+g23f1736+chromium-158.0.8127.89")
-            .expect("the real shape parses");
-        assert_eq!(version.to_string(), "158.0.6");
+        let text = format!("{PINNED_VERSION}+g8900448+chromium-{PINNED_CHROMIUM_VERSION}");
+        let version = Version::parse(&text).expect("the real shape parses");
+        assert_eq!(version.to_string(), PINNED_VERSION);
         assert_eq!(
             Version::parse("158.0"),
             None,
@@ -447,10 +454,19 @@ mod tests {
         // `Cargo.lock` is the one place the CEF version is pinned; a bump there
         // without this line would make `--doctor` name a version nobody runs.
         let lock = include_str!("../../../../Cargo.lock");
-        let marker = format!("version = \"158.0.0+{PINNED_VERSION}\"");
+        let major = PINNED_VERSION
+            .split('.')
+            .next()
+            .expect("a major version");
+        let prefix = format!("version = \"{major}.");
+        let suffix = format!("+{PINNED_VERSION}\"");
+        let pinned = lock
+            .lines()
+            .filter(|line| line.starts_with(&prefix) && line.ends_with(&suffix))
+            .count();
         assert!(
-            lock.contains(&marker),
-            "Cargo.lock does not pin the CEF version this crate reports: {marker}"
+            pinned >= 2,
+            "Cargo.lock does not pin the cef and cef-dll-sys crates at +{PINNED_VERSION}"
         );
         assert!(
             Version::parse(MINIMUM_VERSION).is_some(),
@@ -465,14 +481,14 @@ mod tests {
 
     #[test]
     fn a_supported_distribution_is_discovered_with_both_versions() {
-        let root = sample("158.0.6", Some("158.0.8127.89"));
+        let root = sample(PINNED_VERSION, Some(PINNED_CHROMIUM_VERSION));
         let Discovery::Versioned(distribution) = discover(&root) else {
             panic!("a distribution with a header is versioned: {root:?}");
         };
-        assert_eq!(distribution.cef.to_string(), "158.0.6");
+        assert_eq!(distribution.cef.to_string(), PINNED_VERSION);
         assert_eq!(
             distribution.chromium.map(|version| version.to_string()),
-            Some("158.0.8127.89".to_owned())
+            Some(PINNED_CHROMIUM_VERSION.to_owned())
         );
         assert!(distribution.is_supported());
         assert_eq!(refusal(&root), None, "a supported engine is not refused");
@@ -520,17 +536,22 @@ mod tests {
         // A cache can accumulate releases.  The newest supported one is the
         // engine, and an older directory beside it is not a reason to refuse.
         let root = sample("157.0.2", None);
-        let newer = root.join("158.0.6").join("linux").join("include");
+        let newer = root
+            .join(PINNED_VERSION)
+            .join("linux")
+            .join("include");
         std::fs::create_dir_all(&newer).expect("a second distribution");
         std::fs::write(
             newer.join("cef_version.h"),
-            "#define CEF_VERSION \"158.0.6+g23f1736+chromium-158.0.8127.89\"\n",
+            format!(
+                "#define CEF_VERSION \"{PINNED_VERSION}+g8900448+chromium-{PINNED_CHROMIUM_VERSION}\"\n"
+            ),
         )
         .expect("a header");
         let Discovery::Versioned(distribution) = discover(&root) else {
             panic!("two headers are still a versioned distribution");
         };
-        assert_eq!(distribution.cef.to_string(), "158.0.6");
+        assert_eq!(distribution.cef.to_string(), PINNED_VERSION);
         assert_eq!(refusal(&root), None, "the supported release is the engine");
         std::fs::remove_dir_all(&root).ok();
     }
@@ -544,26 +565,40 @@ mod tests {
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
-        let include = root.join("158.0.6").join("linux").join("include");
+        let include = root
+            .join(PINNED_VERSION)
+            .join("linux")
+            .join("include");
         std::fs::create_dir_all(&include).expect("a temporary distribution");
+        let mut cef = PINNED_VERSION.split('.');
+        let mut chromium = PINNED_CHROMIUM_VERSION.split('.');
         std::fs::write(
             include.join("cef_version.h"),
-            "#define CEF_VERSION_MAJOR 158\n\
-             #define CEF_VERSION_MINOR 0\n\
-             #define CEF_VERSION_PATCH 6\n\
-             #define CHROME_VERSION_MAJOR 158\n\
-             #define CHROME_VERSION_MINOR 0\n\
-             #define CHROME_VERSION_BUILD 8127\n\
-             #define CHROME_VERSION_PATCH 89\n",
+            format!(
+                "#define CEF_VERSION_MAJOR {}\n\
+                 #define CEF_VERSION_MINOR {}\n\
+                 #define CEF_VERSION_PATCH {}\n\
+                 #define CHROME_VERSION_MAJOR {}\n\
+                 #define CHROME_VERSION_MINOR {}\n\
+                 #define CHROME_VERSION_BUILD {}\n\
+                 #define CHROME_VERSION_PATCH {}\n",
+                cef.next().expect("major"),
+                cef.next().expect("minor"),
+                cef.next().expect("patch"),
+                chromium.next().expect("major"),
+                chromium.next().expect("minor"),
+                chromium.next().expect("build"),
+                chromium.next().expect("patch"),
+            ),
         )
         .expect("a header");
         let Discovery::Versioned(distribution) = discover(&root) else {
             panic!("the parts are a version");
         };
-        assert_eq!(distribution.cef.to_string(), "158.0.6");
+        assert_eq!(distribution.cef.to_string(), PINNED_VERSION);
         assert_eq!(
             distribution.chromium.map(|version| version.to_string()),
-            Some("158.0.8127.89".to_owned())
+            Some(PINNED_CHROMIUM_VERSION.to_owned())
         );
         std::fs::remove_dir_all(&root).ok();
     }
@@ -578,7 +613,7 @@ mod tests {
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
-        let platform = root.join("158.0.6").join("linux");
+        let platform = root.join(PINNED_VERSION).join("linux");
         std::fs::create_dir_all(&platform).expect("a temporary distribution");
         std::fs::write(platform.join("libcef.so"), b"not a real library").expect("a file");
         let Discovery::Unversioned { root: found, .. } = discover(&root) else {

@@ -69,17 +69,17 @@
              (gnu packages xorg))
 
 ;; The CEF release the `cef' and `cef-dll-sys' crates pin (ADR-041): the version
-;; after the `+' in `158.0.0+158.0.6', which is the distribution their build
-;; script fetches.  `anansi-engine-chromium-cef' states the same number as
-;; `PINNED_VERSION' and a unit test reads it back from `Cargo.lock', so a bump
-;; of the bindings disagrees with this file where a person sees it.
-(define %cef-version "158.0.6")
+;; after the `+' in the crates' own version, which is the distribution their
+;; build script fetches.  `anansi-engine-chromium-cef' states the same number as
+;; `PINNED_VERSION' and `scripts/engine-pins.scm' checks every copy, so a bump of
+;; the bindings disagrees with this file where a person sees it.
+(define %cef-version "158.0.7")
 
 ;; The Chromium inside that CEF release, as its own `CEF_VERSION' spells it.
-(define %cef-chromium "158.0.8127.89")
+(define %cef-chromium "158.0.8127.108")
 
 ;; The commit the distribution was built from, which its file name carries.
-(define %cef-commit "g23f1736")
+(define %cef-commit "g8900448")
 
 (define %cef-archive
   (string-append "cef_binary_" %cef-version "+" %cef-commit "+chromium-"
@@ -95,15 +95,16 @@
 (define %cef-url
   (string-append "https://cef-builds.spotifycdn.com/" %cef-archive))
 
-;; SHA-256 of that archive (339,902,305 bytes), in Guix's base32: the archive
-;; `maak cef-fetch' fills its cache with.  `cef.nix' carries the same hash.
+;; SHA-256 of that archive, in Guix's base32: the archive `maak cef-fetch' fills
+;; its cache with.  `cef.nix' carries the same digest as a SRI hash, and
+;; `scripts/engine-pins.scm' decodes both to check they are the same bytes.
 (define %cef-sha256
-  "01yvcdlvpwsv08dy0yiyi05mlgy8qrl9grfm82cy85dwy0ncgfn0")
+  "118h71ig9zfi6bg2k888q9ls07hs44f8m407hv63w22x80f0s063")
 
 ;; SHA-1 of the same archive, which is the value CEF's own index publishes and
 ;; the one `cef-dll-sys' writes into `archive.json'.
 (define %cef-sha1
-  "ec558d6b418d5e31c8ee630f53c3983128d1cbe0")
+  "8254a68ce46a6eff19c76ad964dcab5f5d50b02d")
 
 ;; The platform directory `cef-dll-sys' looks for under `<root>/<version>/': it
 ;; is `OsAndArch' of the target, `cef_' + os + '_' + arch.
@@ -267,13 +268,15 @@
     (home-page "https://bitbucket.org/chromiumembedded/cef")
     (synopsis "The pinned Chromium Embedded Framework runtime anansi ships")
     (description
-     "The CEF distribution anansi's Chromium adapter is built against: the
+     (string-append
+      "The CEF distribution anansi's Chromium adapter is built against: the
 libcef runtime, its helper binaries and resources, the locales, and the headers
-and CMake project the bindings compile against, laid out under
-@file{<out>/158.0.6/cef_linux_x86_64} exactly as @code{cef-dll-sys} expects a
+and CMake project the bindings compile against, laid out under @file{<out>/"
+      %cef-version
+      "/cef_linux_x86_64} exactly as @code{cef-dll-sys} expects a
 distribution to be.  It is a fixed-output package: the archive is named by URL and
 pinned by SHA-256, so it is fetched once by the package manager and never by the
-browser at run time (ADR-088).")
+browser at run time (ADR-088)."))
     (license license:bsd-3)))
 
 anansi-cef

@@ -50,13 +50,14 @@ of its own, so you can run one while iterating.
 | 1 | `maak fmt-check` | files that are not formatted (`cargo fmt`, `sift format`) |
 | 2 | `maak lint` | clippy warnings, sift warnings/errors, an OS conditional outside `platform/`, `view/` or an engine adapter |
 | 3 | `maak siblings` | a pinned sibling whose three toolchain files disagree |
-| 4 | `maak docs` | a command without a docstring, a command not reachable by name, a public export without one, a command the manual never names, a stale `docs/api.md`; checkdoc rules on the **live** registry (`maak api-docs` rewrites the reference) |
-| 5 | `maak docs-consistency` | a document that disagrees with the tree: a broken link or image, an ADR with no record, a path, `maak` task, `ANANSI_*` variable or `anansi` CLI flag the tree does not have, a layout entry missing from `docs/repository.md`, a settings or key table row that disagrees with `config/key-specs.scm` or `core/anansi/keys.scm`, a capability-matrix cell that disagrees with the adapter's audit, or an ADR missing its standard header or its index row |
-| 6 | `maak build` | a lockfile that does not match the manifests (`--locked`) |
-| 7 | `maak tiers` | a host that stops compiling against another tier's platform crate (`--no-default-features --features platform-macos` / `platform-windows`, `--lib --bins`) |
-| 8 | `maak install-smoke` | the install layout `scripts/install.scm` and the package recipes share: a missing file, or an installed launcher that does not answer its version, the host's version and `--doctor` (ADR-097) |
-| 9 | `maak unit` | the Rust suite and the Veritas suite |
-| 10 | `maak siblings-test` | the pinned siblings' own suites |
+| 4 | `maak engines-check` | CEF's release, Chromium version, commit, SHA-1 and both SHA-256 spellings, the `cef`/`cef-dll-sys` lock and requirement and the adapter's constants; Servo's exact pin, `SERVO_VERSION` and lock; and `webkit6`/`gtk4` against the lock disagree between their copies (ADR-112) |
+| 5 | `maak docs` | a command without a docstring, a command not reachable by name, a public export without one, a command the manual never names, a stale `docs/api.md`; checkdoc rules on the **live** registry (`maak api-docs` rewrites the reference) |
+| 6 | `maak docs-consistency` | a document that disagrees with the tree: a broken link or image, an ADR with no record, a path, `maak` task, `ANANSI_*` variable or `anansi` CLI flag the tree does not have, a layout entry missing from `docs/repository.md`, a settings or key table row that disagrees with `config/key-specs.scm` or `core/anansi/keys.scm`, a capability-matrix cell that disagrees with the adapter's audit, or an ADR missing its standard header or its index row |
+| 7 | `maak build` | a lockfile that does not match the manifests (`--locked`) |
+| 8 | `maak tiers` | a host that stops compiling against another tier's platform crate (`--no-default-features --features platform-macos` / `platform-windows`, `--lib --bins`) |
+| 9 | `maak install-smoke` | the install layout `scripts/install.scm` and the package recipes share: a missing file, or an installed launcher that does not answer its version, the host's version and `--doctor` (ADR-097) |
+| 10 | `maak unit` | the Rust suite and the Veritas suite |
+| 11 | `maak siblings-test` | the pinned siblings' own suites |
 
 The Veritas run in `maak unit` is bounded (issue #33): it runs under coreutils'
 `timeout` (1200 s by default; `ANANSI_VERITAS_TIMEOUT`<seconds>= overrides it),
@@ -194,6 +195,29 @@ If the command needs something from the host (a new engine call, a new query),
 that is an IPC change: read [the host chapter](host.md), then add the
 method to `protocol/schema.json`'s closed tables, its Rust and Guile mirrors, and
 a fixture to `protocol/fixtures/` in the same commit.
+
+# Upgrade an engine
+
+CEF, WebKit and Servo each pin a version in several copies, and
+`scripts/engine-pins.scm` is the only place that checks or moves them
+(ADR-112).  Do not edit a version by hand:
+
+```shell
+maak engines-update     # latest cef/servo/webkit6 crates, latest CEF, cargo update
+maak engines-check      # offline: every engine pin agrees across its copies
+maak cef-fetch          # put the new distribution in the local cache
+maak ci
+```
+
+`engines-update` asks crates.io for the latest `cef`, `servo` and `webkit6`,
+takes the CEF distribution the newest `cef` crate pins from the CEF index,
+hashes the 340 MB archive (or uses the file named by `ANANSI_CEF_ARCHIVE` when
+it is already downloaded), rewrites `cef.scm`, `cef.nix`, the adapter constants,
+the crate requirements and `SERVO_VERSION`, and runs `cargo update` so the rest
+of the Rust graph is current.  `engines-check` runs in `maak ci` and refuses a
+drift before anything compiles.  WebKitGTK itself is the system's library and is
+upgraded by the system package manager; `anansi --doctor` reports the version
+the linked library answers, and `webkit6`/`gtk4` are what the updater moves.
 
 # Add an engine adapter
 

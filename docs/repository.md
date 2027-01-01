@@ -107,7 +107,9 @@ config/                     the configuration vocabulary as data: budgets.scm (t
                             budget ceilings) and key-specs.scm (the key table)
 scripts/                    the tree's own tooling, run by =maak=: portability-lint.scm,
                             docs-gate.scm, docs-consistency.scm, budget-gate.scm, release.scm,
-                            siblings.scm, policy-bundle.scm, policy-snapshot.scm, demo-gif.scm,
+                            siblings.scm, engine-pins.scm (the engine pins' checker and
+                            upgrader; `maak engines-check` and `maak engines-update`, ADR-112),
+                            policy-bundle.scm, policy-snapshot.scm, demo-gif.scm,
                             compile-core.sh (the core ahead of time, called by both recipes),
                             install.scm (the recipes' layout into any prefix, without a package
                             manager; `maak install` and `maak install-smoke`, ADR-097)
@@ -247,6 +249,10 @@ any shell with the same tools.  The tasks, one line each:
   `trunk` after the build passes.  Local and CI therefore run the same
   `maak site` entrypoint and cannot drift; the published site is
   <https://jointhefreeworld.org/anansi/> (ADR-101's second amendment).
+- `maak engines-check` refuses an engine pin that disagrees between its copies
+  (CEF's recipes, adapter constants and crates; Servo's pin and `SERVO_VERSION`;
+  `webkit6`/`gtk4` and the lock), and `maak engines-update` moves all of them to
+  the latest releases and runs `cargo update` (ADR-112).
 - `maak docs-consistency` reads the documents against the tree they describe
   (links and images, ADR numbers, paths, tasks, variables, CLI flags, lost
   layout entries, the manual's tables, the engine capability matrix and the ADR

@@ -77,7 +77,7 @@
   #:export (api-docs bakeoff bench bench-memory bench-webkit bench-webkit-native browse budget budget-seed build
            build-all-engines build-chromium build-servo build-webkit cef
            cef-fetch cef-stop ci conformance conformance-chromium conformance-webkit debian-package demo docs
-           docs-consistency emacs
+           docs-consistency emacs engines-check engines-update
            doc-gifs film flatpak-package fmt fmt-check gif guix-package install install-smoke lint
            nix-package packaged-conformance reshot
            release release-check
@@ -1128,6 +1128,44 @@ The directory is ignored by git: a checkout is a pin, not a copy in this tree
 fetching is a pin and not an update; `maak siblings` is what says whether it is
 the right one."
   (run (list (core-interpreter) "-L" "." "-L" "core" %siblings-script "fetch")
+       #:env (list "GUILE_LOAD_PATH=.:core")
+       #:verbose? #t))
+
+;; ====== The engine pins ======
+
+;; The browser's three engines each pin a version in several files: CEF in
+;; `cef.scm`, `cef.nix`, the adapter's `distribution.rs` and the `cef` crates;
+;; WebKit in the `webkit6` binding crate; Servo in the workspace pin and
+;; `SERVO_VERSION`.  `scripts/engine-pins.scm` is the one checker and the one
+;; upgrader over those copies, so a maintainer never edits a version by hand.
+(define %engine-pins-script
+  "scripts/engine-pins.scm")
+
+(define (engines-check)
+  "Fail when an engine pin disagrees between the copies that carry it.
+
+The offline half of `scripts/engine-pins.scm`: CEF's version, Chromium version,
+commit, SHA-1 and SHA-256 (the Guix base32 and Nix SRI spellings decode to the
+same bytes), the `cef`/`cef-dll-sys` lock and requirement, the adapter's
+`PINNED_VERSION`/`PINNED_CHROMIUM_VERSION`/`MINIMUM_VERSION`; Servo's workspace
+pin, `SERVO_VERSION` and lock; and the `webkit6`/`gtk4` bindings against the
+lock.  It runs in `maak ci` because a drifted engine pin is a browser that
+reports one version and links another."
+  (run (list (core-interpreter) %engine-pins-script "check")
+       #:env (list "GUILE_LOAD_PATH=.:core")
+       #:verbose? #t))
+
+(define (engines-update)
+  "Upgrade CEF, the WebKit bindings and Servo to the latest releases.
+
+The online half of `scripts/engine-pins.scm`: ask crates.io for the latest
+`cef`, `servo` and `webkit6`, take the CEF distribution the newest `cef` crate
+pins from the CEF index, hash its archive (or use the file `ANANSI_CEF_ARCHIVE`
+names), rewrite every copy (`cef.scm`, `cef.nix`, `distribution.rs`, the crate
+requirements and `SERVO_VERSION`) and run `cargo update` for the Rust
+dependencies.  It needs the network; `maak engines-check` and the rest of the
+gate are offline."
+  (run (list (core-interpreter) %engine-pins-script "update")
        #:env (list "GUILE_LOAD_PATH=.:core")
        #:verbose? #t))
 
@@ -3581,6 +3619,7 @@ expectation."
   (fmt-check)
   (lint)
   (siblings)
+  (engines-check)
   (docs)
   (docs-consistency)
   (build)

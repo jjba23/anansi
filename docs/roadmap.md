@@ -189,6 +189,18 @@ across buffers; the manual, extensions chapter, core chapter, repository map
 and ADR index describe the path.  The tree's version stays `v1.1.35` until a
 release cuts it.
 
+## Settled in v1.1.43: one command upgrades the engines
+
+`scripts/engine-pins.scm` checks every engine pin offline (`maak engines-check`
+in `maak ci`) and upgrades CEF, the WebKit bindings and Servo plus `cargo
+update` online (`maak engines-update`), rewriting `cef.scm`, `cef.nix`, the
+adapter constants, the crate requirements and `SERVO_VERSION` from one hashed
+archive (ADR-112).  CEF moves to `158.0.7` (Chromium `158.0.8127.108`, `cef`
+crates `158.1.1+158.0.7`), `cargo update` moves 77 packages to their latest
+Rust 1.92-compatible releases, Servo stays on the latest `0.9.0`, WebKit stays
+on `webkit6 0.6.1`/`gtk4 0.11.5`, and the Nix flake lock and Guix channel pins
+were refreshed.
+
 ## Settled in v1.1.42: the configuration reads as clauses, and the Emacs client reaches tabs by id
 
 The configuration gains `anansi-config`, a grouped clause form that expands to
@@ -791,6 +803,7 @@ control rather than a renderer; its first slice is `v1.1.9`'s).
 
 | Tag | What it is | Installable |
 | --- | --- | --- |
+| `1.1.43` | engine maintenance: `scripts/engine-pins.scm` is the one checker/upgrader for CEF, WebKit bindings and Servo (`maak engines-check` runs offline in `maak ci`, `maak engines-update` fetches the latest crates/CEF distribution, hashes its archive, rewrites every copy and runs `cargo update`; ADR-112); CEF moves to `158.0.7` (Chromium `158.0.8127.108`, `cef` crates `158.1.1+158.0.7`), 77 Rust packages move to their latest Rust 1.92-compatible releases, Servo stays on `0.9.0`, `webkit6`/`gtk4` stay on `0.6.1`/`0.11.5`, the Nix flake lock and Guix channel pins are refreshed, adapter tests use the pin constants, and docs/hacking gains "Upgrade an engine" | yes |
 | `1.1.42` | configuration and the Emacs client's second slice: `anansi-config` groups `(name value)` clauses and `anansi!` accepts an alist, the starter file uses the grouped form and the language's allow-list carries the auxiliary syntax a macro needs (ADR-110); the core adds `tab-activate` and `buffer-activate` with the `id` interactive argument kind, the Emacs transport treats JSON false honestly, tracks concurrent requests by id and reports socket, handshake and protocol failures as sentences, and the session buffer mirrors the mode line in its header line, activates tab and buffer rows on `RET` or click, annotates completion, describes commands, switches tabs and buffers by id and plugs into `browse-url` (ADR-111); docs/api.md regenerated, 22 ERT tests and `scripts/release.scm` checks the Emacs client version | yes |
 | `1.1.41` | docs: the comparison chapter rewritten against Nyxt 5 -- CEF as Nyxt 5's default renderer, its unpacked Chromium extensions, the panels, terminal, annotations, nosave buffers, MCP server and themes it added, the five modes 5.0.0 removed and that anansi still has, auto-rules as a Nyxt 3 feature Nyxt 4 and 5 dropped (ADR-109's context), BSD-3-Clause and a plainer chapter with each claim attributed -- and anansi's 1.x status said plainly in the README, the design chapter and the roadmap (the 1.x line starts at `v1.1.0`; no `v1.0.0` tag was cut) | yes |
 | `1.1.40` | auto-rules, the modes a site turns on (ADR-109): an `auto-rules` row of `"PATTERN mode ..."` lines -- a host, which covers its subdomains, or an absolute URL prefix -- read at start-up and on a reload and applied again whenever a page commits, with the modes a rule enabled recorded on the buffer so a page that stops matching turns them off and a mode toggled by hand is never taken away; `auto-rule-add`, `auto-rule-delete` and `list-auto-rules` as the commands, `*Auto-rules*` as the report, `(anansi auto-rule)` as the internal module and six names in `(anansi api)`, with `docs/api.md` regenerated and `(veritas unit auto-rule)` as the proof | yes |
