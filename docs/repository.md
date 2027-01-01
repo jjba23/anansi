@@ -16,6 +16,7 @@ Cargo.toml Cargo.lock       the Rust workspace manifest and lockfile
 docs/
   adr/                      the decision records, one file each (docs/adr/README.md indexes them)
   design.md                what we are building, the engine portfolio, non-goals, success criteria
+  comparison.md            anansi beside Nyxt and the other keyboard-driven browsers
   architecture.md          the invariants, the planes, the processes, display backends,
                             chrome, tiers, the engine capability matrix
   core.md                  the Guile core: object model, event loop, config, trees, tabs, REPL

@@ -204,6 +204,7 @@ macOS and Windows are planned ports (ADR-096), the Emacs client has its first sl
 |[the manual](docs/manual.md)               |install, run, configure, keys, modes, troubleshoot                      |
 |[extensions](docs/extensions.md)           |why modes are the extension system, adblock, writing and loading one    |
 |[the design](docs/design.md)               |what we are building, for whom, non-goals and success criteria          |
+|[the comparison](docs/comparison.md)       |anansi beside Nyxt and the other keyboard-driven browsers               |
 |[the architecture](docs/architecture.md)   |invariants, planes, processes, display, chrome, tiers, capabilities     |
 |[the core](docs/core.md)                   |the Guile core: object model, event loop, config, trees, tabs, REPL     |
 |[the host](docs/host.md)                   |the Rust host, IPC, key routing and the engine layer                    |

@@ -227,7 +227,7 @@ chapter that the chapter does not say itself."
 ;; in this list is still published -- it is simply threaded after these, in
 ;; alphabetical order, so adding a file to `docs/' cannot leave it off the site.
 (define %chapter-order
-  '("design" "architecture" "core" "host" "port-contract" "manual"
+  '("design" "comparison" "architecture" "core" "host" "port-contract" "manual"
     "extensions" "hacking" "quality" "security" "repository" "roadmap"
     "glossary" "api" "release-notes"))
 
