@@ -1,3 +1,18 @@
+anansi (1.1.46-1) unstable; urgency=medium
+
+  * The extension collection grows from eight to seventeen modes: `clean-urls`,
+    `cookie-banner`, `grayscale`, `high-contrast`, `no-autoplay`, `no-image`,
+    `no-motion`, `no-script` and `no-webgl` join `core/anansi/modes/`, each a
+    file over `(anansi api)` with a `C-c` toggle, compiled request/content rules
+    and Veritas tests.
+  * `force-https` looks up the shared `view.url-changed` hook when another mode
+    defined it rather than defining the name again, so `clean-urls` and
+    `force-https` install and run together.
+  * `docs/extensions.md`, the manual, the repository map and the roadmap
+    describe all seventeen modes.
+
+ -- Josep Bigorra <jjbigorra@gmail.com>  Sat, 02 Jan 2027 14:30:00 +0100
+
 anansi (1.1.45-1) unstable; urgency=medium
 
   * Re-recorded film and clips on CEF 158.0.7: `resources/demo/config.scm`

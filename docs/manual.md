@@ -147,7 +147,7 @@ another machine:
 
 ```shell
 maak flatpak-package                                   # build, smoke, write the bundle
-flatpak install --user reports/packaging/flatpak/anansi-1.1.45.flatpak
+flatpak install --user reports/packaging/flatpak/anansi-1.1.46.flatpak
 flatpak run org.jointhefreeworld.anansi
 ```
 
@@ -1364,11 +1364,12 @@ the same `define-key` a user uses, a whole-number priority, the events it wants
 delivered, the capabilities it may ask for, the rules it compiles for the host,
 and optional `enable` and `disable` procedures.
 
-Eight modes ship -- adblock, blocklist, dark, force-HTTPS, reader, small web,
-user CSS and zoom -- and each is a file under `core/anansi/modes/`.  This
-section is what a mode file uses and what `M-x describe-mode` shows; for the
-whole extensions story, from adblock to writing and loading your own mode, read
-[the extensions chapter](extensions.md).
+Seventeen modes ship -- adblock, blocklist, clean-urls, cookie-banner, dark,
+force-HTTPS, grayscale, high-contrast, no-autoplay, no-image, no-motion,
+no-script, no-webgl, reader, small web, user CSS and zoom -- and each is a file
+under `core/anansi/modes/`.  This section is what a mode file uses and what
+`M-x describe-mode` shows; for the whole extensions story, from adblock to
+writing and loading your own mode, read [the extensions chapter](extensions.md).
 
 ```scheme
 (define keys (make-keymap 'blocklist))
@@ -1581,10 +1582,38 @@ and shows a small refusal instead of a blank page.
 `small-web` (`C-c W`) injects one sheet: a 44rem measure, a serif, a quiet
 background and no image wider than the column.
 
+`grayscale` (`C-c G`, `grayscale-toggle`) applies a full grayscale filter to the
+page root; `high-contrast` (`C-c C`, `high-contrast-toggle`) boosts contrast,
+underlines links and draws a visible `:focus-visible` ring; and `no-motion`
+(`C-c M`, `no-motion-toggle`) stops animations, transitions and smooth
+scrolling.
+
+`cookie-banner` (`C-c O`, `cookie-banner-toggle`) injects a sheet and a script:
+the sheet hides the common consent containers and the script clicks a site's own
+reject control when one is there, otherwise hides the banner and releases the
+scroll lock a banner leaves on the page.  `no-autoplay` (`C-c T`,
+`no-autoplay-toggle`) pauses video and audio, clears their `autoplay` attribute
+and watches the body for media added later.
+
 `force-HTTPS` compiles one `upgrade` rule for every request, and hooks
 `view.url-changed` so a page that **landed** on `http://` anyway is navigated
 once to its `https://` address; a per-buffer guard remembers the address it last
 upgraded, so a site that redirects back cannot bounce the browser.
+
+`clean-urls` (`C-c Q`, `clean-urls-toggle`) drops known tracking query
+parameters from a page that landed with them and navigates once to the cleaned
+address; `clean-url` is the pure procedure, and a per-buffer guard remembers the
+address it last cleaned so a site that redirects back cannot bounce the browser.
+The shared `view.url-changed` hook is looked up if already defined, so
+`clean-urls` and `force-HTTPS` can be enabled together.
+
+`no-image` (`C-c I`, `no-image-toggle`) compiles one `block` intercept rule over
+the `image` resource type and a sheet that hides image elements and CSS
+backgrounds.  `no-script` (`C-c S`, `no-script-toggle`) compiles one `block`
+rule over `script`, so an external script is never fetched while a page's own
+inline scripts still run.  `no-webgl` (`C-c V`, `no-webgl-toggle`) injects a
+script that makes canvas and offscreen canvas refuse the three WebGL context
+names.
 
 `user-css` compiles the `user-css` row (a file path) as a sheet, and compiles
 nothing when the row is empty.  `zoom` binds `C-c +`, `C-c -` and `C-c 0` to

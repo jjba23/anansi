@@ -85,9 +85,13 @@ doing anything, so disabling the mode on one buffer is enough to quiet it there.
       "Turn the force-HTTPS mode on or off for the focused buffer."
       force-https-toggle
       #:interactive '())
-    (define-hook (session-hooks session) 'view.url-changed
-      "Upgrade a page that ended on http:// to its https:// address."
-      #:budget-ms 50)
+    ;; Another shipped mode may have loaded first and defined the shared
+    ;; `view.url-changed' hook; add this mode's handler to that hook rather than
+    ;; defining the name a second time.
+    (or (hook-registry-ref (session-hooks session) 'view.url-changed)
+      (define-hook (session-hooks session) 'view.url-changed
+        "React to the URL a page landed on."
+        #:budget-ms 50))
     (add-hook-handler! (session-hooks session)
                        'view.url-changed
                        (lambda (session event)

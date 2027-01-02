@@ -61,8 +61,10 @@ core/                       Guile 3 (anansi-core)
     core.scm                the program the launcher starts: connect, handshake,
                             and hand the loop to the modules above
     modes/                  the modes this tree ships, one file each: adblock,
-                            blocklist, dark, force-https, reader, small-web,
-                            user-css, zoom
+                            blocklist, clean-urls, cookie-banner, dark,
+                            force-https, grayscale, high-contrast, no-autoplay,
+                            no-image, no-motion, no-script, no-webgl, reader,
+                            small-web, user-css, zoom
     internal/
       lenkesamler.scm       one wrapper over the lenkesamler modules we consume
       araneola.scm          one wrapper over the araneola modules we consume

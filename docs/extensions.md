@@ -34,16 +34,30 @@ Three rules shape the extension story.
 
 # What ships today
 
-Eight modes ship in `core/anansi/modes/` and are installed by
+Seventeen modes ship in `core/anansi/modes/` and are installed by
 `core/anansi/modes.scm` at start-up.  They are ordinary consumers of
-`(anansi api)`; the session has no special case for any of them.
+`(anansi api)`; the session has no special case for any of them.  Nine of them
+re-implement popular browser extensions as files in this tree: ClearURLs
+(`clean-urls`), I don't care about cookies (`cookie-banner`), Grayscale the Web
+(`grayscale`), High Contrast (`high-contrast`), AutoplayStopper (`no-autoplay`),
+Image Block (`no-image`), Stop Animations (`no-motion`), NoScript (`no-script`)
+and Disable WebGL (`no-webgl`).
 
 | Mode | Keys | What it does | Declares |
 | --- | --- | --- | --- |
 | `adblock` | `C-c A` toggle, `C-c L` report | Compiles standard filter lists into `block`/`allow` request rules with matchers and generic or site-scoped element-hiding sheets | `network`, `filesystem` |
 | `blocklist` | `C-c B` toggle, `C-c P` report | Refuses the host patterns in the `blocklist` row | `network` |
+| `clean-urls` | `C-c Q` toggle | Drops known tracking query parameters and navigates once to the clean address | `network` |
+| `cookie-banner` | `C-c O` toggle | Hides consent banners and clicks a site's own reject button when it has one | -- |
 | `dark` | `C-c D` toggle | Injects a small `color-scheme` sheet so pages that ignore the system preference stay dark | `network` |
 | `force-https` | `C-c H` toggle | Upgrades requests and sends a page that landed on `http://` to `https://` once | `network` |
+| `grayscale` | `C-c G` toggle | Drains colour with a CSS filter on the page root | -- |
+| `high-contrast` | `C-c C` toggle | Boosts contrast, underlines links and draws a visible keyboard focus ring | -- |
+| `no-autoplay` | `C-c T` toggle | Pauses media and clears its `autoplay` attribute, now and as it is added | -- |
+| `no-image` | `C-c I` toggle | Refuses image requests and hides the elements that would show a broken box | `network` |
+| `no-motion` | `C-c M` toggle | Stops page animations, transitions and smooth scrolling | -- |
+| `no-script` | `C-c S` toggle | Refuses external script requests; the page's inline scripts still run | `network` |
+| `no-webgl` | `C-c V` toggle | Makes canvas and offscreen canvas refuse WebGL contexts | -- |
 | `reader` | `C-c R` toggle | Finds an article-like element and gives it a quiet column; leaves pages with no article alone | -- |
 | `small-web` | `C-c W` toggle | Gives pages a 44rem measure, serif type and a quiet background | -- |
 | `user-css` | `C-c U` toggle | Injects the stylesheet file named by the `user-css` row | `filesystem` |

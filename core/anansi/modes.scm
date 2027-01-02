@@ -23,8 +23,17 @@
   #:declarative? #t
   #:use-module (anansi modes adblock)
   #:use-module (anansi modes blocklist)
+  #:use-module (anansi modes clean-urls)
+  #:use-module (anansi modes cookie-banner)
   #:use-module (anansi modes dark)
   #:use-module (anansi modes force-https)
+  #:use-module (anansi modes grayscale)
+  #:use-module (anansi modes high-contrast)
+  #:use-module (anansi modes no-autoplay)
+  #:use-module (anansi modes no-image)
+  #:use-module (anansi modes no-motion)
+  #:use-module (anansi modes no-script)
+  #:use-module (anansi modes no-webgl)
   #:use-module (anansi modes reader)
   #:use-module (anansi modes small-web)
   #:use-module (anansi modes user-css)
@@ -39,8 +48,17 @@
 (define shipped-modes
   (list (cons 'adblock define-adblock-mode!)
         (cons 'blocklist define-blocklist-mode!)
+        (cons 'clean-urls define-clean-urls-mode!)
+        (cons 'cookie-banner define-cookie-banner-mode!)
         (cons 'dark define-dark-mode!)
         (cons 'force-https define-force-https-mode!)
+        (cons 'grayscale define-grayscale-mode!)
+        (cons 'high-contrast define-high-contrast-mode!)
+        (cons 'no-autoplay define-no-autoplay-mode!)
+        (cons 'no-image define-no-image-mode!)
+        (cons 'no-motion define-no-motion-mode!)
+        (cons 'no-script define-no-script-mode!)
+        (cons 'no-webgl define-no-webgl-mode!)
         (cons 'reader define-reader-mode!)
         (cons 'small-web define-small-web-mode!)
         (cons 'user-css define-user-css-mode!)
@@ -56,7 +74,7 @@
 This is what the core's program passes as `make-session''s `#:install-modes'.  Each
 installer defines its mode, its commands and its hooks; the modes are *not* enabled
 here, because enabling is the configuration's row or the user's command, and a
-browser that turned eight modes on by itself would be a browser doing work nobody
-asked for."
+browser that turned every shipped mode on by itself would be a browser doing work
+nobody asked for."
   (for-each (lambda (entry) ((cdr entry) session)) shipped-modes)
   session)

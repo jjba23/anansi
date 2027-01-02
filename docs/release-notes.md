@@ -1,3 +1,61 @@
+# v1.1.46 -- nine popular extensions, re-implemented as Lisp modes
+
+This is `v1.1.46`.  The shipped mode collection grows from eight to seventeen:
+nine browser extensions people install elsewhere are files under
+`core/anansi/modes/` here, written against `(anansi api)` and nothing else.
+
+## The nine modes
+
+Each is a mode value, a `C-c` keymap, a toggle command and the rules the
+existing policy bundle already carries -- no new extension API and no new name
+in `(anansi api)`.
+
+| Mode | Key | What it does | Declares |
+| --- | --- | --- | --- |
+| `clean-urls` | `C-c Q` | Drops known tracking query parameters and navigates once to the clean address (ClearURLs) | `network` |
+| `cookie-banner` | `C-c O` | Hides consent containers and clicks a site's own reject control when one is there | -- |
+| `grayscale` | `C-c G` | A full grayscale filter on the page root | -- |
+| `high-contrast` | `C-c C` | A contrast boost, underlined links and a visible `:focus-visible` ring | -- |
+| `no-autoplay` | `C-c T` | Pauses video and audio, clears `autoplay` and watches for new media | -- |
+| `no-image` | `C-c I` | A `block` rule over the `image` resource type and a sheet that hides image elements and backgrounds | `network` |
+| `no-motion` | `C-c M` | Stops animations, transitions and smooth scrolling | -- |
+| `no-script` | `C-c S` | A `block` rule over the `script` resource type; inline scripts still run | `network` |
+| `no-webgl` | `C-c V` | Canvas and offscreen canvas refuse the WebGL context names | -- |
+
+## How they are built
+
+- **Request rules stay compiled policy.**  `no-image` and `no-script` compile
+  one `block` intercept rule each over the closed resource-type vocabulary, so
+  the host refuses the request and no Lisp runs on the request path.
+- **Sheets and scripts are data.**  `grayscale`, `high-contrast` and
+  `no-motion` are one CSS rule each; `cookie-banner` compiles a sheet and a
+  script; `no-webgl` and `no-autoplay` compile one script each.  The host
+  applies them after the document finishes, like `reader` and `dark`.
+- **`clean-urls` is the one with a hook.**  `clean-url` is a pure procedure
+  (parameter names compared in lower case, a fixed tracking list plus the
+  `utm_`/`mtm_`/`pk_` prefixes, order and fragment kept, `#f` when unchanged),
+  and a `view.url-changed` handler navigates once with a per-buffer loop guard.
+  `force-https` now looks the shared hook up with `hook-registry-ref` when
+  another mode defined it, so the two install and run together.
+- **Honest limits are in the docstrings.**  `no-script` refuses external
+  scripts and says inline scripts still run; `no-webgl` installs its wrapper at
+  document end and says a context created earlier stays.
+
+## Underneath
+
+- `core/anansi/modes.scm` installs the seventeen in alphabetical order, and
+  `core/tests/veritas/unit/modes.scm` asserts each new mode's compiled rules,
+  `clean-url`'s edge cases and the hook's once-only navigation, the toggle
+  commands and each `C-c` binding.  The Veritas suite is 933 tests, up from 923.
+- `docs/extensions.md` and the manual list every mode with its key, command and
+  capabilities; `docs/repository.md` lists the files and `docs/roadmap.md`
+  records the release.
+- `core/anansi/api.scm` reports `1.1.46`; the version copies agree in
+  `Cargo.toml`/`Cargo.lock`, `guix.scm`, `default.nix`, the Debian changelog,
+  the Void template, the Flatpak metainfo and the Emacs client.
+- The demo film is not re-recorded: the demo configuration does not enable any
+  of the new modes, so the published scenes are unchanged.
+
 # v1.1.45 -- the film re-recorded: the history buttons on screen
 
 This is `v1.1.45`.  The demo film and the manual's clips are re-recorded on the

@@ -165,7 +165,8 @@ history as a tree.
   difference in anansi is that the rule is a configuration row rather than a
   Lisp predicate.
 - **A proxy context per view**, and certificate exceptions, and `force-https`,
-  `blocklist`, `no-image`-style modes -- the five Nyxt 5 removed in 5.0.0.
+  `blocklist`, `no-image`, `no-script` and `no-webgl` modes -- the five Nyxt 5
+  removed in 5.0.0, which anansi ships as files under `core/anansi/modes/`.
 - **A second engine through one contract.**  Both engines pass the same
   conformance suite and probe; a buffer can be switched from WebKit to Chromium
   and keep its buffers, modes, history and keys, and no policy branches on the

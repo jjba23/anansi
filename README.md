@@ -38,7 +38,7 @@
 ## Status
 
 **1.x on Linux.** anansi is past 1.0: the browser and the public Scheme API are
-semver from 1.0, the last tag is `v1.1.45`, and Linux is the tier that ships.
+semver from 1.0, the last tag is `v1.1.46`, and Linux is the tier that ships.
 
 The version does not promise that nothing changes.  macOS and Windows have no
 port yet, Servo is an experiment, and the Emacs Lisp client is a remote control
@@ -66,9 +66,11 @@ up, and a Rust host that owns the platform.
   the page's outline (`jump-heading`), `C-x 8` character and emoji pickers, and
   `describe-` commands, `describe-bindings` among them, that answer from the
   live browser.
-- **Hack it live**: modes are Guile files and the extension system -- adblock,
-  reader, small-web, user-css, blocklist, dark, force-HTTPS and zoom ship, and
-  [the extensions chapter](docs/extensions.md) tells the whole story.  The core
+- **Hack it live**: modes are Guile files and seventeen ship -- adblock, reader,
+  small-web, user-css, no-image, no-script, no-webgl, clean-urls, cookie-banner,
+  dark, force-HTTPS, grayscale, high-contrast, no-autoplay, no-motion, blocklist
+  and zoom -- and [the extensions chapter](docs/extensions.md) tells the whole
+  story.  The core
   reloads from source without the window disappearing, and `M-x reload-config`
   applies an edit to `config.scm` at once.
 - **Block ads**: the `adblock` mode compiles standard filter lists (Adblock
@@ -308,8 +310,8 @@ does the same build, asks the built app its version, the host's version,
 a single-file bundle you can copy to another machine:
 
 ```shell
-maak flatpak-package    # → reports/packaging/flatpak/anansi-1.1.45.flatpak
-flatpak install --user reports/packaging/flatpak/anansi-1.1.45.flatpak
+maak flatpak-package    # → reports/packaging/flatpak/anansi-1.1.46.flatpak
+flatpak install --user reports/packaging/flatpak/anansi-1.1.46.flatpak
 ```
 
 Inside the sandbox your configuration is

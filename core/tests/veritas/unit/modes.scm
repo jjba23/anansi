@@ -25,6 +25,7 @@
   #:use-module (anansi api)
   #:use-module (anansi config)
   #:use-module (anansi modes)
+  #:use-module (anansi modes clean-urls)
   #:use-module (anansi policy)
   #:use-module (json)
   #:use-module ((anansi session)
@@ -199,13 +200,15 @@
 
 (define modes-suite
   (suite "the shipped modes are files, and a mode is a file"
-    (test "the eight modes install into a headless session, each with its commands"
+    (test "the seventeen modes install into a headless session, each with its commands"
       (let* ((session (mode-session))
              (registry (session-modes session)))
-        (assert-equal #:expect '(adblock blocklist dark force-https reader
-                                         small-web user-css zoom)
+        (assert-equal #:expect '(adblock blocklist clean-urls cookie-banner dark
+                                         force-https grayscale high-contrast
+                                         no-autoplay no-image no-motion no-script
+                                         no-webgl reader small-web user-css zoom)
           #:got (map mode-name (mode-registry-modes registry))
-          #:name "installing the shipped modes defines the eight, in file order")
+          #:name "installing the shipped modes defines the seventeen, in file order")
         (assert-equal #:expect (shipped-mode-names)
           #:got (map mode-name (mode-registry-modes registry))
           #:name "and the catalogue's names are the registry's")
@@ -218,7 +221,9 @@
                                              "-toggle")))))
              (assert-true (and command (command? command))
                #:name (format #f "~a defined its toggle command" name))))
-         '(adblock blocklist dark force-https reader small-web user-css))
+         '(adblock blocklist clean-urls cookie-banner dark force-https grayscale
+                   high-contrast no-autoplay no-image no-motion no-script no-webgl
+                   reader small-web user-css))
         (assert-equal #:expect "(mode-documentation mode) is never blank"
           #:got (if (every (lambda (mode)
                              (> (string-length (mode-documentation mode)) 0))
@@ -319,7 +324,7 @@
              #:name "the reload command accepts the fixed file")
            (assert-true (and (memq 'partial-mode
                                    (buffer-modes (session-buffer session)))
-                             #t)
+                          #t)
              #:name "the fixed file defined its mode and the row enabled it")))))
 
     (test "a missing mode directory is silent and a file path is one finding"
@@ -365,7 +370,7 @@
              #:name "there is still no configuration file to apply")
            (assert-true (and (memq 'later-mode
                                    (buffer-modes (session-buffer session)))
-                             #t)
+                          #t)
              #:name "but the new mode file loaded and enabled its mode")
            (assert-equal #:expect 1
              #:got (length (session-messages session))
@@ -412,7 +417,7 @@
              #:name "the reload applies after the broken file is fixed")
            (assert-true (and (memq 'recovered-mode
                                    (buffer-modes (session-buffer session)))
-                             #t)
+                          #t)
              #:name "the retried file loaded and its mode was enabled")
            (assert-equal #:expect 2
              #:got (length (session-messages session))
@@ -519,26 +524,26 @@
              (assert-true (and (find (lambda (row)
                                        (string-contains row "enables the mode nonesuch"))
                                      messages)
-                             #t)
+                            #t)
                #:name "the unknown name is reported")
              (assert-true
-              (and (find (lambda (row)
-                           (string-contains row
-                                            "could not enable the mode fragile-mode"))
-                         messages)
-                #t)
-              #:name "the failing callback is reported against its mode")
+               (and (find (lambda (row)
+                            (string-contains row
+                                             "could not enable the mode fragile-mode"))
+                          messages)
+                 #t)
+               #:name "the failing callback is reported against its mode")
              (assert-true (and (find (lambda (row)
                                        (string-contains row
                                                         "there is no mode named nonesuch-mode"))
                                      messages)
-                             #t)
+                            #t)
                #:name "and the refusal reads as its sentence, not raw data"))
            (assert-true (and (memq 'user-probe-mode
                                    (buffer-modes (session-buffer session)))
-                             (not (memq 'fragile-mode
-                                        (buffer-modes (session-buffer session))))
-                             #t)
+                          (not (memq 'fragile-mode
+                                     (buffer-modes (session-buffer session))))
+                          #t)
              #:name "the good mode stays on and the failed mode stays off")))))
 
     (test "a mode the configuration names but the core lacks is a message, not a refusal"
@@ -796,6 +801,268 @@
           (assert-matches #:pattern (make-regexp "max-width: 44rem")
             #:got (assoc-ref (car rules) "text")
             #:name "with the small web's measure"))))
+
+    (test "the grayscale mode compiles one CSS filter sheet"
+      (let ((session (mode-session)))
+        (enable-mode session 'grayscale #:grant #t)
+        (let ((rules (content-rules session)))
+          (assert-equal #:expect 1
+            #:got (length rules)
+            #:name "one rule")
+          (assert-equal #:expect "css"
+            #:got (assoc-ref (car rules) "kind")
+            #:name "a sheet")
+          (assert-equal #:expect "grayscale"
+            #:got (assoc-ref (car rules) "mode")
+            #:name "attributed to the grayscale mode")
+          (assert-matches #:pattern (make-regexp "grayscale\\(100%\\)")
+            #:got (assoc-ref (car rules) "text")
+            #:name "draining colour with a CSS filter"))))
+
+    (test "the high-contrast mode compiles one sheet with a focus ring"
+      (let ((session (mode-session)))
+        (enable-mode session 'high-contrast #:grant #t)
+        (let ((rules (content-rules session)))
+          (assert-equal #:expect 1
+            #:got (length rules)
+            #:name "one rule")
+          (assert-equal #:expect "css"
+            #:got (assoc-ref (car rules) "kind")
+            #:name "a sheet")
+          (assert-equal #:expect "high-contrast"
+            #:got (assoc-ref (car rules) "mode")
+            #:name "attributed to the high-contrast mode")
+          (assert-matches #:pattern (make-regexp ":focus-visible")
+            #:got (assoc-ref (car rules) "text")
+            #:name "drawing a visible keyboard focus ring")
+          (assert-matches #:pattern (make-regexp "contrast\\(115%\\)")
+            #:got (assoc-ref (car rules) "text")
+            #:name "and boosting contrast on the root"))))
+
+    (test "the no-motion mode compiles one sheet that stops animation and smooth scroll"
+      (let ((session (mode-session)))
+        (enable-mode session 'no-motion #:grant #t)
+        (let ((rules (content-rules session)))
+          (assert-equal #:expect 1
+            #:got (length rules)
+            #:name "one rule")
+          (assert-equal #:expect "no-motion"
+            #:got (assoc-ref (car rules) "mode")
+            #:name "attributed to the no-motion mode")
+          (assert-matches #:pattern (make-regexp "animation: none")
+            #:got (assoc-ref (car rules) "text")
+            #:name "turning animations off")
+          (assert-matches #:pattern (make-regexp "scroll-behavior: auto")
+            #:got (assoc-ref (car rules) "text")
+            #:name "and restoring instant scrolling"))))
+
+    (test "the no-image mode blocks image requests and hides their elements"
+      (let ((session (mode-session)))
+        (enable-mode session 'no-image #:grant #t)
+        (let ((rules (intercept-rules session))
+              (content (content-rules session)))
+          (assert-equal #:expect 1
+            #:got (length rules)
+            #:name "one intercept rule")
+          (assert-equal #:expect '("block" "*")
+            #:got (list (assoc-ref (car rules) "action")
+                        (assoc-ref (car rules) "pattern"))
+            #:name "blocking every request the matcher names")
+          (assert-equal #:expect '("image")
+            #:got (vector->list (assoc-ref (car rules) "types"))
+            #:name "with the image resource type")
+          (assert-equal #:expect "no-image"
+            #:got (assoc-ref (car rules) "mode")
+            #:name "attributed to the no-image mode")
+          (assert-equal #:expect 1
+            #:got (length content)
+            #:name "one content rule")
+          (assert-equal #:expect "css"
+            #:got (assoc-ref (car content) "kind")
+            #:name "a sheet that hides the elements")
+          (assert-matches #:pattern (make-regexp "background-image: none")
+            #:got (assoc-ref (car content) "text")
+            #:name "and suppresses CSS background images")
+          (assert-equal #:expect "no-image"
+            #:got (assoc-ref (car content) "mode")
+            #:name "both rules name the same mode"))))
+
+    (test "the no-script mode blocks external scripts and adds no content rule"
+      (let ((session (mode-session)))
+        (enable-mode session 'no-script #:grant #t)
+        (let ((rules (intercept-rules session)))
+          (assert-equal #:expect 1
+            #:got (length rules)
+            #:name "one intercept rule")
+          (assert-equal #:expect '("block" "*")
+            #:got (list (assoc-ref (car rules) "action")
+                        (assoc-ref (car rules) "pattern"))
+            #:name "blocking every request the matcher names")
+          (assert-equal #:expect '("script")
+            #:got (vector->list (assoc-ref (car rules) "types"))
+            #:name "with the script resource type")
+          (assert-equal #:expect "no-script"
+            #:got (assoc-ref (car rules) "mode")
+            #:name "attributed to the no-script mode")
+          (assert-equal #:expect '()
+            #:got (content-rules session)
+            #:name "and no content rule of its own"))))
+
+    (test "the no-webgl mode compiles one script that refuses WebGL contexts"
+      (let ((session (mode-session)))
+        (enable-mode session 'no-webgl #:grant #t)
+        (let ((rules (content-rules session)))
+          (assert-equal #:expect 1
+            #:got (length rules)
+            #:name "one rule")
+          (assert-equal #:expect "script"
+            #:got (assoc-ref (car rules) "kind")
+            #:name "a script")
+          (assert-equal #:expect "no-webgl"
+            #:got (assoc-ref (car rules) "mode")
+            #:name "attributed to the no-webgl mode")
+          (assert-matches #:pattern (make-regexp "getContext")
+            #:got (assoc-ref (car rules) "text")
+            #:name "that wraps the canvas context method")
+          (assert-matches #:pattern (make-regexp "webgl2")
+            #:got (assoc-ref (car rules) "text")
+            #:name "and names the WebGL context kinds"))))
+
+    (test "the no-autoplay mode compiles one script that pauses media"
+      (let ((session (mode-session)))
+        (enable-mode session 'no-autoplay #:grant #t)
+        (let ((rules (content-rules session)))
+          (assert-equal #:expect 1
+            #:got (length rules)
+            #:name "one rule")
+          (assert-equal #:expect "script"
+            #:got (assoc-ref (car rules) "kind")
+            #:name "a script")
+          (assert-equal #:expect "no-autoplay"
+            #:got (assoc-ref (car rules) "mode")
+            #:name "attributed to the no-autoplay mode")
+          (assert-matches #:pattern (make-regexp "removeAttribute\\('autoplay'\\)")
+            #:got (assoc-ref (car rules) "text")
+            #:name "clearing the autoplay attribute")
+          (assert-matches #:pattern (make-regexp "MutationObserver")
+            #:got (assoc-ref (car rules) "text")
+            #:name "and watching the body for later media"))))
+
+    (test "the cookie-banner mode compiles a hiding sheet and a reject script"
+      (let ((session (mode-session)))
+        (enable-mode session 'cookie-banner #:grant #t)
+        (let ((rules (content-rules session)))
+          (assert-equal #:expect 2
+            #:got (length rules)
+            #:name "a sheet and a script")
+          (assert-equal #:expect '("css" "script")
+            #:got (map (lambda (rule) (assoc-ref rule "kind")) rules)
+            #:name "in that order")
+          (assert-equal #:expect '("cookie-banner" "cookie-banner")
+            #:got (map (lambda (rule) (assoc-ref rule "mode")) rules)
+            #:name "both attributed to the cookie-banner mode")
+          (assert-matches #:pattern (make-regexp "onetrust-banner-sdk")
+            #:got (assoc-ref (car rules) "text")
+            #:name "the sheet names the common consent containers")
+          (assert-matches #:pattern (make-regexp "clickReject")
+            #:got (assoc-ref (cadr rules) "text")
+            #:name "the script looks for a reject control")
+          (assert-matches #:pattern (make-regexp "data-anansi-cookie-banner")
+            #:got (assoc-ref (cadr rules) "text")
+            #:name "and records what it did on the root"))))
+
+    (test "clean-URLs strips tracking parameters and navigates once"
+      (assert-equal #:expect "https://example.org/a?b=1#frag"
+        #:got (clean-url "https://example.org/a?utm_source=news&b=1#frag")
+        #:name "a tracking parameter is dropped and the rest is kept in order")
+      (assert-equal #:expect "https://example.org/a"
+        #:got (clean-url "https://example.org/a?utm_source=news")
+        #:name "an address whose only query parameter is a tracker drops the ?")
+      (assert-equal #:expect #f
+        #:got (clean-url "https://example.org/a?b=1")
+        #:name "an already clean address is unchanged")
+      (assert-equal #:expect "https://example.org/a?b=1"
+        #:got (clean-url "https://example.org/a?UTM_CAMPAIGN=x&b=1")
+        #:name "a parameter name is compared in lower case")
+      (assert-equal #:expect "https://example.org/#top"
+        #:got (clean-url "https://example.org/?fbclid=x#top")
+        #:name "the fragment is preserved when the whole query is a tracker")
+      (assert-equal #:expect #f
+        #:got (clean-url "ftp://example.org/?utm_source=x")
+        #:name "only http and https addresses are rewritten")
+      (let* ((recorder (make-recorder))
+             (session (mode-session #:recorded recorder)))
+        (open-url session "https://example.org/")
+        (enable-mode session 'clean-urls #:grant #t)
+        (let ((before (length (navigations recorder))))
+          (session-dispatch-hooks!
+           session
+           '(("event" . "view.url-changed") ("view" . "v1")
+             ("url" . "https://example.org/a?utm_source=news&b=1")))
+          (assert-equal #:expect "https://example.org/a?b=1"
+            #:got (last (navigations recorder))
+            #:name "a page that landed with a tracking parameter is navigated clean")
+          (assert-equal #:expect (+ before 1)
+            #:got (length (navigations recorder))
+            #:name "once")
+          ;; The same report again is the site's answer, not a new navigation.
+          (session-dispatch-hooks!
+           session
+           '(("event" . "view.url-changed") ("view" . "v1")
+             ("url" . "https://example.org/a?utm_source=news&b=1")))
+          (assert-equal #:expect (+ before 1)
+            #:got (length (navigations recorder))
+            #:name "and the loop guard stops a site that redirects back")
+          (session-dispatch-hooks!
+           session
+           '(("event" . "view.url-changed") ("view" . "v1")
+             ("url" . "https://example.org/already-clean")))
+          (assert-equal #:expect (+ before 1)
+            #:got (length (navigations recorder))
+            #:name "a clean address is left alone")))
+      ;; Disabled: the hook stays on the registry and must stay quiet.
+      (let* ((recorder (make-recorder))
+             (session (mode-session #:recorded recorder)))
+        (open-url session "https://example.org/")
+        (let ((before (length (navigations recorder))))
+          (session-dispatch-hooks!
+           session
+           '(("event" . "view.url-changed") ("view" . "v1")
+             ("url" . "https://example.org/a?utm_source=news")))
+          (assert-equal #:expect before
+            #:got (length (navigations recorder))
+            #:name "a mode that is not enabled cleans nothing"))))
+
+    (test "each new mode toggles on and off and claims its own C-c key"
+      (let ((session (mode-session))
+            (new-modes '(("clean-urls" . "C-c Q")
+                         ("cookie-banner" . "C-c O")
+                         ("grayscale" . "C-c G")
+                         ("high-contrast" . "C-c C")
+                         ("no-autoplay" . "C-c T")
+                         ("no-image" . "C-c I")
+                         ("no-motion" . "C-c M")
+                         ("no-script" . "C-c S")
+                         ("no-webgl" . "C-c V"))))
+        (for-each
+         (lambda (entry)
+           (let ((name (string->symbol (car entry)))
+                 (command (string->symbol
+                           (string-append (car entry) "-toggle"))))
+             ;; The grant is recorded so the toggle can turn the mode back on.
+             (enable-mode session name #:grant #t)
+             (assert-equal #:expect (string-append (car entry) "-toggle")
+               #:got (snapshot-binding session (cdr entry))
+               #:name (format #f "~a is bound to ~a" (cdr entry) (car entry)))
+             (session-dispatch session command '())
+             (assert-equal #:expect #f
+               #:got (and (memq name (buffer-modes (session-buffer session))) #t)
+               #:name (format #f "~a disables ~a" command (car entry)))
+             (session-dispatch session command '())
+             (assert-equal #:expect #t
+               #:got (and (memq name (buffer-modes (session-buffer session))) #t)
+               #:name (format #f "~a enables ~a again" command (car entry)))))
+         new-modes)))
 
     (test "the context menu offers the reading modes that are installed"
       (let* ((session (mode-session))
