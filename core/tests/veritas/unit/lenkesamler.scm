@@ -96,6 +96,32 @@
                        (apply format #f message arguments)))
         #:name "a blank location refuses rather than opening an empty page"))
 
+    (test "a search template puts the encoded query where %s is"
+      (assert-equal
+        #:expect "https://kagi.com/search?q=guile%20scheme&lang=en"
+        #:got (search-url-template
+               "https://kagi.com/search?q=%s&lang=en" "guile scheme")
+        #:name "the encoded query replaces the placeholder in the middle")
+      (assert-equal #:expect "https://example.org/find?term=caf%C3%A9"
+        #:got (search-url-template "https://example.org/find?term=%s" "café")
+        #:name "non-ASCII is still UTF-8 bytes")
+      (assert-false (search-url-template "https://example.org/?q=%s" "   ")
+        #:name "a blank query has no search under any template")
+      (assert-matches #:pattern (make-regexp "%s")
+        #:got (catch 'lenkesamler-error
+                     (lambda ()
+                       (search-url-template "https://example.org/?q=" "query"))
+                     (lambda (key subr message arguments data)
+                       (apply format #f message arguments)))
+        #:name "a template without the placeholder is refused by name")
+      (assert-matches #:pattern (make-regexp "http or https")
+        #:got (catch 'lenkesamler-error
+                     (lambda ()
+                       (search-url-template "ftp://example.org/?q=%s" "query"))
+                     (lambda (key subr message arguments data)
+                       (apply format #f message arguments)))
+        #:name "a template outside http and https is refused by name"))
+
     (test "the search prefix is a parameter, so the engine is a setting"
       ;; The search-engine row (M3-04) picks an endpoint; the classification and
       ;; the encoding are the same whatever it picks.

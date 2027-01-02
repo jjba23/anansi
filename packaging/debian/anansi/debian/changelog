@@ -1,3 +1,19 @@
+anansi (1.1.47-1) unstable; urgency=medium
+
+  * Search templates, start-page cards and persistent downloads:
+    `search-engine-url` is an HTTP(S) URL template with `%s` for the encoded
+    query and overrides the preset for `open` and `consult-search`;
+    `start-page-show-recent`, `start-page-recent-limit`,
+    `start-page-show-bookmarks` and `start-page-bookmark-limit` render local
+    history and bookmark cards; and `downloads.scm` persists the download rows
+    across restarts with a digest, a hundred-row cap and running-row
+    interruption.
+  * `download.open` and `download.reveal` accept an optional `path` beside an
+    id the host does not hold, so rows restored from disk open and reveal after
+    a restart.
+
+ -- Josep Bigorra <jjbigorra@gmail.com>  Sat, 02 Jan 2027 15:30:00 +0100
+
 anansi (1.1.46-1) unstable; urgency=medium
 
   * The extension collection grows from eight to seventeen modes: `clean-urls`,

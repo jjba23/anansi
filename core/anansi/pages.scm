@@ -138,9 +138,77 @@ than rendered as broken markup."
            (cons label url)))))
    (if (list? links) links '())))
 
+;; A card's title and URL are clipped so one long page title or a URL with a
+;; query cannot grow the start document without bound; the URL's own length is
+;; capped higher because a real address can be long.
+(define %card-title-max 200)
+(define %card-url-max 2048)
+
+;; The most cards one section may draw, regardless of what a caller passed.  The
+;; `start-page-*-limit` rows cap lower; this is the hard ceiling the page keeps
+;; even when it is called directly.
+(define %start-page-card-cap 20)
+
+(define (clip-card-text text limit)
+  (if (> (string-length text) limit)
+    (string-append (substring text 0 (max 0 (- limit 1))) "…")
+    text))
+
+(define (web-link? url)
+  (and (string? url)
+    (or (string-prefix? "https://" url)
+      (string-prefix? "http://" url))))
+
+(define (start-page-entry-pairs entries limit)
+  "Return at most LIMIT valid (TITLE . URL) cards from ENTRIES.
+
+Each entry is a pair whose car is a title and whose cdr is an address.  A
+non-web address (anything but http or https) is skipped, a blank or non-string
+title falls back to the address, a duplicate address appears once, and the
+title and URL are clipped so one long value cannot grow the page without bound.
+The answer is capped at `%start-page-card-cap` even when LIMIT asks for more."
+  (let ((allowed (if (and (integer? limit) (>= limit 0))
+                   (min limit %start-page-card-cap)
+                   %start-page-card-cap)))
+    (let loop ((rest (if (list? entries) entries '()))
+               (seen '())
+               (kept '()))
+      (if (or (null? rest) (>= (length kept) allowed))
+        (reverse kept)
+        (let* ((entry (car rest))
+               (raw-title (and (pair? entry) (car entry)))
+               (raw-url (and (pair? entry) (cdr entry)))
+               (url (and (string? raw-url) (string-trim-both raw-url)))
+               (title (and (string? raw-title) (string-trim-both raw-title))))
+          (if (and (web-link? url) (not (member url seen)))
+            (loop (cdr rest)
+                  (cons url seen)
+                  (cons (cons (clip-card-text
+                               (if (and title (not (string-null? title)))
+                                 title
+                                 url)
+                               %card-title-max)
+                              (clip-card-text url %card-url-max))
+                        kept))
+            (loop (cdr rest) seen kept)))))))
+
+(define (start-page-cards-section title items)
+  "Return the SXML section for a start-page card list TITLE, or nothing when empty."
+  (if (null? items)
+    '()
+    `((h2 ,title)
+      (ul (@ (class "links"))
+          ,@(map (lambda (item)
+                   `(li (a (@ (href ,(cdr item)))
+                           ,(car item)
+                           (span (@ (class "url")) ,(cdr item)))))
+                 items)))))
+
 (define* (start-page #:key (heading "anansi")
                      (message "A keyboard-driven browser whose policy is Guile Scheme.")
                      (links '())
+                     (recent '())
+                     (bookmarks '())
                      (show-keys? #t))
   "Return the start page, as an SXML document.
 
@@ -149,14 +217,18 @@ prompt, so a person who opens the browser with no URL sees something they can do
 rather than an empty pane and a list of actions that refuse.  HEADING is the
 page's title and heading (empty uses @code{anansi}); MESSAGE is the sentence
 under it (empty hides it); LINKS is a list of @code{Label = URL} quick links
-that become clickable cards; SHOW-KEYS? @code{#f} hides the keyboard table for a
-mouse-first page.  It is a value, not a file: the session builds it from its
-configuration whenever it shows or returns to the start page."
+that become clickable cards; RECENT and BOOKMARKS are lists of @code{(TITLE .
+URL)} cards, filtered to web addresses and capped; SHOW-KEYS? @code{#f} hides
+the keyboard table for a mouse-first page.  It is a value, not a file: the
+session builds it from its configuration and its own trees whenever it shows or
+returns to the start page."
   (let* ((title (if (and (string? heading) (not (string-null? heading)))
                   heading
                   "anansi"))
          (lede (and (string? message) message))
-         (items (start-page-link-pairs links)))
+         (items (start-page-link-pairs links))
+         (recent-items (start-page-entry-pairs recent %start-page-card-cap))
+         (bookmark-items (start-page-entry-pairs bookmarks %start-page-card-cap)))
     (document
      title
      `((h1 ,title)
@@ -172,6 +244,8 @@ configuration whenever it shows or returns to the start page."
                                   ,(car item)
                                   (span (@ (class "url")) ,(cdr item)))))
                         items))))
+       ,@(start-page-cards-section "Recent visits" recent-items)
+       ,@(start-page-cards-section "Bookmarks" bookmark-items)
        (p (@ (class "hint"))
           "Click a tab to switch, click its " (kbd "×") " to close it, or click "
           (kbd "+") " in the tab strip for a new tab.")
@@ -193,15 +267,18 @@ configuration whenever it shows or returns to the start page."
 (define* (start-page-url #:key (heading "anansi")
                          (message "A keyboard-driven browser whose policy is Guile Scheme.")
                          (links '())
+                         (recent '())
+                         (bookmarks '())
                          (show-keys? #t))
   "Return the start page as the data URL the engine loads.
 
-HEADING, MESSAGE, LINKS and SHOW-KEYS? are passed to @code{start-page}.  The
-address the buffer shows is @code{start-page-address}; this is the document
-behind it.  Keeping the two apart is what lets the mode line say
-@code{anansi:start} instead of a percent-encoded HTML document."
+HEADING, MESSAGE, LINKS, RECENT, BOOKMARKS and SHOW-KEYS? are passed to
+@code{start-page}.  The address the buffer shows is @code{start-page-address};
+this is the document behind it.  Keeping the two apart is what lets the mode
+line say @code{anansi:start} instead of a percent-encoded HTML document."
   (page->data-url (start-page #:heading heading #:message message
-                              #:links links #:show-keys? show-keys?)))
+                              #:links links #:recent recent
+                              #:bookmarks bookmarks #:show-keys? show-keys?)))
 
 (define (start-page-address)
   "Return the address a buffer shows while it is on the start page.

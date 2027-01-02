@@ -18,6 +18,7 @@
 (define-module (veritas unit pages)
   #:use-module (veritas veritas)
   #:use-module (anansi pages)
+  #:use-module (srfi srfi-1)
   #:export (spec))
 
 ;; ====== Tools ======
@@ -26,6 +27,14 @@
 ;; so a property reads as a claim about the document rather than a Guile call.
 (define (contains? haystack needle)
   (and (string? haystack) (string? needle) (string-contains haystack needle) #t))
+
+;; How many times NEEDLE appears in HAYSTACK, without overlap.
+(define (count-occurrences haystack needle)
+  (let loop ((start 0) (count 0))
+    (let ((at (string-contains haystack needle start)))
+      (if at
+        (loop (+ at (string-length needle)) (+ count 1))
+        count))))
 
 ;; ====== The suite ======
 
@@ -118,6 +127,61 @@
           #:name "show-keys? #f hides the keyboard table")
         (assert-true (contains? html "Click a tab to switch")
           #:name "the mouse hint stays so the page still says what controls exist")))
+
+    (test "the start page shows recent visits and bookmarks as safe, capped cards"
+      (let* ((html
+              (page->html
+               (start-page
+                #:recent
+                (list (cons "A <b> & C" "https://example.org/a?x=1&y=2")
+                      (cons "bad" "javascript:alert(1)")
+                      (cons "duplicate" "https://example.org/a?x=1&y=2")
+                      (cons #f "http://example.org/b"))
+                #:bookmarks
+                (list (cons "Docs & Guide" "https://example.org/docs")
+                      (cons "bad bookmark" "data:text/html,x")
+                      (cons "docs again" "https://example.org/docs"))
+                #:show-keys? #f))))
+        (assert-true (contains? html "<h2>Recent visits</h2>")
+          #:name "the recent visits card has its own heading")
+        (assert-true (contains? html "href=\"https://example.org/a?x=1&amp;y=2\"")
+          #:name "a recent visit is an anchor with its escaped URL")
+        (assert-true (contains? html "A &lt;b&gt; &amp; C")
+          #:name "a title that looks like markup is escaped")
+        (assert-true (contains? html "http://example.org/b")
+          #:name "a recent visit with no title falls back to its URL")
+        (assert-equal #:expect #f
+          #:got (contains? html "javascript:")
+          #:name "a non-web recent visit is skipped")
+        (assert-equal #:expect 1
+          #:got (count-occurrences html "href=\"https://example.org/a?x=1&amp;y=2\"")
+          #:name "a duplicate recent address is drawn once")
+        (assert-true (contains? html "<h2>Bookmarks</h2>")
+          #:name "the bookmarks card has its own heading")
+        (assert-true (contains? html "Docs &amp; Guide")
+          #:name "a bookmark title is escaped")
+        (assert-equal #:expect #f
+          #:got (contains? html "data:text/html")
+          #:name "a non-web bookmark is skipped")
+        (assert-equal #:expect 1
+          #:got (count-occurrences html "href=\"https://example.org/docs\"")
+          #:name "a duplicate bookmark address is drawn once"))
+      (let ((html (page->html (start-page #:show-keys? #f))))
+        (assert-equal #:expect #f
+          #:got (contains? html "<h2>Recent visits</h2>")
+          #:name "no recent-visits heading is drawn when the list is empty")
+        (assert-equal #:expect #f
+          #:got (contains? html "<h2>Bookmarks</h2>")
+          #:name "no bookmarks heading is drawn when the list is empty"))
+      (let* ((entries (map (lambda (n)
+                             (cons (string-append "page " (number->string n))
+                                   (string-append "https://example.org/p"
+                                                  (number->string n))))
+                           (iota 25)))
+             (html (page->html (start-page #:recent entries #:show-keys? #f))))
+        (assert-equal #:expect 20
+          #:got (count-occurrences html "class=\"url\"")
+          #:name "a recent-visits card is capped at twenty entries")))
 
     (test "an empty start-page heading falls back and message can hide"
       (let ((html (page->html (start-page #:heading "" #:message ""))))

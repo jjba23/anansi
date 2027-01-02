@@ -171,12 +171,15 @@
                           config-diagnostics-text))
   #:use-module (anansi job)
   #:use-module (anansi download)
+  #:use-module ((anansi download-file)
+                #:select (write-downloads-file!))
   #:use-module (anansi marginalia)
   #:use-module (anansi face)
   #:use-module (anansi policy)
   #:use-module (anansi command)
   #:use-module ((anansi internal lenkesamler)
                 #:select (absolute-url? search-url search-url-with
+                                        search-url-template
                                         url-or-search url-or-search-with))
   ;; The bookmark tree and its two file ends (M4-05, M4-06).  The session owns one
   ;; tree and the commands below are its only writer, which is what the trees'
@@ -317,6 +320,7 @@
             note-url!
             session-history
             session-buffers
+            session-start-page-url
             session-add-bookmark!
             session-bookmarks
             bookmark-add
@@ -619,6 +623,9 @@
                  ;; session's for the reason the job registry is: a value a test
                  ;; builds, and a download's row outlives the page that started it.
                  downloads
+                 ;; The downloads file the rows are persisted to, or #f for a
+                 ;; session that keeps them in memory only.
+                 download-file
                  ;; The configuration this session runs (M3-05): the value the
                  ;; reader answered, the file it came from (`#f` for a session on
                  ;; the table's defaults), and the *Messages* log a reload writes
@@ -805,6 +812,9 @@
   ;; The downloads this session is watching (M4-09): the rows the host's progress
   ;; and finished events fill, newest first.
   (downloads %session-downloads)
+  ;; The file those rows are written to when a download starts or ends, or #f
+  ;; when this session persists nothing.
+  (download-file %session-download-file)
   ;; The configuration and its *Messages* log (M3-05).
   (config %session-config %set-session-config!)
   (config-file %session-config-file %set-session-config-file!)
@@ -973,6 +983,8 @@ the host draws the arrangement it names and decides none of it."
                        (config #f) (config-file #f)
                        (history (make-history))
                        (bookmarks (make-bookmark-tree))
+                       (downloads (make-download-registry))
+                       (download-file #f)
                        (privacy (make-privacy-store)) (privacy-file #f)
                        (password-backend #f)
                        (install-modes #f)
@@ -1118,6 +1130,14 @@ is reachable through `session-workspace' and the policy through
     (refuse-session 'make-session
                     "the session's bookmarks are a bookmark tree, not ~s"
                     bookmarks))
+  (unless (download-registry? downloads)
+    (refuse-session 'make-session
+                    "the session's downloads are a download registry, not ~s"
+                    downloads))
+  (unless (or (not download-file) (string? download-file))
+    (refuse-session 'make-session
+                    "the session's downloads file is a file name or #f, not ~s"
+                    download-file))
   (unless (privacy-store? privacy)
     (refuse-session 'make-session
                     "the session's privacy is a privacy store, not ~s"
@@ -1162,7 +1182,7 @@ is reachable through `session-workspace' and the policy through
                                  ;; exactly what `main' is about to send.
                                  (make-mode-registry) key-scheme 'normal #f '()
                                  (make-hook-registry) (make-job-registry)
-                                 (make-download-registry)
+                                 downloads download-file
                                  config config-file '() 'unseen #f
                                  faces theme #f layout layout '() #f
                                  privacy privacy-file #f
@@ -4046,13 +4066,30 @@ config table is added here beside it."
          (row (assq engine %search-prefixes)))
     (if row (cdr row) (cdr (assq 'duckduckgo %search-prefixes)))))
 
+(define (search-template session)
+  "Return the custom search URL template @var{session}'s configuration names, or #f.
+
+The `search-engine-url` row is a string template with %s where the encoded query
+goes; an empty string means the row is silent and `search-prefix' chooses one of
+the four presets instead."
+  (let* ((config (%session-config session))
+         (url (and config (config-value config 'search-engine-url))))
+    (and (string? url) (not (string-null? url)) url)))
+
 (define (session-url-or-search session value)
   "Return the URL to open for @var{value} in @var{session}: the URL itself or a search.
 
 The same classification `url-or-search' makes -- a known scheme or a host-shaped
-token is a URL, anything else is a search -- with the search sent to the endpoint
-`search-prefix' names rather than to one hard-coded engine."
-  (url-or-search-with (search-prefix session) value))
+token is a URL, anything else is a search -- with a search sent to the custom
+`search-engine-url' template when the configuration sets one, and otherwise to
+the preset `search-prefix' names."
+  (let ((template (search-template session)))
+    (if (and template (string? value) (not (string-null? (string-trim-both value))))
+      (let ((trimmed (string-trim-both value)))
+        (if (absolute-url? trimmed)
+          trimmed
+          (search-url-template template trimmed)))
+      (url-or-search-with (search-prefix session) value))))
 
 (define (open-location session)
   "Open URL or search text in the focused window.
@@ -6507,6 +6544,21 @@ ended download stays in the registry: a person who looks after a file that faile
 to see why, and an ended row is what `download-open` and `download-reveal` choose from."
   (%session-downloads session))
 
+;; Write the registry to the session's downloads file, when it has one.  A
+;; failure is one sentence in *Messages*: a download that finished did what the
+;; person asked, and a disk that could not record it is not a reason to end the
+;; session.
+(define (session-save-downloads! session)
+  (let ((file (%session-download-file session)))
+    (when file
+      (catch #t
+        (lambda () (write-downloads-file! file (%session-downloads session)))
+        (lambda (key . arguments)
+          (append-messages!
+           session
+           (list (format #f "the downloads file ~a could not be written" file)))
+          #f)))))
+
 ;; A download's first report arrives as a `download.progress`: the host sends one when it
 ;; chooses the file's name and path, and a coalesced start is still a progress report
 ;; because only its byte count would have changed.  So a row this session has not seen is
@@ -6524,7 +6576,8 @@ to see why, and an ended row is what `download-open` and `download-reveal` choos
       (string? path)
       (not (string-null? path))
       (make-download #:id id #:name name #:path path
-                     #:url (and (string? url) url)))))
+                     #:url (and (string? url) url)
+                     #:started (current-time)))))
 
 ;; The status a wire name means.  A name the protocol does not have becomes `failed`,
 ;; because a download the core cannot describe is over and pretending it is still
@@ -6552,7 +6605,10 @@ to see why, and an ended row is what `download-open` and `download-reveal` choos
                      #:total (assoc-ref event "total")
                      #:name (assoc-ref event "name")
                      #:path (assoc-ref event "path")
-                     #:url (assoc-ref event "url")))
+                     #:url (assoc-ref event "url")
+                     #:started (current-time))
+      (unless known
+        (session-save-downloads! session)))
     download))
 
 ;; Apply one `download.finished` to the registry, and leave the sentence in *Messages*:
@@ -6573,13 +6629,16 @@ to see why, and an ended row is what `download-open` and `download-reveal` choos
               (not (string-null? path))
               (make-download #:id id
                              #:name (download-name-from-path path)
-                             #:path path)))))
+                             #:path path
+                             #:started (current-time))))))
     (when download
       (unless known
         (download-registry-record! (%session-downloads session) download))
       (download-finish download
                        #:status (download-status-from-name (assoc-ref event "status"))
-                       #:reason (assoc-ref event "reason"))
+                       #:reason (assoc-ref event "reason")
+                       #:finished (current-time))
+      (session-save-downloads! session)
       (note-download-messages! session))
     download))
 
@@ -6641,7 +6700,14 @@ downloaded nothing gets one sentence rather than an empty page.
 ;; the echo area.  The end of a cancellation is the host's event, not this answer.
 (define (download-ask session procedure method id)
   (require-send session 'command-error procedure method)
-  (ask session method (list (cons "download" id))))
+  (let* ((download (download-registry-ref (%session-downloads session) id))
+         (with-path? (or (equal? method %download-open)
+                       (equal? method %download-reveal)))
+         (params (append (list (cons "download" id))
+                         (if (and with-path? download)
+                           (list (cons "path" (download-path download)))
+                           '()))))
+    (ask session method params)))
 
 (define (download-cancel-one session id)
   (download-ask session 'download-cancel %download-cancel id)
@@ -9057,15 +9123,98 @@ that lost the race with a destroy -- and @code{#f} is the honest answer."
            (touch-buffer-tab! session buffer)
            (apply throw key arguments))))
 
+;; A card on the start page names a webpage and nothing else: only http and
+;; https addresses are rendered, so a bookmark or a visit with a javascript: or
+;; data: address cannot become a link on the browser's own page.
+(define (web-address? value)
+  (and (string? value)
+    (or (string-prefix? "http://" value)
+      (string-prefix? "https://" value))))
+
+;; The newest webpage visits as `(title . url)' cards, newest first and one per
+;; URL.  The order is the visit time, the same order `history-list-rows' uses,
+;; and the list is capped by the configured row.
+(define (recent-visit-cards session limit)
+  "Return up to LIMIT newest webpage visits as @code{(title . url)} cards."
+  (if (<= limit 0)
+    '()
+    (let* ((nodes (history-nodes (session-history session)))
+           (indexed (map (lambda (node index) (cons node index))
+                         nodes (iota (length nodes))))
+           (ordered
+            (map car
+                 (sort indexed
+                       (lambda (left right)
+                         (let ((left-at (or (history-node-at (car left)) 0))
+                               (right-at (or (history-node-at (car right)) 0)))
+                           (if (= left-at right-at)
+                             (> (cdr left) (cdr right))
+                             (> left-at right-at))))))))
+      (let loop ((rest ordered) (seen '()) (kept '()) (remaining limit))
+        (cond
+          [(or (null? rest) (= remaining 0)) (reverse kept)]
+          [else
+            (let* ((node (car rest))
+                   (url (history-node-url node))
+                   (title (history-node-title node)))
+              (if (and (web-address? url) (not (member url seen)))
+                (loop (cdr rest)
+                      (cons url seen)
+                      (cons (cons (if (and (string? title)
+                                        (not (string-null? title)))
+                                    title
+                                    url)
+                                  url)
+                            kept)
+                      (- remaining 1))
+                (loop (cdr rest) seen kept remaining)))])))))
+
+;; The bookmarks as `(title . url)' cards in file order, one per URL and capped
+;; by the configured row.
+(define (bookmark-start-cards session limit)
+  "Return up to LIMIT bookmark links as @code{(title . url)} cards."
+  (if (<= limit 0)
+    '()
+    (let loop ((rest (bookmark-tree-links (session-bookmark-tree session)))
+               (seen '()) (kept '()) (remaining limit))
+      (cond
+        [(or (null? rest) (= remaining 0)) (reverse kept)]
+        [else
+          (let* ((entry (car rest))
+                 (link (cdr entry))
+                 (url (bookmark-link-url link))
+                 (title (bookmark-link-name link)))
+            (if (and (web-address? url) (not (member url seen)))
+              (loop (cdr rest)
+                    (cons url seen)
+                    (cons (cons (if (and (string? title)
+                                      (not (string-null? title)))
+                                  title
+                                  url)
+                                url)
+                          kept)
+                    (- remaining 1))
+              (loop (cdr rest) seen kept remaining)))]))))
+
 ;; The start page as SESSION's current configuration renders it.  The rows are
 ;; read on every call so a reload, a preset or a new tab sees the page the
 ;; configuration describes now, and an unset session uses the key table's
 ;; defaults through `session-preset-base'.
 (define (session-start-page-url session)
-  (let ((config (session-preset-base session)))
+  (let* ((config (session-preset-base session))
+         (show-recent? (config-value config 'start-page-show-recent))
+         (recent-limit (config-value config 'start-page-recent-limit))
+         (show-bookmarks? (config-value config 'start-page-show-bookmarks))
+         (bookmark-limit (config-value config 'start-page-bookmark-limit)))
     (start-page-url #:heading (config-value config 'start-page-heading)
                     #:message (config-value config 'start-page-message)
                     #:links (config-value config 'start-page-links)
+                    #:recent (if show-recent?
+                              (recent-visit-cards session recent-limit)
+                              '())
+                    #:bookmarks (if show-bookmarks?
+                                 (bookmark-start-cards session bookmark-limit)
+                                 '())
                     #:show-keys? (config-value config 'start-page-show-keys))))
 
 ;; Show the start document in BUFFER, shown in WINDOW, and return the buffer.

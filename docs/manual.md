@@ -147,7 +147,7 @@ another machine:
 
 ```shell
 maak flatpak-package                                   # build, smoke, write the bundle
-flatpak install --user reports/packaging/flatpak/anansi-1.1.46.flatpak
+flatpak install --user reports/packaging/flatpak/anansi-1.1.47.flatpak
 flatpak run org.jointhefreeworld.anansi
 ```
 
@@ -782,11 +782,10 @@ reader reads, and the echo area wraps instead of widening.
 
 With no URL to open, the window starts on the browser's own start page, which
 the core renders from SXML into a data URL, so the first thing you see names the
-keys rather than showing an empty pane.  The page is friendly to shape: the
-`start-page-heading`, `start-page-message`, `start-page-links` and
-`start-page-show-keys` rows set its heading, lede, clickable quick links and
-whether the keyboard list shows, and a reload picks them up for the next new
-tab.  The strip's + button and CUA's `C-t` also open a fresh tab on that page
+keys rather than showing an empty pane.  The page is friendly to shape: the eight
+`start-page-*` rows set its heading, lede, clickable quick links, keyboard list
+and the Recent visits and Bookmarks cards built from the session's local
+history and bookmark tree, and a reload picks them up for the next new tab.  The strip's + button and CUA's `C-t` also open a fresh tab on that page
 (`new-tab`).
 
 Close the window or type `C-x C-c` in it, and the session ends the way every
@@ -1945,7 +1944,8 @@ downloads -- with commands left out.
 
 `M-s r` is `consult-search`, the interactive half: every character narrows all
 five sources, and a non-empty query adds a row that searches the web for it on
-the engine the `search-engine` setting names.
+the engine the `search-engine` setting names (or the `search-engine-url`
+template, when it is non-empty).
 
 Choosing a row runs the same action the dedicated command runs, so a buffer
 activates its tab, a visit opens its URL, a command runs through
@@ -2520,6 +2520,7 @@ never hang on a config.  docs/security.md records what the sandbox still is not
 | `open-new-tab-policy` | `child`, `sibling`, `window` | `child` | where a page's new-tab request puts the tab |
 | `split-buffer` | `same`, `independent` | `same` | what a split gives its new pane: the same buffer or an independent copy |
 | `search-engine` | `duckduckgo`, `startpage`, `wikipedia`, `google` | `duckduckgo` | the engine `open` sends plain text to |
+| `search-engine-url` | a string (an HTTP or HTTPS URL template with `%s`) | `""` | a custom search URL template with `%s` where the encoded query goes; empty uses the `search-engine` preset |
 | `strip-position` | `horizontal`, `left`, `right`, `off` | `horizontal` | where the tab strip is drawn |
 | `strip-width` | integer 10-60 | `20` | the vertical strip's width |
 | `strip-title-max-chars` | integer 8-200 | `32` | the most characters a tab title asks for before it is ellipsized |
@@ -2530,6 +2531,10 @@ never hang on a config.  docs/security.md records what the sandbox still is not
 | `start-page-message` | a string | `A keyboard-driven browser whose policy is Guile Scheme.` | the sentence under the start page heading; empty hides it |
 | `start-page-links` | a list of `Label = URL` entries | `()` | clickable quick links on the start page; only http and https links are kept |
 | `start-page-show-keys` | `#t` or `#f` | `#t` | whether the start page lists the keyboard shortcuts |
+| `start-page-show-recent` | `#t` or `#f` | `#f` | whether the start page shows a Recent visits card from local history |
+| `start-page-recent-limit` | integer 0-20 | `5` | the most recent visits the start page card shows |
+| `start-page-show-bookmarks` | `#t` or `#f` | `#f` | whether the start page shows a Bookmarks card from the bookmark tree |
+| `start-page-bookmark-limit` | integer 0-20 | `5` | the most bookmarks the start page card shows |
 | `theme` | `light`, `dark`, `system` | `system` | the chrome theme |
 | `interface` | `browser`, `emacs` | `browser` | the chrome's arrangement |
 | `context-menu` | `traditional`, `emacs` | `traditional` | the right click menu: a pointer menu that follows the mouse, or the Emacs + Vertico bottom prompt |
@@ -2579,6 +2584,12 @@ rule matches.  A mode you turned on by hand is never taken away; see
 `client` is the same: the editor client socket is bound at start-up only, and a
 reload cannot move or open it.
 
+`search-engine-url` is a custom template with `%s` where the percent-encoded
+query goes, such as `https://kagi.com/search?q=%s`; a non-empty row replaces
+the `search-engine` preset for `open` and the web row of `consult-search`.
+`--check-config` refuses a template that is not an HTTP or HTTPS URL, has no
+`%s`, or contains whitespace.
+
 `strip-position` and `strip-width` are drawn by the window: a horizontal strip
 sits above the page, a `left` or `right` strip is a vertical column beside it at
 the configured width, and `off` hides it.
@@ -2602,11 +2613,16 @@ face and travel on `chrome.layout`:
   (forward-button 'mode-line-end))
 ```
 
-The four `start-page-*` rows are read whenever the start page is built: at
+The eight `start-page-*` rows are read whenever the start page is built: at
 start-up, for `new-tab` and `C-x 4 n`, and after `M-x reload-config`.  A link
 entry is one string `"Label = URL"`; an entry without `=` or with a scheme
 other than `http`/`https` is skipped, and `start-page-show-keys #f` hides the
-keyboard table.
+keyboard table.  `start-page-show-recent` and `start-page-show-bookmarks` turn
+on the local Recent visits and Bookmarks cards, capped by
+`start-page-recent-limit` and `start-page-bookmark-limit` (0 through 20, default
+5); only `http` and `https` addresses are rendered, titles and URLs are escaped,
+a duplicate address appears once and an empty list draws no card.  The cards
+read the session's own trees and make no remote request.
 
 `interface` chooses the chrome's arrangement: `browser` keeps the tab strip
 above the page, while `emacs` hides the strip unless the file names a
@@ -3382,8 +3398,8 @@ total when the response gave a length -- and the end arrives once as
 `download.finished`, with `completed`, `cancelled` or `failed` and the engine's
 own sentence when there is one.
 
-`M-x downloads` shows the `*Downloads*` buffer: every file this session wrote,
-newest first, with its size, its path, and how it ended.
+`M-x downloads` shows the `*Downloads*` buffer: every download the session
+remembers, newest first, with its size, its path, and how it ended.
 
 `M-x download-cancel` opens a prompt over the downloads still running and asks
 the host to stop the chosen one; the end arrives as an event, so the prompt
@@ -3405,11 +3421,20 @@ The **Downloads** row says so, `download-reveal` still shows the file, and the
 host enforces the same rule at the opener, so a client that skips the core
 cannot start one either.
 
-Two limits are known and not hidden: a Chromium cancellation is applied on the
+The rows are persisted in `$XDG_STATE_HOME/anansi/downloads.scm` (or
+`$HOME/.local/state/anansi/downloads.scm`; `ANANSI_DOWNLOADS_FILE` names
+another), newest first and capped at a hundred rows.  A completed, cancelled or
+failed row is loaded at start, so `downloads`, `consult`, `download-open` and
+`download-reveal` still see the files on disk after a restart.  A download that
+was still running when the browser ended comes back failed with a sentence saying
+it was interrupted, because no host is writing it; opening or revealing a
+restored row sends the row's path beside its id, and a file that is gone is
+refused by name.
+
+One limit is known and not hidden: a Chromium cancellation is applied on the
 engine's next download report -- the only object that can cancel a CEF download
 is valid inside its callback, so a transfer that has stopped reporting takes its
-cancel with its next report -- and the downloads buffer is the host's memory for
-the session: the files survive a restart, the rows do not.
+cancel with its next report.
 
 ## Privacy: permissions and certificate exceptions
 
@@ -3788,6 +3813,7 @@ explicit row wins.
 | `ANANSI_CLIENT` | `on` opens the editor client socket, `off` does not | `off` |
 | `ANANSI_CLIENT_SOCKET`, `ANANSI_CLIENT_TOKEN` | the client socket and the token its handshake compares | set by the launcher |
 | `ANANSI_DOWNLOAD_DIR` | where a download is written | `$XDG_DOWNLOAD_DIR`, else `~/Downloads` |
+| `ANANSI_DOWNLOADS_FILE` | the downloads file the core reads and writes | `$XDG_STATE_HOME/anansi/downloads.scm`, else `$HOME/.local/state/anansi/downloads.scm` |
 | `ANANSI_OPENER` | the program `download-open` and `download-reveal` run | `xdg-open` |
 
 # What the messages mean

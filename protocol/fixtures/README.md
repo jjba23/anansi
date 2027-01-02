@@ -19,7 +19,9 @@ the two refusals a store makes.
 The same file ends with the download table's traffic (M4-09): two
 `download.progress` reports, one `download.finished` for a completed file, the
 `download.open` and `download.reveal` requests and their answers, a second
-download's progress, a `download.cancel`, and the cancelled end it causes.
+download's progress, a `download.cancel`, and the cancelled end it causes.  A
+`download.open` with a restored row's `path` beside an id the host does not hold
+shows how a row loaded from the downloads file is opened after a restart.
 
 `valid-m5.jsonl` is the two commands M5 adds to a view: the proxy command's two
 shapes (a SOCKS5 endpoint for one view and the direct route that clears it) and

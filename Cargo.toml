@@ -471,7 +471,9 @@ members = ["host/crates/*"]
 # and in the mode line.
 # 1.1.46 grows the shipped mode collection from eight to seventeen with nine
 # popular extensions re-implemented as Lisp modes under `core/anansi/modes/`.
-version = "1.1.46"
+# 1.1.47 adds a custom search URL template, local recent-visits and bookmarks
+# cards on the start page, and a downloads file the rows survive a restart in.
+version = "1.1.47"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

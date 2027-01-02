@@ -103,6 +103,10 @@
   #:use-module ((anansi internal lenkesamler)
                 #:select (check-links link-addresses))
   #:use-module ((anansi history) #:select (make-history))
+  #:use-module ((anansi download) #:select (make-download-registry))
+  #:use-module ((anansi download-file)
+                #:select (load-downloads-file write-downloads-file!
+                                              default-downloads-file))
   #:use-module ((anansi privacy) #:select (default-privacy-file))
   #:use-module ((anansi password)
                 #:select (make-pass-backend make-keepassxc-backend
@@ -124,6 +128,7 @@
                                        context-menu-for-view
                                        session-permission-request!
                                        session-history
+                                       session-downloads
                                        session-buffer-for-view
                                        session-view-tab-unloaded?
                                        resize-frame!
@@ -732,6 +737,8 @@
                              #:key (config #f) (config-file #f) (mode-directory #f)
                              (history (make-history))
                              (bookmarks (make-bookmark-tree))
+                             (downloads (make-download-registry))
+                             (download-file #f)
                              (privacy-file #f)
                              (password-backend #f)
                              (session-datum #f)
@@ -775,6 +782,10 @@
           ;; the truth and its file is the tree's own serialisation; a mutation
           ;; saves it, so a run that only reads never rewrites the file.
           #:bookmarks bookmarks
+          ;; M4-09's persistence: the download rows loaded from the session's
+          ;; downloads file, and the file new rows are written to.
+          #:downloads downloads
+          #:download-file download-file
           ;; M5: the privacy file this run reads and writes.  `main` names the
           ;; XDG state file; a caller that names none keeps decisions in memory.
           #:privacy-file privacy-file
@@ -1693,6 +1704,42 @@ not be saved is a sentence on standard error, not a non-zero status.
   "Report MESSAGE, the sentence for a bookmarks file that was ignored."
   (format (current-error-port) "anansi: bookmarks: ~a~%" message))
 
+;; The downloads file a run reads at start and writes when a download starts or
+;; ends.  Like the session file, the variable wins and the XDG default is used
+;; even before it exists: the first download creates it.
+(define %downloads-variable
+  "ANANSI_DOWNLOADS_FILE")
+
+(define (named-downloads-file)
+  (let ((named (getenv %downloads-variable)))
+    (and named (not (string-null? named)) named)))
+
+(define (run-downloads-file)
+  "The downloads file this run owns, or #f when it has none.
+
+The variable wins; otherwise the XDG state default is used, creating it on the
+first write.  A machine with neither answers #f, and the session keeps its rows
+in memory only."
+  (or (named-downloads-file) (default-downloads-file)))
+
+(define (report-torn-downloads message)
+  "Report MESSAGE, the sentence for a downloads file that was ignored."
+  (format (current-error-port) "anansi: downloads: ~a~%" message))
+
+(define (save-downloads! path downloads)
+  "Write DOWNLOADS to PATH, reporting a failure without ending the run.
+
+A session that ends cleanly has done what the person asked; a disk that could not
+record the download rows is a sentence on standard error, not a non-zero status.
+"
+  (when path
+    (catch #t
+           (lambda () (write-downloads-file! path downloads))
+           (lambda (key . arguments)
+             (format (current-error-port)
+                     "anansi: downloads: ~a could not be saved~%"
+                     path)))))
+
 (define (save-history! path history)
   "Write HISTORY to PATH, reporting a failure without ending the run.
 
@@ -2094,6 +2141,9 @@ it returned; the launcher is what turns the number into a process status."
          (history-path (run-history-file))
          (history (load-history-file history-path #:on-torn report-torn-history))
          (bookmarks (load-bookmarks #:on-torn report-torn-bookmarks))
+         (downloads-path (run-downloads-file))
+         (downloads (load-downloads-file downloads-path
+                                         #:on-torn report-torn-downloads))
          (session-path (run-session-file))
          (session-datum (load-session-file session-path
                                            #:on-torn report-torn-session))
@@ -2348,6 +2398,8 @@ it returned; the launcher is what turns the number into a process status."
                                                ;; mutation saves it, so a run that
                                                ;; only reads never rewrites the file.
                                                #:bookmarks bookmarks
+                                               #:downloads downloads
+                                               #:download-file downloads-path
                                                #:privacy-file (default-privacy-file)
                                                #:password-backend
                                                (configured-password-backend config)
@@ -2399,6 +2451,8 @@ it returned; the launcher is what turns the number into a process status."
                                              (when repl (repl-close repl))
                                              (save-history! history-path
                                                             (session-history session))
+                                             (save-downloads! downloads-path
+                                                              (session-downloads session))
                                              (save-session! session-path session)
                                              code)))))
                                   (ipc-close connection)

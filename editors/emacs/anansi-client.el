@@ -3,7 +3,7 @@
 ;; Copyright © Josep Bigorra <jjbigorra@gmail.com>
 ;; Author: Josep Bigorra <jjbigorra@gmail.com>
 ;; URL: https://github.com/jjba23/anansi
-;; Version: 1.1.46
+;; Version: 1.1.47
 ;; Package-Requires: ((emacs "27.1"))
 ;; Keywords: tools, hypermedia
 ;; SPDX-License-Identifier: MIT
@@ -50,7 +50,7 @@
 It is the `protocol' the `hello' carries and the `hello-ack' agrees to, separate
 from the host/core socket's protocol version (ADR-049).")
 
-(defconst anansi-client-version "1.1.46"
+(defconst anansi-client-version "1.1.47"
   "The version this client reports in its `hello'.")
 
 (defconst anansi-client-name "anansi-emacs-client"

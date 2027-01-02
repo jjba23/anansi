@@ -44,6 +44,8 @@
             download-received
             download-total
             download-reason
+            download-started
+            download-finished
             download-running?
             download-fraction
             download-note
@@ -110,7 +112,7 @@ rule a page could turn off would not have one."
 ;; ====== One download ======
 
 (define-record-type <download>
-  (%make-download id url name path status received total reason)
+  (%make-download id url name path status received total reason started finished)
   %download?
   (id %download-id)
   ;; Where the file came from, or #f when the engine had no address worth showing.
@@ -126,7 +128,11 @@ rule a page could turn off would not have one."
   ;; How many bytes the whole file is, or #f while the engine does not know.
   (total %download-total %set-download-total!)
   ;; Why it ended, when the engine or the host said.
-  (reason %download-reason %set-download-reason!))
+  (reason %download-reason %set-download-reason!)
+  ;; When the core first saw the download and when it ended, in whole seconds
+  ;; since the epoch, or #f when that moment was not recorded.
+  (started %download-started %set-download-started!)
+  (finished %download-finished %set-download-finished!))
 
 (define (download? value)
   "Return @code{#t} when @var{value} is a download."
@@ -164,16 +170,28 @@ rule a page could turn off would not have one."
   "Return why @var{download} ended, or @code{#f} when nobody said."
   (%download-reason download))
 
+(define (download-started download)
+  "Return when @var{download} was first seen, in whole seconds, or @code{#f}."
+  (%download-started download))
+
+(define (download-finished download)
+  "Return when @var{download} ended, in whole seconds, or @code{#f}."
+  (%download-finished download))
+
 (define (non-empty-string? value)
   (and (string? value) (not (string-null? value))))
 
-(define* (make-download #:key id name path (url #f) (status 'running))
+(define* (make-download #:key id name path (url #f) (status 'running)
+                        (received 0) (total #f) (reason #f)
+                        (started #f) (finished #f))
   "Return a download called @var{id} writing @var{name} at @var{path}.
 
 @var{id} is the host's, @var{name} is the safe name the host reported, and @var{path} is
 where the host is writing the file; all three are non-empty strings, because a download
 without them is a row nothing could open or show.  @var{url} is optional: a page can
-offer a file from a @code{blob:} address or from no address this browser wants to show."
+offer a file from a @code{blob:} address or from no address this browser wants to show.
+RECEIVED, TOTAL, REASON, STARTED and FINISHED are the rest of a row a persisted file
+restores; a new download uses their defaults."
   (unless (non-empty-string? id)
     (refuse 'make-download "a download's id is a non-empty string, not ~s" id))
   (unless (non-empty-string? name)
@@ -187,7 +205,20 @@ offer a file from a @code{blob:} address or from no address this browser wants t
             "a download's status is one of ~s, not ~s"
             (download-statuses)
             status))
-  (%make-download id url name path status 0 #f #f))
+  (unless (and (integer? received) (>= received 0))
+    (refuse 'make-download "a download's received count is a whole number, not ~s"
+            received))
+  (unless (or (not total) (and (integer? total) (>= total 0)))
+    (refuse 'make-download "a download's total is a whole number or #f, not ~s" total))
+  (unless (or (not reason) (string? reason))
+    (refuse 'make-download "a download's reason is a string or #f, not ~s" reason))
+  (unless (or (not started) (and (integer? started) (>= started 0)))
+    (refuse 'make-download "a download's start time is whole seconds or #f, not ~s"
+            started))
+  (unless (or (not finished) (and (integer? finished) (>= finished 0)))
+    (refuse 'make-download "a download's finish time is whole seconds or #f, not ~s"
+            finished))
+  (%make-download id url name path status received total reason started finished))
 
 (define (download-running? download)
   "Return @code{#t} when @var{download} has not ended."
@@ -226,7 +257,8 @@ page chose.  \"Reveal\" still shows it in the file manager, where the person dec
 ;; Record one progress report: the byte counts the newest one carried, and the name, path
 ;; and URL when it carried them.  A report is coalesced by the time it reaches the core,
 ;; so this is the newest state and never a history.
-(define* (download-note download #:key received total (name #f) (path #f) (url #f))
+(define* (download-note download #:key received total (name #f) (path #f) (url #f)
+                        (started #f))
   "Record @var{download}'s newest progress and return it.
 
 A download that has ended is left alone: a late progress line from a file the host
@@ -241,16 +273,19 @@ the bar would make a finished download look alive again."
       (%set-download-total! download total))
     (when (non-empty-string? name) (%set-download-name! download name))
     (when (non-empty-string? path) (%set-download-path! download path))
-    (when (string? url) (%set-download-url! download url)))
+    (when (string? url) (%set-download-url! download url))
+    (when (and started (not (download-started download)))
+      (%set-download-started! download started)))
   download)
 
-(define* (download-finish download #:key status (reason #f))
+(define* (download-finish download #:key status (reason #f) (finished #f))
   "End @var{download} with @var{status}, and return it.
 
 @var{status} is one of the three ends `download-statuses' names; @code{running} is
 refused, because a download does not end by running.  A status the core does not know is
 refused too: the protocol closes the set, and a row whose state came from a newer host
-would be a row the *Downloads* buffer could not describe."
+would be a row the *Downloads* buffer could not describe.  FINISHED, when given, is the
+moment it ended, in whole seconds since the epoch."
   (unless (download? download)
     (refuse 'download-finish "a download is finished, not ~s" download))
   (unless (and (memq status (download-statuses)) (not (eq? status 'running)))
@@ -258,8 +293,13 @@ would be a row the *Downloads* buffer could not describe."
             "a download ends as one of ~s, not ~s"
             (delete 'running (download-statuses))
             status))
+  (unless (or (not finished) (and (integer? finished) (>= finished 0)))
+    (refuse 'download-finish
+            "a download's finish time is whole seconds or #f, not ~s"
+            finished))
   (%set-download-status! download status)
   (%set-download-reason! download reason)
+  (when finished (%set-download-finished! download finished))
   download)
 
 ;; The name a path ends in, for a report that arrived without one.  A finished report
@@ -335,9 +375,24 @@ sentence."
   "Return @code{#t} when @var{value} is a download registry."
   (%download-registry? value))
 
-(define (make-download-registry)
-  "Return an empty download registry."
-  (%make-download-registry '()))
+(define* (make-download-registry #:key (downloads '()))
+  "Return a download registry, empty or holding DOWNLOADS newest first."
+  (unless (list? downloads)
+    (refuse 'make-download-registry
+            "a download registry's rows are a list, not ~s" downloads))
+  (let loop ((rest downloads) (seen '()) (entries '()))
+    (cond
+      [(null? rest) (%make-download-registry (reverse entries))]
+      [else
+        (let ((download (car rest)))
+          (unless (download? download)
+            (refuse 'make-download-registry
+                    "a registry holds downloads, not ~s" download))
+          (if (member (download-id download) seen)
+            (loop (cdr rest) seen entries)
+            (loop (cdr rest)
+                  (cons (download-id download) seen)
+                  (cons (cons (download-id download) download) entries))))])))
 
 (define (check-registry procedure registry)
   (unless (download-registry? registry)

@@ -189,6 +189,20 @@ across buffers; the manual, extensions chapter, core chapter, repository map
 and ADR index describe the path.  The tree's version stays `v1.1.35` until a
 release cuts it.
 
+## Settled in v1.1.47: search templates, start-page cards and persistent downloads
+
+Three gaps close.  `search-engine-url` is an HTTP or HTTPS URL template with
+`%s` where the encoded query goes, checked by `--check-config` and used by
+`open` and `consult-search` when non-empty; `search-url-template` is the
+replacement helper.  Four `start-page-*` rows turn on a local Recent visits card
+from the visit tree and a Bookmarks card from the bookmark tree, capped, filtered
+to HTTP and HTTPS, escaped and deduplicated.  And `core/anansi/download-file.scm`
+persists download rows in a versioned, digested, mode-0600 file with a
+hundred-row cap, marks a running row interrupted on load, and `download.open` /
+`download.reveal` accept an optional `path` so restored rows open after a
+restart.  The config, session, pages, download and protocol tests cover each
+path.
+
 ## Settled in v1.1.46: nine popular extensions as Lisp modes
 
 The shipped mode collection grows from eight to seventeen.  Nine new files
@@ -844,6 +858,7 @@ control rather than a renderer; its first slice is `v1.1.9`'s).
 
 | Tag | What it is | Installable |
 | --- | --- | --- |
+| `1.1.47` | search templates, start-page cards and persistent downloads: `search-engine-url` (`%s` template, validated at config check, used by `open` and `consult-search`); `start-page-show-recent`/`start-page-recent-limit`/`start-page-show-bookmarks`/`start-page-bookmark-limit` draw local history and bookmark cards; `core/anansi/download-file.scm` persists download rows with a digest, a hundred-row cap and running-row interruption, and `download.open`/`download.reveal` accept an optional `path` for restored rows | yes |
 | `1.1.46` | the extension collection grows to seventeen modes: `clean-urls`, `cookie-banner`, `grayscale`, `high-contrast`, `no-autoplay`, `no-image`, `no-motion`, `no-script` and `no-webgl` as files under `core/anansi/modes/` with `C-c` toggles, compiled rules, a shared `view.url-changed` hook and Veritas tests; the extensions chapter, manual and repository map list them | yes |
 | `1.1.45` | the film re-recorded on CEF `158.0.7`: `resources/demo/config.scm` places `(back-button 'strip-start)` and `(forward-button 'mode-line-start)`, two new scenes (`nav-back`, `nav-forward`) click the strip's `←` back to the start page and the mode line's `→` forward to Hacker News in the short cut (21 scenes, 39.1 s), the long cut (42 scenes, 80.9 s) and the `history`/`web` clips, `scripts/demo-gif.scm`'s `rewrite-theme` matches the `anansi-config` clauses, `find-window` matches the titled window and a `left-click` helper drives the button points, and `resources/anansi-demo.gif`/`mp4` and the 15 `resources/docs/` clips are regenerated with their manifests and SHA-256 | yes |
 | `1.1.44` | clickable history buttons (ADR-113): `back-button` and `forward-button` placement rows (`off`, `strip-start`, `strip-end`, `mode-line-start`, `mode-line-end`, `echo-start`, `echo-end`) carried as optional `chrome.layout` fields (off omitted from the wire), a native `nav-button` face and `←`/`→` buttons with `Button` roles that reparent with the layout, window `back`/`forward` input lines and host routing to the core's `back`/`forward` command events, the manual settings rows and a configuration section, port-contract optional fields, and state/native/window/browser/Veritas tests | yes |

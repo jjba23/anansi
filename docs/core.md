@@ -375,7 +375,9 @@ revision; and the six commands `tab-new`, `tab-close`, `tab-next`,
 `tab-previous`, `tab-move` and `tab-pin` under `C-x t` in the emacs scheme.
 The tree has since added `new-tab` (zero arguments, a fresh tab on the
 configured start page, bound to CUA's `C-t` and sent by the strip's + button),
-the four `start-page-*` config rows that shape that page, and `tab-reopen`.
+the eight `start-page-*` config rows that shape that page (heading, lede, quick
+links, keyboard list and the local recent-visits and bookmarks cards), and
+`tab-reopen`.
 
 A switch hides the tab being left with `view.hide` and shows and focuses the new
 tab's views, so a hidden tab keeps its layout, its views and their scroll.
@@ -449,7 +451,7 @@ Rules:
 | visit tree (history) | s-expression, core | SQLite `visit` + FTS | branches are Lisp data; 1M-row search is SQL |
 | bookmark tree | s-expression, the `lenkesamler` file | SQLite `bookmark` | the file outlives the browser; the index answers prompts |
 | site outlines | s-expression, one file per site | SQLite `outline_node` | a crawl result is data, not a service |
-| downloads | the files on disk | the host's download table, in memory (no index rows in this build) | a file outlives the session; its row does not |
+| downloads | s-expression with a digest, mode 0600, core | - | rows survive a restart beside history and session; the host still writes the file and mints its id |
 | permissions and certificate exceptions | s-expression with a digest, mode 0600, core | - | one answer per origin and kind, and an exception must expire; a mode can read the model without a session |
 | sessions/workspaces (tab tree, groups, frames) | s-expression | - | layout, tabs and modes are Lisp data |
 | config | s-expression | - | code, not data |

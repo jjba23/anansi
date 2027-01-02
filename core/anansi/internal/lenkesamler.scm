@@ -34,6 +34,7 @@
             absolute-url?
             search-url
             search-url-with
+            search-url-template
             url-or-search
             url-or-search-with
             lenkesamler-available?
@@ -189,6 +190,44 @@ make and answers #f, which is what `search-url' answers too.
   (let ((trimmed (string-trim-both query)))
     (and (not (string-null? trimmed))
       (string-append prefix (percent-encode trimmed)))))
+
+(define (replace-search-placeholders template replacement)
+  (let loop ((rest template) (out '()))
+    (let ((at (string-contains rest "%s")))
+      (if at
+        (loop (substring rest (+ at 2))
+              (cons replacement (cons (substring rest 0 at) out)))
+        (apply string-append (reverse (cons rest out)))))))
+
+(define (search-url-template template query)
+  "Return the search URL for QUERY in TEMPLATE, or #f when QUERY is empty.
+
+TEMPLATE is an http or https URL with @code{%s} where the query goes, such as
+@code{https://kagi.com/search?q=%s} or
+@code{https://search.example/find?q=%s&lang=en}.  QUERY is UTF-8
+percent-encoded and replaces every @code{%s}.  A template that is not an http or
+https URL or holds no @code{%s}, and a query that is not a string, are refused
+by name; a blank query has no search to make and answers #f, as
+`search-url-with' does.
+
+@example
+(search-url-template \"https://kagi.com/search?q=%s\" \"guile scheme\")
+@result{} \"https://kagi.com/search?q=guile%20scheme\"
+@end example"
+  (unless (and (string? template)
+            (not (string-null? template))
+            (string-contains template "%s")
+            (or (string-prefix? "https://" template)
+              (string-prefix? "http://" template)))
+    (scm-error 'lenkesamler-error 'search-url-template
+               "a search template is an http or https URL with %s in it, not ~s"
+               (list template) #f))
+  (unless (string? query)
+    (scm-error 'lenkesamler-error 'search-url-template
+               "a search query is a string, not ~s" (list query) #f))
+  (let ((trimmed (string-trim-both query)))
+    (and (not (string-null? trimmed))
+      (replace-search-placeholders template (percent-encode trimmed)))))
 
 (define (url-or-search-with prefix value)
   "Return the URL to open for VALUE under the search PREFIX.

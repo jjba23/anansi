@@ -206,7 +206,12 @@ executes policy) the policy bundle -- is [the port contract](port-contract.md).
   `download.cancel` asks the engine to stop a running file, `download.open` and
   `download.reveal` run the desktop's opener on it (or on its directory), and
   all three answer named refusals for an id this host does not hold, a download
-  with no whole file, a file that is gone and a machine with no opener.
+  with no whole file, a file that is gone and a machine with no opener.  A row
+  the core restored from its downloads file carries a `path` beside the
+  `download` id: when the table does not hold that id (it was minted by an
+  earlier host process), the host checks the path is a file and uses it, so a
+  restored row can still be opened or revealed after a restart; an id the table
+  holds always wins.
 
   A Chromium cancellation is applied on the engine's next download report,
   because CEF's cancel callback is valid only inside its own callback; the

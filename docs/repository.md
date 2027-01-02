@@ -40,7 +40,9 @@ core/                       Guile 3 (anansi-core)
     buffer.scm window.scm frame.scm mode.scm modes.scm command.scm keys.scm
     mode-directory.scm      the user mode drop-in loader: scan `modes/`, fresh
                             module per file, findings (ADR-106)
-    hook.scm prompt.scm session.scm session-file.scm download.scm privacy.scm
+    hook.scm prompt.scm session.scm session-file.scm download.scm
+    download-file.scm      the persisted download rows: version, digest, cap and
+                            running-row interruption
     ipc.scm config.scm repl.scm find.scm orderless.scm marginalia.scm
     tree.scm                the generic node tree: ids, parents, ordering,
                             s-expression I/O, atomic write

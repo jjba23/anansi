@@ -426,18 +426,36 @@ the same choice; the accepted value is always the symbol in the table."
        (values #f #f))]
     [else (values #f #f)]))
 
+;; A row whose text has a shape beyond "a string": a search URL template must be
+;; an http or https address with `%s' where the encoded query goes.  The empty
+;; string is not checked -- it is how that row says "use the preset" -- and a
+;; template with whitespace in it is refused because it is not one URL.
+(define (template-shape-finding name value)
+  (case name
+    [(search-engine-url)
+     (cond
+       [(string-null? value) #f]
+       [(or (not (string-contains value "%s"))
+         (not (or (string-prefix? "https://" value)
+               (string-prefix? "http://" value)))
+         (string-any char-whitespace? value))
+        "expected an http or https URL template with %s where the query goes"]
+       [else #f])]
+    [else #f]))
+
 (define (check-bounds spec value)
   "Return a finding message when VALUE is outside SPEC's bounds, else #f."
-  (if (eq? (key-spec-type spec) 'integer)
-    (let ((minimum (key-spec-minimum spec))
-          (maximum (key-spec-maximum spec)))
-      (cond
-        [(and minimum (< value minimum))
-         (format #f "~a is below the minimum ~a" value minimum)]
-        [(and maximum (> value maximum))
-         (format #f "~a is above the maximum ~a" value maximum)]
-        [else #f]))
-    #f))
+  (or (template-shape-finding (key-spec-name spec) value)
+    (if (eq? (key-spec-type spec) 'integer)
+      (let ((minimum (key-spec-minimum spec))
+            (maximum (key-spec-maximum spec)))
+        (cond
+          [(and minimum (< value minimum))
+           (format #f "~a is below the minimum ~a" value minimum)]
+          [(and maximum (> value maximum))
+           (format #f "~a is above the maximum ~a" value maximum)]
+          [else #f]))
+      #f)))
 
 (define (set-setting! spec value)
   "Record VALUE for SPEC after validation, or a finding explaining the refusal."

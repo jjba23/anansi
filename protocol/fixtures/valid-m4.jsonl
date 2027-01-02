@@ -25,3 +25,5 @@
 {"id":69,"method":"download.cancel","params":{"download":"d2"}}
 {"id":69,"ok":true,"value":{}}
 {"event":"download.finished","download":"d2","status":"cancelled","path":"/home/joe/Downloads/archive.tar.gz","reason":"the user asked the browser to cancel it"}
+{"id":70,"method":"download.open","params":{"download":"d9","path":"/home/joe/Downloads/restored.pdf"}}
+{"id":70,"ok":true,"value":{}}

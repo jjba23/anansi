@@ -109,11 +109,16 @@ thread, and the process id keeps two processes apart."
                                           tab-unload-idle tab-close-subtree-confirm
                                           open-new-tab-policy
                                           split-buffer search-engine
+                                          search-engine-url
                                           strip-position strip-width
                                           strip-title-max-chars strip-close-glyph
                                           back-button forward-button
                                           start-page-heading start-page-message
                                           start-page-links start-page-show-keys
+                                          start-page-show-recent
+                                          start-page-recent-limit
+                                          start-page-show-bookmarks
+                                          start-page-bookmark-limit
                                           theme
                                           interface context-menu ui-preset frosted-glass blur
                                           chrome-opacity accent-color ui-scale
@@ -173,9 +178,24 @@ thread, and the process id keeps two processes apart."
         (assert-equal #:expect 'traditional
           #:got (config-value defaults 'context-menu)
           #:name "a right click opens a traditional menu that follows the mouse")
+        (assert-equal #:expect #f
+          #:got (config-value defaults 'start-page-show-recent)
+          #:name "the start page shows no recent-visits card until a file asks")
+        (assert-equal #:expect 5
+          #:got (config-value defaults 'start-page-recent-limit)
+          #:name "and would show five visits when asked")
+        (assert-equal #:expect #f
+          #:got (config-value defaults 'start-page-show-bookmarks)
+          #:name "the bookmarks card is off by default")
+        (assert-equal #:expect 5
+          #:got (config-value defaults 'start-page-bookmark-limit)
+          #:name "and would show five bookmarks when asked")
         (assert-equal #:expect 'duckduckgo
           #:got (config-value defaults 'search-engine)
           #:name "plain text is searched on DuckDuckGo until a file says otherwise")
+        (assert-equal #:expect ""
+          #:got (config-value defaults 'search-engine-url)
+          #:name "and the custom search template starts empty")
         (assert-equal #:expect 'custom
           #:got (config-value defaults 'ui-preset)
           #:name "no ui preset is applied until a file names one")
@@ -357,6 +377,44 @@ thread, and the process id keeps two processes apart."
              (assert-equal #:expect 'emacs
                #:got (config-value config 'key-scheme)
                #:name "the session starts with the table's default"))))))
+
+    (test "a search-engine-url template is checked when the config is read"
+      (call-with-config-directory
+       (lambda (directory)
+         (let ((path (in-vicinity directory "config.scm")))
+           (write-text path
+                       (string-append
+                        "(anansi! 'search-engine-url "
+                        "\"https://kagi.com/search?q=%s&lang=en\")\n"))
+           (let ((config (load-config-file path)))
+             (assert-true (config-ok? config)
+               #:name "a valid template loads cleanly")
+             (assert-equal #:expect "https://kagi.com/search?q=%s&lang=en"
+               #:got (config-value config 'search-engine-url)
+               #:name "and is kept as written")))
+         (let ((path (in-vicinity directory "config.scm")))
+           (write-text path
+                       "(anansi! 'search-engine-url \"https://kagi.com/search?q=\")\n")
+           (let ((config (load-config-file path)))
+             (assert-equal #:expect '(invalid-value)
+               #:got (finding-kinds config)
+               #:name "a template without %s is refused")
+             (assert-matches #:pattern (make-regexp "%s")
+               #:got (finding-text config 'invalid-value)
+               #:name "and the finding names the placeholder")
+             (assert-equal #:expect ""
+               #:got (config-value config 'search-engine-url)
+               #:name "the default stays in force")))
+         (let ((path (in-vicinity directory "config.scm")))
+           (write-text path
+                       "(anansi! 'search-engine-url \"ftp://example.org/?q=%s\")\n")
+           (let ((config (load-config-file path)))
+             (assert-equal #:expect '(invalid-value)
+               #:got (finding-kinds config)
+               #:name "a non-http template is refused")
+             (assert-matches #:pattern (make-regexp "http or https")
+               #:got (finding-text config 'invalid-value)
+               #:name "and the finding says which schemes are accepted"))))))
 
     (test "an include cycle is named and does not recurse forever"
       (call-with-config-directory

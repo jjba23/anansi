@@ -1,3 +1,61 @@
+# v1.1.47 -- search templates, start-page cards and persistent downloads
+
+This is `v1.1.47`.  Three gaps from the post-1.1.46 queue close: a custom search
+engine, a new-tab page that shows local history and bookmarks, and a download
+table that survives a restart.
+
+## Search: a custom URL template
+
+`search-engine-url` is a new string row: an HTTP or HTTPS URL with `%s` where
+the percent-encoded query goes.  When it is non-empty it replaces the
+`search-engine` preset for `open` on plain text and for the web row of
+`consult-search`; a URL is still a URL and opens unchanged.  `--check-config`
+refuses a template without `%s`, a template outside HTTP/HTTPS and one
+containing whitespace, leaving the empty default in force.  The replacement
+helper is `search-url-template` in `(anansi internal lenkesamler)` and the
+encoding is the same UTF-8 percent-encoding the presets use.
+
+## Start page: recent visits and bookmarks cards
+
+Four rows join the start page's shape: `start-page-show-recent`,
+`start-page-recent-limit`, `start-page-show-bookmarks` and
+`start-page-bookmark-limit`.  With the switches on, `anansi:start` renders a
+Recent visits card built from the session's visit tree, newest first, and a
+Bookmarks card built from the bookmark tree, each capped by its limit (0 through
+20, default 5).  Only HTTP and HTTPS addresses become anchors, titles and URLs
+are escaped by the SXML writer, duplicate addresses appear once, long values are
+clipped and an empty list draws no heading.  The cards read local state only and
+a reload reaches the next new tab.
+
+## Downloads: rows that survive a restart
+
+The core now writes its download rows to `$XDG_STATE_HOME/anansi/downloads.scm`
+(or `$HOME/.local/state/anansi/downloads.scm`; `ANANSI_DOWNLOADS_FILE` names
+another), beside history and session, as a versioned s-expression with a SHA-256
+digest, mode 0600 and a hundred-row cap.  A row is written when a download first
+appears and when it ends.  A completed, cancelled or failed row is loaded at
+start; a row that was still running comes back failed with a sentence saying the
+browser ended before it finished.  `downloads`, `consult`, `download-open` and
+`download-reveal` see the restored rows.  The host accepts a restored row's
+`path` beside an id it does not hold (the protocol's params gain the optional
+field), so a file can still be opened or revealed after a restart; a missing
+file and an executable are refused by name.
+
+## Underneath
+
+- `core/anansi/download-file.scm` holds the envelope, cap and running-row
+  interruption; `core/anansi/download.scm` carries start and finish times and a
+  registry constructor from rows; `core/anansi/core.scm` loads and saves the file
+  at start and end.
+- Tests: config and session tests for the search template, pages and session
+  tests for the cards, `(veritas unit download-file)` and the download/session
+  persistence tests, and a host download-table test for the restored path.  The
+  Veritas suite is 944 tests, up from 933.
+- `protocol/schema.json` documents the optional `download.open` and
+  `download.reveal` path and `protocol/fixtures/valid-m4.jsonl` carries one.
+- Version `1.1.47` in every copy; the demo film is unchanged, as its configured
+  scenes show none of these surfaces.
+
 # v1.1.46 -- nine popular extensions, re-implemented as Lisp modes
 
 This is `v1.1.46`.  The shipped mode collection grows from eight to seventeen:

@@ -243,41 +243,70 @@ impl Downloads {
     /// because starting an opener on a missing path would report the desktop's own
     /// error instead of the browser's fact.
     ///
+    /// A row the core restored from its downloads file carries an id minted by an
+    /// earlier host process, so the core sends the row's `path` beside the id.  The
+    /// table always wins when it holds the id; when it does not, the path is used
+    /// after checking it is a file, so a restored row can be opened or revealed
+    /// after a restart.  An id the host does not hold and no path beside it is the
+    /// same named refusal as before.
+    ///
     /// # Errors
     ///
     /// [`ErrorKind::Malformed`] with `download` as the reason, and a sentence naming
     /// which of those three cases it is.
     pub fn target(&self, params: &Value, method: &str) -> Result<PathBuf, ErrorBody> {
         let id = download_id(params, method)?;
-        let entry = self.get(&id).ok_or_else(|| no_such_download(&id))?;
-        match entry.status() {
-            DownloadStatus::Completed => {}
-            DownloadStatus::InProgress => {
+        if let Some(entry) = self.get(&id) {
+            match entry.status() {
+                DownloadStatus::Completed => {}
+                DownloadStatus::InProgress => {
+                    return Err(ErrorBody::new(
+                        ErrorKind::Malformed,
+                        format!(
+                            "{id} is still being written, so there is nothing to open yet; cancel it or wait for it to finish"
+                        ),
+                    )
+                    .with_reason("download"));
+                }
+                status => {
+                    return Err(ErrorBody::new(
+                        ErrorKind::Malformed,
+                        format!("{id} ended {status}, so it has no whole file to open"),
+                    )
+                    .with_reason("download"));
+                }
+            }
+            let path = entry.path();
+            if !path.is_file() {
+                return Err(ErrorBody::new(
+                    ErrorKind::Malformed,
+                    format!("{id}'s file is gone: {}", path.display()),
+                )
+                .with_reason("download"));
+            }
+            return Ok(path.to_path_buf());
+        }
+        if let Some(value) = params.get("path") {
+            let Some(text) = value.as_str().filter(|text| !text.is_empty()) else {
                 return Err(ErrorBody::new(
                     ErrorKind::Malformed,
                     format!(
-                        "{id} is still being written, so there is nothing to open yet; cancel it or wait for it to finish"
+                        "{method} needs a non-empty path string for a download this host does not hold"
                     ),
                 )
                 .with_reason("download"));
-            }
-            status => {
+            };
+            let path = PathBuf::from(text);
+            if !path.is_file() {
                 return Err(ErrorBody::new(
                     ErrorKind::Malformed,
-                    format!("{id} ended {status}, so it has no whole file to open"),
+                    format!("the restored download's file is gone: {}", path.display()),
                 )
                 .with_reason("download"));
             }
+            return Ok(path);
         }
-        let path = entry.path();
-        if !path.is_file() {
-            return Err(ErrorBody::new(
-                ErrorKind::Malformed,
-                format!("{id}'s file is gone: {}", path.display()),
-            )
-            .with_reason("download"));
-        }
-        Ok(path.to_path_buf())
+        Err(no_such_download(&id))
     }
 
     /// Check a `download.open` request and answer the file to open.
@@ -703,6 +732,58 @@ mod tests {
                 .expect("a completed download with its file has something to open"),
             file
         );
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn a_restored_download_row_opens_by_its_path_when_the_host_does_not_hold_its_id() {
+        let directory = std::env::temp_dir().join(format!(
+            "anansi-host-restored-{}-{}",
+            std::process::id(),
+            std::line!()
+        ));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("the test directory is creatable");
+        let file = directory.join("restored.pdf");
+        std::fs::write(&file, b"a whole file").expect("the file is writable");
+        let path = file.to_string_lossy().into_owned();
+        let downloads = Downloads::with_opener("/bin/true");
+
+        assert_eq!(
+            downloads
+                .target(&json!({ "download": "d9", "path": &path }), "download.open")
+                .expect("a restored row's file opens by its path"),
+            file
+        );
+        assert_eq!(
+            downloads
+                .target(
+                    &json!({ "download": "d9", "path": &path }),
+                    "download.reveal"
+                )
+                .expect("and reveals by the same path"),
+            file
+        );
+        let missing = directory.join("gone.pdf");
+        let refused = downloads
+            .target(
+                &json!({ "download": "d9", "path": missing.to_string_lossy() }),
+                "download.open",
+            )
+            .expect_err("a restored row whose file is gone is refused by name");
+        assert!(refused.message.contains("file is gone"), "{refused:?}");
+        assert_eq!(refused.reason.as_deref(), Some("download"));
+        let malformed = downloads
+            .target(&json!({ "download": "d9", "path": 7 }), "download.open")
+            .expect_err("a path that is not a string is refused by name");
+        assert!(malformed.message.contains("path string"), "{malformed:?}");
+
+        let executable = directory.join("install.sh");
+        std::fs::write(&executable, b"#!/bin/sh\n").expect("the file is writable");
+        let refused = downloads
+            .open_target(&json!({ "download": "d9", "path": executable.to_string_lossy() }))
+            .expect_err("a restored executable download is still not opened");
+        assert!(refused.message.contains("executable file"), "{refused:?}");
         let _ = std::fs::remove_dir_all(&directory);
     }
 

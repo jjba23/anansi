@@ -78,6 +78,7 @@
                 #:select (make-tree tree-add! tree-node-id))
   #:use-module ((anansi file) #:select (ensure-directory))
   #:use-module (anansi session)
+  #:use-module (web uri)
   #:use-module (anansi privacy)
   #:use-module (anansi password)
   #:use-module (anansi proxy)
@@ -472,6 +473,21 @@
 ;; Write TEXT to PATH, replacing what was there.
 (define (write-text path text)
   (call-with-output-file path (lambda (port) (display text port))))
+
+;; How many times NEEDLE appears in HAYSTACK, without overlap.
+(define (count-occurrences haystack needle)
+  (let loop ((start 0) (count 0))
+    (let ((at (string-contains haystack needle start)))
+      (if at
+        (loop (+ at (string-length needle)) (+ count 1))
+        count))))
+
+;; The start page SESSION's configuration and trees render, decoded from its data
+;; URL so a test can read the document the engine would load.
+(define (start-page-html session)
+  (let ((url (session-start-page-url session))
+        (prefix "data:text/html;charset=utf-8,"))
+    (uri-decode (substring url (string-length prefix)))))
 
 ;; A session on the recording host that knows which file its configuration came
 ;; from, and holds the actual `<config>` a start-up load produces.  The config
@@ -3067,6 +3083,91 @@
             #:got (length (conversation-requests conversation))
             #:name "one create and one navigate bought the tab"))))
 
+    (test "the start page cards render recent visits and bookmarks by configuration"
+      (call-with-config-file
+       (string-append
+        "(anansi! 'start-page-show-recent #t)\n"
+        "(anansi! 'start-page-recent-limit 1)\n"
+        "(anansi! 'start-page-show-bookmarks #t)\n"
+        "(anansi! 'start-page-bookmark-limit 1)\n")
+       (lambda (path)
+         (let* ((session (make-session
+                          #:request (lambda (method parameters) '())
+                          #:close (lambda () #t)
+                          #:send (lambda (message) #t)
+                          #:config (load-config-file path)
+                          #:config-file path))
+                (html
+                 (begin
+                   (history-visit! (session-history session) #f
+                                   "https://example.org/old"
+                                   #:title "Old Page"
+                                   #:engine 'chromium #:at 100)
+                   (history-visit! (session-history session) #f
+                                   "https://example.org/new"
+                                   #:title "New <Page>"
+                                   #:engine 'chromium #:at 200)
+                   (session-add-bookmark! session
+                                          "https://example.org/bookmark-one"
+                                          #:title "Bookmark One")
+                   (session-add-bookmark! session
+                                          "https://example.org/bookmark-two"
+                                          #:title "Bookmark Two")
+                   (start-page-html session))))
+           (assert-true (and (string-contains html "<h2>Recent visits</h2>") #t)
+             #:name "the recent card is drawn when its row is on")
+           (assert-true (and (string-contains html "New &lt;Page&gt;") #t)
+             #:name "the newest visit's title is escaped into the card")
+           (assert-equal #:expect #f
+             #:got (and (string-contains html "Old Page") #t)
+             #:name "the configured limit keeps only the newest visit")
+           (assert-true (and (string-contains html "<h2>Bookmarks</h2>") #t)
+             #:name "the bookmarks card is drawn when its row is on")
+           (assert-equal #:expect 1
+             #:got (count-occurrences html "href=\"https://example.org/bookmark")
+             #:name "the bookmark limit keeps one of two links")))))
+
+    (test "the start page cards are off by default and absent when empty"
+      (call-with-config-file
+       "(anansi! 'modes '())\n"
+       (lambda (path)
+         (let* ((session (make-session
+                          #:request (lambda (method parameters) '())
+                          #:close (lambda () #t)
+                          #:send (lambda (message) #t)
+                          #:config (load-config-file path)
+                          #:config-file path)))
+           (history-visit! (session-history session) #f
+                           "https://example.org/visited" #:title "Visited"
+                           #:engine 'chromium #:at 100)
+           (session-add-bookmark! session "https://example.org/bookmarked"
+                                  #:title "Bookmarked")
+           (let ((html (start-page-html session)))
+             (assert-equal #:expect #f
+               #:got (and (string-contains html "Recent visits") #t)
+               #:name "recent visits are not rendered without the row")
+             (assert-equal #:expect #f
+               #:got (and (string-contains html "Bookmarks") #t)
+               #:name "bookmarks are not rendered without the row")))))
+      (call-with-config-file
+       (string-append
+        "(anansi! 'start-page-show-recent #t)\n"
+        "(anansi! 'start-page-show-bookmarks #t)\n")
+       (lambda (path)
+         (let ((session (make-session
+                         #:request (lambda (method parameters) '())
+                         #:close (lambda () #t)
+                         #:send (lambda (message) #t)
+                         #:config (load-config-file path)
+                         #:config-file path)))
+           (let ((html (start-page-html session)))
+             (assert-equal #:expect #f
+               #:got (and (string-contains html "Recent visits") #t)
+               #:name "an empty history draws no recent-visits section")
+             (assert-equal #:expect #f
+               #:got (and (string-contains html "Bookmarks") #t)
+               #:name "an empty bookmark tree draws no bookmarks section"))))))
+
     (test "new-tab opens a tab on the configured start page, and a reload updates it"
       (call-with-config-file
        (string-append "(anansi! 'start-page-heading \"Home\")\n"
@@ -4708,6 +4809,45 @@
                                    (assert-equal #:expect 'duckduckgo
                                      #:got (config-value config 'search-engine)
                                      #:name "and the default engine stands"))))))
+
+    (test "a search-engine-url template replaces the preset in open and consult-search"
+      (let ((searched "https://kagi.com/search?q=guile%20scheme&lang=en"))
+        (call-with-config-file
+         "(anansi! 'search-engine-url \"https://kagi.com/search?q=%s&lang=en\")\n"
+         (lambda (path)
+           (let* ((recorded (make-requests))
+                  (session (make-session
+                            #:request (recording-request recorded)
+                            #:close (lambda () #t)
+                            #:send (lambda (message) #t)
+                            #:config (load-config-file path)
+                            #:config-file path))
+                  (prompt (call-interactively session 'open)))
+             (prompt-set-input! prompt "guile scheme")
+             (assert-equal #:expect searched
+               #:got (prompt-preview prompt)
+               #:name "the open preview uses the configured template")
+             (session-submit-prompt! session)
+             (assert-equal #:expect searched
+               #:got (last-navigate-url recorded)
+               #:name "Return opens the template's search URL")
+             (let ((prompt (call-interactively session 'consult-search)))
+               (prompt-set-input! prompt "guile scheme")
+               (let ((search (find (lambda (row)
+                                     (equal? (prompt-row-id row)
+                                             "search-search-web"))
+                                   (prompt-rows prompt))))
+                 (assert-true (and search #t)
+                   #:name "consult-search still adds its web row")
+                 (assert-equal #:expect searched
+                   #:got (prompt-row-preview search)
+                   #:name "with the template's search URL as preview")))
+             ;; A URL is still a URL: the template only shapes searches.
+             (let ((prompt (call-interactively session 'open)))
+               (prompt-set-input! prompt "codeberg.org/x")
+               (assert-equal #:expect "codeberg.org/x"
+                 #:got (prompt-preview prompt)
+                 #:name "a URL is still opened as itself")))))))
 
     (test "M-3 prompt.input appends text, removes it, selects and submits"
       (let* ((conversation (make-conversation))

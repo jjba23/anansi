@@ -18,6 +18,7 @@
 (define-module (veritas unit download)
   #:use-module (veritas veritas)
   #:use-module (anansi download)
+  #:use-module (anansi download-file)
   #:use-module (anansi api)
   #:use-module (anansi core)
   #:use-module ((anansi session)
@@ -395,6 +396,77 @@
         (assert-equal #:expect #f
           #:got (string-contains (download-summary pdf) "executable")
           #:name "and an ordinary file's row says nothing about executables")))
+
+    (test "downloads persist across a restart and a restored row opens by its path"
+      (let ((path (format #f "~a/anansi-downloads-~a-~a.scm"
+                          (or (getenv "TMPDIR") "/tmp") (getpid)
+                          (+ (* (car (gettimeofday)) 1000000)
+                             (cdr (gettimeofday))))))
+        (dynamic-wind
+          (lambda () #t)
+          (lambda ()
+            (let* ((requests '())
+                   (session (make-session
+                             #:request (lambda (method parameters)
+                                         (set! requests
+                                               (append requests
+                                                       (list (cons method parameters))))
+                                         (if (equal? "view.create" method)
+                                           (list (cons "view" "v1"))
+                                           '()))
+                             #:close (lambda () #t)
+                             #:send (lambda (message) #t)
+                             #:download-file path)))
+              (progress session "d1" #:name "report.pdf"
+                        #:path "/home/joe/Downloads/report.pdf"
+                        #:url "https://example.org/report.pdf"
+                        #:received 10 #:total 20)
+              (assert-true (file-exists? path)
+                #:name "the first progress report writes the downloads file")
+              (finished session "d1" "completed")
+              (let* ((loaded (load-downloads-file path))
+                     (rows (download-registry-downloads loaded)))
+                (assert-equal #:expect '("d1")
+                  #:got (map download-id rows)
+                  #:name "the row survives a fresh load")
+                (assert-equal #:expect "https://example.org/report.pdf"
+                  #:got (download-url (car rows))
+                  #:name "with its origin")
+                (assert-equal #:expect 'completed
+                  #:got (download-status (car rows))
+                  #:name "its final status")
+                (assert-true (and (download-started (car rows))
+                               (download-finished (car rows))
+                               #t)
+                  #:name "and the moments it started and ended")
+                (let* ((restored-requests '())
+                       (restored (make-session
+                                  #:request (lambda (method parameters)
+                                              (set! restored-requests
+                                                    (append restored-requests
+                                                            (list (cons method parameters))))
+                                              (if (equal? "view.create" method)
+                                                (list (cons "view" "v1"))
+                                                '()))
+                                  #:close (lambda () #t)
+                                  #:send (lambda (message) #t)
+                                  #:downloads loaded
+                                  #:download-file path)))
+                  (session-dispatch restored 'download-open '())
+                  (session-submit-prompt! restored)
+                  (let ((request
+                         (car (filter (lambda (request)
+                                        (equal? "download.open" (car request)))
+                                      restored-requests))))
+                    (assert-equal #:expect "d1"
+                      #:got (and request
+                              (assoc-ref (cdr request) "download"))
+                      #:name "opening a restored row sends its id")
+                    (assert-equal #:expect "/home/joe/Downloads/report.pdf"
+                      #:got (and request
+                              (assoc-ref (cdr request) "path"))
+                      #:name "and the path the host can fall back to"))))))
+          (lambda () (when (file-exists? path) (delete-file path))))))
 
     (test "download-open never offers an executable file to the opener"
       (let* ((pair (download-session))

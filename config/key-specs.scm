@@ -198,6 +198,14 @@ config module is what interprets these values; a row only states them."
     #:documentation
     "The search engine `open' sends plain text to: duckduckgo, startpage, wikipedia or google.")
    (make-key-spec
+    #:name 'search-engine-url
+    #:type 'string
+    #:default ""
+    #:documentation
+    (string-append
+     "A custom search URL template with %s where the encoded query goes; empty "
+     "uses the search-engine preset."))
+   (make-key-spec
     #:name 'strip-position
     #:type 'closed-set
     #:default 'horizontal
@@ -280,6 +288,34 @@ config module is what interprets these values; a row only states them."
     #:default #t
     #:documentation
     "Show the keyboard shortcut list on the start page: #t or #f.")
+   (make-key-spec
+    #:name 'start-page-show-recent
+    #:type 'boolean
+    #:default #f
+    #:documentation
+    "Show a Recent visits card on the start page, from local history: #t or #f.")
+   (make-key-spec
+    #:name 'start-page-recent-limit
+    #:type 'integer
+    #:default 5
+    #:minimum 0
+    #:maximum 20
+    #:documentation
+    "How many recent visits the start page card shows, from 0 through 20.")
+   (make-key-spec
+    #:name 'start-page-show-bookmarks
+    #:type 'boolean
+    #:default #f
+    #:documentation
+    "Show a Bookmarks card on the start page, from the bookmark tree: #t or #f.")
+   (make-key-spec
+    #:name 'start-page-bookmark-limit
+    #:type 'integer
+    #:default 5
+    #:minimum 0
+    #:maximum 20
+    #:documentation
+    "How many bookmarks the start page card shows, from 0 through 20.")
    (make-key-spec
     #:name 'theme
     #:type 'closed-set

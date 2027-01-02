@@ -1031,14 +1031,19 @@
         }
       },
       "download.open": {
-        "description": "Ask the host to open a finished download with the desktop's own opener (M4-09). A download is a file on disk and a row the host wrote, so the core names one by the id the events carried and the host decides what opening means on its platform; the core never resolves a path or spawns a program (README.md, invariant 12). The answer is empty once the opener was started. Only a completed download has a whole file, so a download the host does not hold, one that is still being written, and one that ended cancelled or failed are refused with malformed naming the download; a completed download whose file is gone is refused the same way, and a machine with no opener is capability-missing with the service's own sentence.",
+        "description": "Ask the host to open a finished download with the desktop's own opener (M4-09). A download is a file on disk and a row the host wrote, so the core names one by the id the events carried and the host decides what opening means on its platform; the core never spawns a program (README.md, invariant 12). The answer is empty once the opener was started. Only a completed download has a whole file, so a download the host holds that is still being written or ended cancelled or failed is refused with malformed naming the download, as is a host-held download whose file is gone; a machine with no opener is capability-missing with the service's own sentence. A row the core restored from its downloads file carries an id minted by an earlier host process, so the core sends the row's path beside the id; when the table does not hold the id, the host uses that path after checking it is a file.",
         "params": {
           "type": "object",
           "required": ["download"],
           "properties": {
-            "download": { "$ref": "#/$defs/downloadId" }
+            "download": { "$ref": "#/$defs/downloadId" },
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The restored row's file path, sent beside a download id this host may not hold. Ignored when the table holds the id."
+            }
           },
-          "description": "Which download to open."
+          "description": "Which download to open, and the restored row's path when the id came from an earlier host process."
         },
         "result": {
           "type": "object",
@@ -1046,14 +1051,19 @@
         }
       },
       "download.reveal": {
-        "description": "Ask the host to show a finished download in the desktop's file manager (M4-09). It is download.open's sibling: the same download id, the same refusals -- an id the host does not hold, a download still being written, and one that ended cancelled or failed all have no whole file to show -- and the same rule that the host owns what revealing means on its platform: on this build, opening the directory the file is in.",
+        "description": "Ask the host to show a finished download in the desktop's file manager (M4-09). It is download.open's sibling: the same download id and optional restored path, the same refusals -- a download still being written, one that ended cancelled or failed, and a host-held download whose file is gone all have no whole file to show -- and the same rule that the host owns what revealing means on its platform: on this build, opening the directory the file is in.",
         "params": {
           "type": "object",
           "required": ["download"],
           "properties": {
-            "download": { "$ref": "#/$defs/downloadId" }
+            "download": { "$ref": "#/$defs/downloadId" },
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The restored row's file path, sent beside a download id this host may not hold. Ignored when the table holds the id."
+            }
           },
-          "description": "Which download to show."
+          "description": "Which download to show, and the restored row's path when the id came from an earlier host process."
         },
         "result": {
           "type": "object",
