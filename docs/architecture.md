@@ -117,7 +117,7 @@ anansi                launcher: paths, env, engine probe, restart policy
 │   └── anansi-platform, anansi-platform-linux   the Platform trait and the
 │                        Linux tier (the macOS and Windows crates are
 │                        compile-checked stubs, M10/M11)
-├── jobs (on demand)     anansi crawl | check-bookmarks | import-history:
+├── jobs (on demand)     anansi crawl | check-bookmarks | import-history | fetch-list:
 │                        supervised Guile children.  Own HTTP client, own user
 │                        agent, no cookies, no engine, cancellable by signal.
 └── clients (opt-in)     anansi-emacs: Emacs Lisp over the core's client

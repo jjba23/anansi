@@ -147,7 +147,7 @@ another machine:
 
 ```shell
 maak flatpak-package                                   # build, smoke, write the bundle
-flatpak install --user reports/packaging/flatpak/anansi-1.1.47.flatpak
+flatpak install --user reports/packaging/flatpak/anansi-1.1.48.flatpak
 flatpak run org.jointhefreeworld.anansi
 ```
 
@@ -1549,11 +1549,19 @@ the eight resource types `script`, `image`, `stylesheet`, `font`, `media`,
 `subdocument`, `xmlhttprequest` and `ping`.  It reads generic `##selector` and
 site-scoped `host##selector` element-hiding rules, with site exceptions `#@#` as
 excluded site scopes, and compiles them to generic or host-guarded CSS content
-rules.  It runs no scriptlet and no remote code.  `C-c A` runs `adblock-toggle`
-and `C-c L` runs `adblock-prompt`, which shows the list files, the compiled host,
-allow and selector counts, each rule class the engine-neutral contract cannot
-apply (`option`, `path`, `pattern`, `cosmetic-extended`, `scriptlet`, `invalid`)
-with its count, and any list file that cannot be read.  Options outside the
+rules.  It runs no scriptlet and no remote code.  `C-c A` runs `adblock-toggle`,
+`C-c F` runs `adblock-update`, and `C-c L` runs `adblock-prompt`, which shows
+the list files, the configured `adblock-sources` rows, the last refresh's time
+and result, the compiled host, allow and selector counts, each rule class the
+engine-neutral contract cannot apply (`option`, `path`, `pattern`,
+`cosmetic-extended`, `scriptlet`, `invalid`) with its count, and any list file
+that cannot be read.  `adblock-update` starts a supervised `fetch-list` job
+(ADR-114): the child downloads each `"URL = PATH"` row over HTTP or HTTPS with
+the configured timeout and size cap, writes the destination atomically only
+when the whole response arrived, keeps the previous file on any failure and
+names the URL and reason for a refusal.  The mode itself does no network I/O,
+and lists stay data compiled by the pure `adblock-compile`; the prompt's last
+refresh row is read from the session's job registry.  Options outside the
 supported set, negated types and a rule mixing `$domain=` includes with an
 exclude inside an include are counted under `option` (a disjoint exclude is
 dropped); wildcard, regex and non-prefix paths under `pattern` or `path`;
@@ -2549,6 +2557,9 @@ never hang on a config.  docs/security.md records what the sandbox still is not
 | `blocklist` | a list of host patterns | `()` | what the blocklist mode refuses |
 | `adblock-lists` | a list of file paths | `()` | the filter-list files the adblock mode reads and compiles |
 | `adblock-allow` | a list of host patterns | `()` | hosts the adblock mode always allows as allow rules, with their subdomains |
+| `adblock-sources` | a list of `URL = PATH` entries | `()` | filter-list URLs the refresh job downloads, each to the file after `=` |
+| `adblock-timeout` | integer 1-600 | `30` | seconds one filter-list download may take before it is refused |
+| `adblock-max-bytes` | integer 1024-104857600 | `5242880` | the largest filter-list download in bytes the refresh job writes |
 | `user-css` | a string (a file path) | `""` | the sheet the user CSS mode injects |
 | `repl` | `off`, `on` | `off` | whether the core listens for `anansi repl` |
 | `client` | `off`, `on` | `off` | whether the core listens for an editor client on its own socket |
@@ -2571,6 +2582,15 @@ The blocklist, adblock and user CSS rows are read by the modes that own them
 a reload applies the row to every open buffer, including buffers opened since
 start-up.  `repl` is read at
 start-up only: the socket is bound once, and a reload cannot move it.
+
+`adblock-sources` is the refresh job's input: each entry is one `"URL = PATH"`
+line, with an HTTP or HTTPS URL and the file it writes, such as
+`("https://easylist.to/easylist/easylist.txt = /home/you/.local/share/anansi/easylist.txt")`.
+`adblock-timeout` is the seconds one request may take (1 through 600, default
+30) and `adblock-max-bytes` is the largest response body written (1024 through
+104857600 bytes, default 5242880).  `--check-config` refuses a malformed row or
+a URL that is not HTTP or HTTPS by name, and the job child parses the rows again
+before asking any server.
 
 `auto-rules` is the per-site half of `modes`: each entry is one line `"PATTERN
 mode ..."` -- a host such as `example.com`, which covers that host and its
@@ -3093,6 +3113,28 @@ non-zero when a link is gone or is not a page -- which is what a pipeline hears.
 status first.  The same reading goes to the derived index as bookmark rows with
 `checked_at`, `status` and `moved_to`, so a later search can ask for the dead
 ones.
+
+## Filter-list refresh
+
+`M-x adblock-update` (or `C-c F` with the adblock mode's keymap) starts a
+supervised `fetch-list` job that downloads every `"URL = PATH"` entry in
+`adblock-sources` and replaces the destination atomically only after the whole
+response arrived.  The same child runs by hand:
+
+```shell
+anansi fetch-list --source "https://easylist.to/easylist/easylist.txt = /tmp/easylist.txt"
+anansi fetch-list --source "URL = PATH" --timeout 60 --max-bytes 10000000
+```
+
+`--source` is repeatable, and `--timeout` (default 30 seconds) and
+`--max-bytes` (default 5242880) bound each request.  A timeout, an HTTP error,
+an oversized response, a malformed row and a URL that is not HTTP or HTTPS are
+refused by name; a failed fetch leaves the previous file untouched, and the
+child exits non-zero when any row failed.  A cancellation stops between rows and
+keeps the lists already written.  The child prints one JSON progress line per
+row and a final summary, and `M-x adblock-prompt` shows the last refresh's UTC
+time and result.  The downloaded file is plain data for the mode's pure compiler
+and no remote code runs.
 
 ## Crawl: a site as an outline
 
@@ -3814,6 +3856,7 @@ explicit row wins.
 | `ANANSI_CLIENT_SOCKET`, `ANANSI_CLIENT_TOKEN` | the client socket and the token its handshake compares | set by the launcher |
 | `ANANSI_DOWNLOAD_DIR` | where a download is written | `$XDG_DOWNLOAD_DIR`, else `~/Downloads` |
 | `ANANSI_DOWNLOADS_FILE` | the downloads file the core reads and writes | `$XDG_STATE_HOME/anansi/downloads.scm`, else `$HOME/.local/state/anansi/downloads.scm` |
+| `ANANSI_FETCH_LIST_SOURCES`, `ANANSI_FETCH_LIST_TIMEOUT`, `ANANSI_FETCH_LIST_MAX_BYTES` | the newline-separated source rows and the two bounds a `fetch-list` job child reads | set by the launcher |
 | `ANANSI_OPENER` | the program `download-open` and `download-reveal` run | `xdg-open` |
 
 # What the messages mean

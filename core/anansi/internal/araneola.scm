@@ -281,15 +281,21 @@ approximation nobody wrote.
 
 (define* (crawl-fetch url #:key
                       (user-agent %default-crawl-user-agent)
-                      (timeout 30))
+                      (timeout 30)
+                      (limit #f))
   "Fetch @var{url} once and return araneola's result alist.
 
 The alist is the sibling's: @code{url} (after redirects), @code{status},
 @code{body}, @code{content-type}, @code{last-modified}, @code{robots-tag},
-@code{redirects} and @code{error}.  This wrapper adds @code{noindex}, true when
-the response's @code{X-Robots-Tag} says not to index the page, because the
-crawler's sitemap decision reads one field and not two spellings of it.  It
-never raises for a server: an error is a value the crawler counts.
+@code{redirects}, @code{truncated?} and @code{error}.  This wrapper adds
+@code{noindex}, true when the response's @code{X-Robots-Tag} says not to index
+the page, because the crawler's sitemap decision reads one field and not two
+spellings of it.  It never raises for a server: an error is a value the
+crawler counts.
+
+@var{limit}, when given, is the most body bytes araneola reads and sets
+@code{truncated?} when the response had more, which is how a filter-list
+refresh refuses an oversized list instead of reading without bound.
 
 @example
 (assq-ref (crawl-fetch \"https://example.org/\") 'status)
@@ -297,7 +303,9 @@ never raises for a server: an error is a value the crawler counts.
 @end example"
   (require-crawl-module 'crawl-fetch %araneola-http "fetch")
   (let* ((fetch (crawl-ref %araneola-http 'fetch-url))
-         (result (fetch url #:user-agent user-agent #:timeout timeout))
+         (arguments (append (list #:user-agent user-agent #:timeout timeout)
+                            (if limit (list #:limit limit) '())))
+         (result (apply fetch url arguments))
          (tag (assq-ref result 'robots-tag))
          (noindex (and tag
                     (crawl-ref %araneola-html 'noindex-content?)

@@ -52,6 +52,9 @@ core/                       Guile 3 (anansi-core)
     page-tree.scm           the page's outline, read from the engine
     tab.scm                 tabs, tab groups, the tab forest, unload policy
     job.scm failures.scm    the job registry and the sentences a person reads
+    list-source.scm         the `adblock-sources` row parser and its finding
+    list-refresh.scm        the supervised filter-list download: atomic writes,
+                            named refusals and the job's summary
     face.scm preset.scm policy.scm   faces and UI presets as values, and the
                             policy bundle the host executes
     engine*.scm engines.scm the engine vocabulary the core speaks
@@ -97,7 +100,8 @@ host/                       Rust workspace (anansi-host)
     ipc/                     the host/core socket: codec, transport, schema mirror
     input/                  the compiled keymap router and the chord snapshot
     store/                  the derived SQLite index
-    jobs/                   spawn and supervise the crawl and link-check children
+    jobs/                   spawn and supervise the crawl, link-check and
+                            filter-list refresh children
     platform/               the =Platform= trait, the portable service inventory, the
                             =--doctor= report and the local transport vocabulary
     platform-linux/ platform-macos/ platform-windows/   one crate per tier

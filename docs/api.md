@@ -1838,6 +1838,43 @@ This is the `job-cancel` command: it opens a prompt over the running jobs, and t
 chosen row asks the host to signal the job and wait for its child.  A session with no
 running job says so by name instead of opening an empty prompt.
 
+## `job-finished`
+
+Return the seconds since the epoch when `job` ended, or `#f` while it runs.
+
+## `job-message`
+
+Return the newest line `job` said, or `#f`.
+
+## `job-reason`
+
+Return why `job` ended, or `#f` for a clean exit.
+
+## `job-registry-latest`
+
+Return the newest job in `registry` whose kind is `kind`, or `#f`.
+
+It is the one question a report about the last refresh asks: the registry keeps
+the ended jobs, and the first job of a kind in newest-first order is the run a
+person means.
+
+## `job-started`
+
+Return the seconds since the epoch when `job` was minted.
+
+## `job-status`
+
+Return `job`'s status: `running` or one of the four ends.
+
+## `job-summary`
+
+Return `job` as one line a person reads.
+
+A running job says its kind, its percentage and its URL count; an ended one says
+its kind and how it ended, with the reason when it had one.  It is one line because
+the *Jobs* buffer is a list and the echo area is a row, and a job that needed two
+lines would be a job the two places draw differently.
+
 ## `jobs`
 
 Show the *Jobs* buffer: every job this session has watched, and how it ended.

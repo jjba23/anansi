@@ -42,6 +42,8 @@
             job-message
             job-reason
             job-code
+            job-started
+            job-finished
             job-running?
             job-note
             job-finish
@@ -52,6 +54,7 @@
             job-registry-record!
             job-registry-ref
             job-registry-jobs
+            job-registry-latest
             job-registry-running?
 
             job-registry-report
@@ -72,7 +75,7 @@ are separate because a person's next action differs for each."
 ;; ====== One job ======
 
 (define-record-type <job>
-  (%make-job id kind status fraction urls message reason code)
+  (%make-job id kind status fraction urls message reason code started finished)
   %job?
   (id %job-id)
   (kind %job-kind)
@@ -87,7 +90,12 @@ are separate because a person's next action differs for each."
   ;; Why it ended, or #f for a clean exit.
   (reason %job-reason %set-job-reason!)
   ;; Its exit code, when it exited normally.
-  (code %job-code %set-job-code!))
+  (code %job-code %set-job-code!)
+  ;; The moment the job was minted and the moment it ended, in seconds since the
+  ;; epoch.  A job that is still running has no finished moment; the two let a
+  ;; report say when the last run happened without keeping a second clock.
+  (started %job-started)
+  (finished %job-finished %set-job-finished!))
 
 (define (job? value)
   "Return @code{#t} when @var{value} is a supervised job."
@@ -125,7 +133,19 @@ are separate because a person's next action differs for each."
   "Return @var{job}'s exit code when it exited normally, or @code{#f}."
   (%job-code job))
 
-(define* (make-job #:key id kind (status 'running))
+(define (job-started job)
+  "Return the seconds since the epoch when @var{job} was minted."
+  (unless (job? job)
+    (refuse 'job-started "a start time is asked of a job, not ~s" job))
+  (%job-started job))
+
+(define (job-finished job)
+  "Return the seconds since the epoch when @var{job} ended, or @code{#f} while it runs."
+  (unless (job? job)
+    (refuse 'job-finished "a finish time is asked of a job, not ~s" job))
+  (%job-finished job))
+
+(define* (make-job #:key id kind (status 'running) (started (current-time)))
   "Return a job called @var{id} of @var{kind}, running unless @var{status} says otherwise."
   (unless (and (string? id) (not (string-null? id)))
     (refuse 'make-job "a job's id is a non-empty string, not ~s" id))
@@ -133,7 +153,7 @@ are separate because a person's next action differs for each."
     (refuse 'make-job "a job's kind is a non-empty string, not ~s" kind))
   (unless (memq status (job-statuses))
     (refuse 'make-job "a job's status is one of ~s, not ~s" (job-statuses) status))
-  (%make-job id kind status #f #f #f #f #f))
+  (%make-job id kind status #f #f #f #f #f started #f))
 
 (define (job-running? job)
   "Return @code{#t} when @var{job} has not ended."
@@ -176,6 +196,7 @@ host would be a job the *Jobs* buffer could not describe."
   (%set-job-status! job status)
   (%set-job-reason! job reason)
   (%set-job-code! job code)
+  (%set-job-finished! job (current-time))
   job)
 
 ;; One line of a job's state, for the *Jobs* buffer and the echo area: what it is,
@@ -271,6 +292,16 @@ and the same id arriving again is a report about the same job, not a second one.
   "Return every job in @var{registry}, newest first."
   (check-registry 'job-registry-jobs registry)
   (map cdr (%job-registry-entries registry)))
+
+(define (job-registry-latest registry kind)
+  "Return the newest job in @var{registry} whose kind is @var{kind}, or @code{#f}.
+
+It is the one question a report about the last refresh asks: the registry keeps
+the ended jobs, and the first job of a kind in newest-first order is the run a
+person means."
+  (check-registry 'job-registry-latest registry)
+  (find (lambda (job) (equal? (job-kind job) kind))
+        (job-registry-jobs registry)))
 
 (define (job-registry-running? registry)
   "Return @code{#t} when any job in @var{registry} is still running."

@@ -91,7 +91,8 @@ use std::time::Duration;
 
 use crate::config_cli::{
     self, Action, CHECK_FILE_VARIABLE, CHECK_RESULTS_VARIABLE, CONFIG_ACTION_VARIABLE,
-    CONFIG_DIR_VARIABLE, CONFIG_VARIABLE, HISTORY_VARIABLE,
+    CONFIG_DIR_VARIABLE, CONFIG_VARIABLE, FETCH_LIST_MAX_BYTES_VARIABLE,
+    FETCH_LIST_SOURCES_VARIABLE, FETCH_LIST_TIMEOUT_VARIABLE, HISTORY_VARIABLE,
 };
 use crate::platform::platform;
 use anansi_ipc::transport::{SOCKET_VARIABLE, TOKEN_VARIABLE};
@@ -277,6 +278,11 @@ pub async fn run_with(arguments: Vec<String>) -> ExitCode {
         Action::Engines => run_host_action("--engines"),
         Action::Capabilities => run_host_action("--capabilities"),
         Action::CheckBookmarks { file, results } => run_check_bookmarks(file, results),
+        Action::FetchList {
+            ref sources,
+            timeout,
+            max_bytes,
+        } => run_fetch_list(sources, timeout, max_bytes),
         Action::Crawl {
             ref url,
             ref outline,
@@ -628,6 +634,39 @@ fn run_check_bookmarks(file: Option<PathBuf>, results: Option<PathBuf>) -> ExitC
     }
     let error = platform().exec(command);
     eprintln!("{LAUNCHER}: could not run check-bookmarks: {error}");
+    ExitCode::FAILURE
+}
+
+/// The core command one `fetch-list` job would be run with, before it is
+/// executed.  Like [`crawl_command`], it is a function of its own so a test can
+/// read the variables a job child would receive without replacing the process.
+fn fetch_list_command(
+    sources: &[String],
+    timeout: Option<u32>,
+    max_bytes: Option<u32>,
+) -> std::process::Command {
+    let mut command = core_command("fetch-list", None);
+    command.env(FETCH_LIST_SOURCES_VARIABLE, sources.join("\n"));
+    if let Some(seconds) = timeout {
+        command.env(FETCH_LIST_TIMEOUT_VARIABLE, seconds.to_string());
+    }
+    if let Some(bytes) = max_bytes {
+        command.env(FETCH_LIST_MAX_BYTES_VARIABLE, bytes.to_string());
+    }
+    command
+}
+
+/// Run `fetch-list` in the core and return its status (issue #60).
+///
+/// The child of the `fetch-list` job and the same program a person runs by
+/// hand.  The source rows travel in one newline-separated variable and the two
+/// bounds in their own, so the core parses and refuses them and the launcher
+/// invents no rule of its own.  Like the crawl, it execs the core so a job
+/// cancel reaches the Guile process doing the work.
+fn run_fetch_list(sources: &[String], timeout: Option<u32>, max_bytes: Option<u32>) -> ExitCode {
+    let command = fetch_list_command(sources, timeout, max_bytes);
+    let error = platform().exec(command);
+    eprintln!("{LAUNCHER}: could not run fetch-list: {error}");
     ExitCode::FAILURE
 }
 
@@ -1438,5 +1477,42 @@ mod tests {
             carried(&command, CRAWL_SUBDOMAINS_VARIABLE).as_deref(),
             Some("0")
         );
+    }
+
+    #[test]
+    fn a_fetch_list_command_carries_its_sources_and_bounds() {
+        let sources = vec![
+            "https://example.org/a.txt = /tmp/a.txt".to_string(),
+            "https://example.org/b.txt = /tmp/b.txt".to_string(),
+        ];
+        let command = fetch_list_command(&sources, Some(45), Some(2048));
+        assert_eq!(
+            carried(&command, FETCH_LIST_SOURCES_VARIABLE).as_deref(),
+            Some("https://example.org/a.txt = /tmp/a.txt\nhttps://example.org/b.txt = /tmp/b.txt"),
+            "the source rows travel newline-separated in one variable"
+        );
+        assert_eq!(
+            carried(&command, FETCH_LIST_TIMEOUT_VARIABLE).as_deref(),
+            Some("45")
+        );
+        assert_eq!(
+            carried(&command, FETCH_LIST_MAX_BYTES_VARIABLE).as_deref(),
+            Some("2048")
+        );
+    }
+
+    #[test]
+    fn a_fetch_list_command_without_bounds_leaves_them_unset() {
+        let command = fetch_list_command(
+            &["https://example.org/a.txt = /tmp/a.txt".to_string()],
+            None,
+            None,
+        );
+        assert_eq!(
+            carried(&command, FETCH_LIST_SOURCES_VARIABLE).as_deref(),
+            Some("https://example.org/a.txt = /tmp/a.txt")
+        );
+        assert_eq!(carried(&command, FETCH_LIST_TIMEOUT_VARIABLE), None);
+        assert_eq!(carried(&command, FETCH_LIST_MAX_BYTES_VARIABLE), None);
     }
 }

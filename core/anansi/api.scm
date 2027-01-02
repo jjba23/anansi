@@ -305,10 +305,20 @@
                ;; M3-09: the jobs a session watches.  `session-start-job!' is the
                ;; one writer -- it asks the host and records the id it answered --
                ;; and `jobs' and `job-cancel' are the commands that show and stop.
+               ;; Issue #60 adds the read side a mode needs to report the last run
+               ;; of a kind: the newest job of that kind and its status, sentence,
+               ;; message, reason and start and finish moments.
                session-jobs
                session-start-job!
                jobs
                job-cancel
+               job-registry-latest
+               job-status
+               job-summary
+               job-message
+               job-reason
+               job-started
+               job-finished
                ;; M6-07: a site's sitemap read as a job, and the pages the outline
                ;; it writes offers as one prompt.  The file itself is
                ;; `(anansi outline-file)'s and stays internal: what a user runs is
@@ -829,7 +839,7 @@
 ;;          the command and nothing else.
 
 (define %version
-  "1.1.47")
+  "1.1.48")
 
 (define (anansi-version)
   "Return the version of this checkout as a string.

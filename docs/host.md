@@ -26,7 +26,7 @@
 | `ipc` | codec, versioning, request ids, timeouts, backpressure | eval untrusted payloads |
 | `prompt-rank` | the fuzzy scorer crate (hittir port): internal and benchmarked, no wire method since ADR-098 | own a prompt's sources, actions or previews |
 | `store` | the derived SQLite index: visit, bookmark and outline tables; migrations; rebuild from s-expression | be the truth, or expose SQL to the core |
-| `jobs` | spawning and supervising `anansi crawl/check/import` children, progress, cancellation | fetch or render a page itself |
+| `jobs` | spawning and supervising `anansi crawl/check/import/fetch-list` children, progress, cancellation | fetch or render a page itself |
 | `downloads` (`anansi-host` module) | the download table: the safe name and directory, the two events, and the opener `download.open`/`download.reveal` run | write the file (the engine does), or decide what a download means |
 | `guile-safe` | audited libguile boundary (config tooling, tests, future embedding) | store `Scm` in a Rust struct |
 

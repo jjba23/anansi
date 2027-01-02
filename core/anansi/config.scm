@@ -66,6 +66,7 @@
 (define-module (anansi config)
   #:declarative? #t
   #:use-module (config key-specs)
+  #:use-module (anansi list-source)
   #:use-module (ice-9 receive)
   #:use-module (srfi srfi-1)
   #:use-module (srfi srfi-9)
@@ -427,9 +428,11 @@ the same choice; the accepted value is always the symbol in the table."
     [else (values #f #f)]))
 
 ;; A row whose text has a shape beyond "a string": a search URL template must be
-;; an http or https address with `%s' where the encoded query goes.  The empty
-;; string is not checked -- it is how that row says "use the preset" -- and a
-;; template with whitespace in it is refused because it is not one URL.
+;; an http or https address with `%s' where the encoded query goes, and each
+;; `adblock-sources' entry must be "URL = PATH" with an HTTP or HTTPS URL.  The
+;; empty search template is not checked -- it is how that row says "use the
+;; preset" -- and a template with whitespace in it is refused because it is not
+;; one URL.
 (define (template-shape-finding name value)
   (case name
     [(search-engine-url)
@@ -441,6 +444,8 @@ the same choice; the accepted value is always the symbol in the table."
          (string-any char-whitespace? value))
         "expected an http or https URL template with %s where the query goes"]
        [else #f])]
+    [(adblock-sources)
+     (any list-source-finding value)]
     [else #f]))
 
 (define (check-bounds spec value)

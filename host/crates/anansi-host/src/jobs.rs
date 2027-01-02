@@ -12,18 +12,20 @@
 //!
 //! # Why the kind table is here
 //!
-//! A request carries a *kind* -- `crawl`, `check-bookmarks`, `import-history` -- and
-//! never a command line (README.md, the IPC).  Otherwise a compromised core, or
-//! a mode that talked to the socket, could run any program the host's uid can: the
-//! table is the whole of the answer to "what may a job be?".  A kind the table does
-//! not have is refused with `capability-missing` naming it, which is the protocol's
-//! rule for anything this side cannot do, rather than a guess.
+//! A request carries a *kind* -- `crawl`, `check-bookmarks`, `import-history`,
+//! `fetch-list` -- and never a command line (README.md, the IPC).  Otherwise a
+//! compromised core, or a mode that talked to the socket, could run any program
+//! the host's uid can: the table is the whole of the answer to "what may a job
+//! be?".  A kind the table does not have is refused with `capability-missing`
+//! naming it, which is the protocol's rule for anything this side cannot do,
+//! rather than a guess.
 //!
 //! # What the kinds run today
 //!
 //! The launcher, with the subcommand its own CLI names: `anansi crawl --url URL`
 //! (M6-06) plus the outline and `--sitemap-first` a request may add (M6-07),
-//! `anansi check-bookmarks` (M4-07) and `anansi import-history FILE`.
+//! `anansi check-bookmarks` (M4-07), `anansi import-history FILE` and
+//! `anansi fetch-list` (issue #60).
 //! A subcommand that does not exist yet fails with the launcher's usage sentence,
 //! which is what a supervised job does with a program that cannot do the work.
 //!
@@ -46,7 +48,7 @@ pub const LAUNCHER_VARIABLE: &str = "ANANSI_LAUNCHER";
 ///
 /// It is a table and not a match so that a report, a test and the refusal can all
 /// read it; the order is the order a person sees them in.
-const KINDS: [&str; 3] = ["crawl", "check-bookmarks", "import-history"];
+const KINDS: [&str; 4] = ["crawl", "check-bookmarks", "import-history", "fetch-list"];
 
 /// Whether `kind` is one this host has a program for.
 #[must_use]
@@ -86,11 +88,12 @@ pub fn launcher() -> PathBuf {
 ///
 /// The table below says what each kind takes and how it reaches the command line:
 /// `crawl` needs the URL it starts from and may add an outline file and
-/// `--sitemap-first`, `import-history` the file it reads, and `check-bookmarks` the
-/// file it reads and the file it writes.  An argument the kind does not take is
-/// refused by name: a request that carried `{"url": …}` to a link check meant
-/// something the host cannot honour, and silently ignoring it would run a job about
-/// something else.
+/// `--sitemap-first`, `import-history` the file it reads, `check-bookmarks` the
+/// file it reads and the file it writes, and `fetch-list` one or more newline-
+/// separated `"URL = PATH"` source rows plus its timeout and byte cap.  An
+/// argument the kind does not take is refused by name: a request that carried
+/// `{"url": …}` to a link check meant something the host cannot honour, and
+/// silently ignoring it would run a job about something else.
 fn arguments(kind: &str, given: Option<&Map<String, Value>>) -> Result<Vec<String>, ErrorBody> {
     let empty = Map::new();
     let given = given.unwrap_or(&empty);
@@ -98,6 +101,7 @@ fn arguments(kind: &str, given: Option<&Map<String, Value>>) -> Result<Vec<Strin
         "crawl" => &CRAWL_TAKES,
         "import-history" => &IMPORT_HISTORY_TAKES,
         "check-bookmarks" => &CHECK_BOOKMARKS_TAKES,
+        "fetch-list" => &FETCH_LIST_TAKES,
         _ => &[],
     };
     for name in given.keys() {
@@ -111,7 +115,7 @@ fn arguments(kind: &str, given: Option<&Map<String, Value>>) -> Result<Vec<Strin
     let mut arguments = Vec::new();
     for taken in takes {
         let Some(value) = given.get(taken.name) else {
-            if taken.shape == Shape::Value {
+            if matches!(taken.shape, Shape::Value | Shape::Lines) {
                 return Err(ErrorBody::new(
                     ErrorKind::Malformed,
                     format!("the {kind} job needs a {}", taken.name),
@@ -135,6 +139,33 @@ fn arguments(kind: &str, given: Option<&Map<String, Value>>) -> Result<Vec<Strin
                 }
                 arguments.push(format!("--{}", taken.name));
             }
+            Shape::Lines => match value.as_str() {
+                // One protocol string carries a list of rows, and each non-empty
+                // line becomes the same repeated flag a person would type.
+                Some(text) => {
+                    let rows: Vec<&str> = text
+                        .lines()
+                        .map(str::trim)
+                        .filter(|row| !row.is_empty())
+                        .collect();
+                    if rows.is_empty() {
+                        return Err(ErrorBody::new(
+                            ErrorKind::Malformed,
+                            format!("the {kind} job's {} argument names no rows", taken.name),
+                        ));
+                    }
+                    for row in rows {
+                        arguments.push(format!("--{}", taken.name));
+                        arguments.push(row.to_string());
+                    }
+                }
+                None => {
+                    return Err(ErrorBody::new(
+                        ErrorKind::Malformed,
+                        format!("the {kind} job needs a {}", taken.name),
+                    ));
+                }
+            },
             Shape::Value | Shape::OptionalValue => match value.as_str() {
                 // Flags, not a bare pair: the launcher's subcommand parses its own
                 // options, and `--file F` is what a person would type too.
@@ -174,6 +205,8 @@ enum Shape {
     OptionalValue,
     /// An on/off value that becomes the bare `--name` when it is on.
     Switch,
+    /// A newline-separated list that becomes one `--name VALUE` per row.
+    Lines,
 }
 
 /// One argument a request may carry, and the flag it becomes.
@@ -220,6 +253,24 @@ const CHECK_BOOKMARKS_TAKES: [Taken; 2] = [
     },
     Taken {
         name: "results",
+        shape: Shape::OptionalValue,
+    },
+];
+
+/// The arguments the `fetch-list` kind takes (issue #60): one or more
+/// newline-separated `"URL = PATH"` source rows, the per-URL timeout in seconds
+/// and the body size cap in bytes.
+const FETCH_LIST_TAKES: [Taken; 3] = [
+    Taken {
+        name: "source",
+        shape: Shape::Lines,
+    },
+    Taken {
+        name: "timeout",
+        shape: Shape::OptionalValue,
+    },
+    Taken {
+        name: "max-bytes",
         shape: Shape::OptionalValue,
     },
 ];
@@ -445,8 +496,12 @@ mod tests {
 
     #[test]
     fn the_kind_table_is_the_one_a_report_lists() {
-        assert_eq!(kinds(), ["crawl", "check-bookmarks", "import-history"]);
+        assert_eq!(
+            kinds(),
+            ["crawl", "check-bookmarks", "import-history", "fetch-list"]
+        );
         assert!(is_kind("crawl"));
+        assert!(is_kind("fetch-list"));
         assert!(!is_kind("rm-rf"));
     }
 
@@ -547,6 +602,68 @@ mod tests {
             .expect_err("a crawl takes no sitemap argument")
             .message
             .contains("sitemap"),
+            "an argument the kind does not take is still refused by name"
+        );
+    }
+
+    #[test]
+    fn a_fetch_list_job_passes_each_source_and_the_two_bounds() {
+        assert_eq!(
+            argv(
+                "fetch-list",
+                json!({
+                    "source": "https://example.org/a.txt = /tmp/a.txt\nhttps://example.org/b.txt = /tmp/b.txt\n",
+                    "timeout": "45",
+                    "max-bytes": "2048",
+                })
+            )
+            .expect("the fetch-list arguments should decode"),
+            [
+                "--source",
+                "https://example.org/a.txt = /tmp/a.txt",
+                "--source",
+                "https://example.org/b.txt = /tmp/b.txt",
+                "--timeout",
+                "45",
+                "--max-bytes",
+                "2048",
+            ],
+            "one protocol string becomes one repeated flag per source row"
+        );
+    }
+
+    #[test]
+    fn a_fetch_list_job_needs_a_source_row_and_leaves_optional_bounds_out() {
+        assert_eq!(
+            argv(
+                "fetch-list",
+                json!({ "source": "https://example.org/a.txt = /tmp/a.txt" })
+            )
+            .expect("a source row is the one required argument"),
+            ["--source", "https://example.org/a.txt = /tmp/a.txt"],
+            "the timeout and cap leave no trace when absent"
+        );
+        for value in [
+            json!({}),
+            json!({ "source": "   \n  " }),
+            json!({ "source": 7 }),
+        ] {
+            let refusal = argv("fetch-list", value.clone())
+                .expect_err("a fetch-list job needs at least one source row");
+            assert_eq!(refusal.kind, ErrorKind::Malformed, "{value}");
+            assert!(refusal.message.contains("source"), "{refusal:?}");
+        }
+        assert!(
+            argv(
+                "fetch-list",
+                json!({
+                    "source": "https://example.org/a.txt = /tmp/a.txt",
+                    "url": "https://example.org/"
+                })
+            )
+            .expect_err("a fetch-list job takes no url argument")
+            .message
+            .contains("url"),
             "an argument the kind does not take is still refused by name"
         );
     }

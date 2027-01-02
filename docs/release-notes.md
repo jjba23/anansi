@@ -1,3 +1,63 @@
+# v1.1.48 -- a supervised filter-list refresh for adblock
+
+This is `v1.1.48`.  Issue #60 closes: an adblock user no longer downloads
+EasyList or another list by hand.  `adblock-update` asks the host for a
+supervised `fetch-list` job that downloads the configured HTTP(S) lists with a
+per-URL timeout and size cap, writes each destination atomically only after the
+whole response arrived, keeps the previous file on any failure and names the URL
+and reason for a refusal.
+
+## Configuration and the command
+
+- `adblock-sources` is a new string-list row, default `()`: each entry is one
+  `"URL = PATH"` line with an HTTP or HTTPS URL and the destination file.
+  `--check-config` refuses a malformed row or a non-HTTP(S) URL by name.
+- `adblock-timeout` (integer 1-600, default `30`) and `adblock-max-bytes`
+  (integer 1024-104857600, default `5242880`) bound each request.
+- `adblock-update` on `C-c F` starts the `fetch-list` job from those rows; a
+  session with no source row refuses by name.  The mode and the pure compiler
+  still do no network I/O, a downloaded list stays data parsed by the next
+  `adblock-compile`, and the mode's stamp cache sees the replaced file.
+- `adblock-prompt` lists the configured source rows and the last refresh's UTC
+  time and result: no refresh yet, running with its start moment, or the
+  finished status with the host's sentence.
+
+## The job and the CLI
+
+- The host's job kind table learns `fetch-list`: a `source` argument whose
+  non-empty newline-separated rows become repeated `--source` flags, beside
+  optional `timeout` and `max-bytes`.  The launcher passes
+  `ANANSI_FETCH_LIST_SOURCES`, `ANANSI_FETCH_LIST_TIMEOUT` and
+  `ANANSI_FETCH_LIST_MAX_BYTES` and execs the core's `fetch-list` action.
+- `anansi fetch-list --source "URL = PATH" [--timeout N] [--max-bytes N]` is
+  the same child by hand.
+- The child prints one JSON progress line per row and a final summary; a
+  timeout, an HTTP error, an oversized response, a malformed row, a non-HTTP(S)
+  URL and a write failure are refused by name; any failure exits non-zero and
+  leaves the old file untouched; a cancelled job stops between rows and keeps
+  the lists already written.
+- Job records carry start and finish moments; `(anansi api)` gains
+  `job-registry-latest`, `job-status`, `job-summary`, `job-message`,
+  `job-reason`, `job-started` and `job-finished`, and `docs/api.md` is
+  regenerated.
+
+## Underneath
+
+- `core/anansi/list-source.scm` is the pure source-row parser and finding;
+  `core/anansi/list-refresh.scm` is the download loop with atomic writes and
+  injectable fetch, progress and cancellation; the araneola wrapper accepts a
+  byte limit.
+- Tests: `(veritas unit list-refresh)` proves parsing, atomic replace, kept old
+  files, named refusals, progress, cancellation and a local HTTP server job;
+  `modes.scm` proves the job arguments, prompt rows and stamp-cache recompile;
+  `config.scm`, `job.scm`, `api.scm` and the host's `jobs`, `config_cli` and
+  `launcher` tests cover the rest.  Veritas is 958 tests and 4752 assertions.
+- ADR-114 records the decision; the manual, extensions, host, core, architecture
+  and repository chapters and the schema's kind sentence describe the job.
+- Version `1.1.48` in every copy; the demo film is unchanged, as its configured
+  scenes show none of these surfaces.  A schedule is not in this slice: the
+  refresh is an explicit command.
+
 # v1.1.47 -- search templates, start-page cards and persistent downloads
 
 This is `v1.1.47`.  Three gaps from the post-1.1.46 queue close: a custom search

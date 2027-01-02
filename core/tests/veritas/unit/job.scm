@@ -151,6 +151,26 @@
                       (job-running? job))
           #:name "and its row says it is not running any more")))
 
+    (test "a job's moments are recorded, and the registry names the latest of a kind"
+      (let* ((registry (make-job-registry))
+             (job (make-job #:id "j1" #:kind "fetch-list")))
+        (assert-true (number? (job-started job))
+          #:name "a job records the moment it was minted")
+        (assert-equal #:expect #f
+          #:got (job-finished job)
+          #:name "a running job has no finish moment")
+        (job-registry-record! registry job)
+        (job-registry-record! registry (make-job #:id "j2" #:kind "crawl"))
+        (assert-equal #:expect "j1"
+          #:got (job-id (job-registry-latest registry "fetch-list"))
+          #:name "the latest job of a kind is found by that kind")
+        (assert-equal #:expect #f
+          #:got (job-registry-latest registry "import-history")
+          #:name "a kind with no job answers #f")
+        (job-finish job #:status 'exited #:code 0)
+        (assert-true (number? (job-finished job))
+          #:name "ending a job records the finish moment")))
+
     (test "the registry's report counts the running jobs and lists every one"
       (let ((registry (make-job-registry)))
         (job-registry-record! registry (make-job #:id "j1" #:kind "crawl"))

@@ -473,7 +473,11 @@ members = ["host/crates/*"]
 # popular extensions re-implemented as Lisp modes under `core/anansi/modes/`.
 # 1.1.47 adds a custom search URL template, local recent-visits and bookmarks
 # cards on the start page, and a downloads file the rows survive a restart in.
-version = "1.1.47"
+# 1.1.48 adds the supervised adblock filter-list refresh: `adblock-sources`,
+# `adblock-timeout` and `adblock-max-bytes`, `adblock-update` on `C-c F`, the
+# host's `fetch-list` job kind, atomic downloads and the last refresh in
+# `adblock-prompt` (ADR-114).
+version = "1.1.48"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"

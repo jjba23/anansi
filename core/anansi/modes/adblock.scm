@@ -33,6 +33,8 @@
   #:use-module (ice-9 format)
   #:use-module (ice-9 textual-ports)
   #:use-module (srfi srfi-1)
+  #:use-module (srfi srfi-13)
+  #:use-module (srfi srfi-19)
   #:use-module (anansi api)
   #:export (adblock-compiled
             adblock-mode-intercept-rules
@@ -40,6 +42,7 @@
             adblock-rows
             open-adblock-prompt
             adblock-toggle
+            adblock-update
             define-adblock-mode!))
 
 ;; The buffer variable the last compilation and its key live in.
@@ -128,9 +131,44 @@ read or parse a list again."
 (define (counted count singular plural)
   (format #f "~a ~a~a" count singular (if (= count 1) "" plural)))
 
+;; The refresh time a person reads: the job's finish moment as UTC, or its start
+;; while it runs.  A job record carries seconds since the epoch, so the mode owns
+;; the presentation and the core keeps only the number.
+(define (refresh-moment-text job)
+  (let ((finished (job-finished job))
+        (started (job-started job)))
+    (cond
+      [(number? finished)
+       (date->string (time-utc->date (make-time time-utc 0 finished) 0)
+                     "~Y-~m-~d ~H:~M:~S UTC")]
+      [(number? started)
+       (format #f "started ~a"
+               (date->string (time-utc->date (make-time time-utc 0 started) 0)
+                             "~Y-~m-~d ~H:~M:~S UTC"))]
+      [else "at an unknown time"])))
+
+;; The row `adblock-prompt' shows for the last `fetch-list' job: when it ran and
+;; how it ended, or a sentence that no refresh has run yet.
+(define (last-refresh-row session)
+  (let ((job (job-registry-latest (session-jobs session) "fetch-list")))
+    (if job
+      (let ((status (job-status job))
+            (result (or (job-reason job)
+                      (job-message job)
+                      (job-summary job))))
+        (make-prompt-row
+         #:id "adblock:last-refresh"
+         #:title (format #f "Last refresh: ~a" status)
+         #:detail (format #f "~a -- ~a" (refresh-moment-text job) result)))
+      (make-prompt-row
+       #:id "adblock:last-refresh"
+       #:title "No filter-list refresh yet"
+       #:detail "M-x adblock-update downloads the adblock-sources lists"))))
+
 (define (adblock-rows session buffer)
   "Return the rows `adblock-prompt' shows: the list files and what they compiled."
   (let* ((paths (config-value (session-config session) 'adblock-lists))
+         (sources (config-value (session-config session) 'adblock-sources))
          (compiled (adblock-compiled session buffer))
          (compilation (car compiled))
          (unreadable (cadr compiled))
@@ -156,6 +194,18 @@ read or parse a list again."
                           "cannot be read"
                           "read and compiled")))
             paths))
+     (if (null? sources)
+       (list (make-prompt-row
+              #:id "adblock:no-sources"
+              #:title "No filter-list sources configured"
+              #:detail "set the adblock-sources row to \"URL = PATH\" entries"))
+       (map (lambda (source)
+              (make-prompt-row
+               #:id (string-append "adblock:source:" source)
+               #:title source
+               #:detail "downloaded by adblock-update"))
+            sources))
+     (list (last-refresh-row session))
      (list
       (make-prompt-row
        #:id "adblock:blocked"
@@ -206,6 +256,37 @@ host contract could not apply, each in a prompt row."
     (disable-mode session 'adblock)
     (enable-mode session 'adblock)))
 
+(define (adblock-update session)
+  "Download the filter lists named in the adblock-sources row as a supervised job.
+
+This is the `adblock-update` command.  It reads `adblock-sources`,
+`adblock-timeout` and `adblock-max-bytes` from the session's configuration and
+asks the host for a `fetch-list` job with the rows newline-separated and the two
+bounds as strings.  The mode fetches nothing itself: the job child downloads
+each HTTP or HTTPS URL, writes each destination atomically only after the whole
+response arrived, and keeps the previous file on any refusal.  `adblock-prompt`
+shows the last refresh time and result, and a session with no source row refuses
+by name instead of starting a job about nothing."
+  (let* ((config (session-config session))
+         (sources (config-value config 'adblock-sources))
+         (timeout (config-value config 'adblock-timeout))
+         (max-bytes (config-value config 'adblock-max-bytes)))
+    (unless (pair? sources)
+      (scm-error 'command-error 'adblock-update
+                 (string-append
+                  "no filter-list sources are configured: set the adblock-sources "
+                  "row to \"URL = PATH\" entries")
+                 '() #f))
+    (session-start-job! session "fetch-list"
+                        #:arguments
+                        (list (cons "source" (string-join sources "\n"))
+                              (cons "timeout" (number->string timeout))
+                              (cons "max-bytes" (number->string max-bytes)))
+                        #:seconds (min 86400
+                                       (+ 60 (* timeout (length sources))))
+                        #:urls (max 1 (length sources)))
+    session))
+
 (define (define-adblock-mode! session)
   "Define the adblock mode and its two commands in @var{session}.
 
@@ -216,6 +297,7 @@ starts.  The mode is not enabled here: enabling is the configuration's decision
   (let ((keys (make-keymap 'adblock)))
     (define-key keys "C-c A" 'adblock-toggle)
     (define-key keys "C-c L" 'adblock-prompt)
+    (define-key keys "C-c F" 'adblock-update)
     (define-command (session-registry session) 'adblock-toggle '()
       "Turn the adblock mode on or off for the focused buffer."
       adblock-toggle
@@ -223,6 +305,10 @@ starts.  The mode is not enabled here: enabling is the configuration's decision
     (define-command (session-registry session) 'adblock-prompt '()
       "Show the adblock mode's filter lists and what they compiled to."
       open-adblock-prompt
+      #:interactive '())
+    (define-command (session-registry session) 'adblock-update '()
+      "Download the filter lists named in the adblock-sources row as a supervised job."
+      adblock-update
       #:interactive '())
     (define-mode (session-modes session) 'adblock
       "Block hosts named by filter lists and hide the selectors they name."

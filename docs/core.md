@@ -77,8 +77,8 @@
   bookmarks are one tree, stored as one Scheme file.
 - `outline`: the tree one site's crawl produces, offered to prompts and
   exportable as a sitemap.
-- `job`: a supervised background child (crawl, link check, history import)
-  with a budget, progress events and a cancellation path.
+- `job`: a supervised background child (crawl, link check, history import,
+  filter-list refresh) with a budget, progress events and a cancellation path.
 
 The command and mode forms are current; the rest of the object model is still
 sketch:

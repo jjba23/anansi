@@ -100,6 +100,10 @@
   #:use-module ((anansi sitemap)
                 #:select (sitemap-outline sitemap-result-outline
                                           sitemap-result-count))
+  ;; M3-08 / issue #60: the filter-list refresh job child.  The child downloads
+  ;; the rows it is handed atomically and the pure compiler reads the file later.
+  #:use-module ((anansi list-refresh)
+                #:select (refresh-lists refresh-summary))
   #:use-module ((anansi internal lenkesamler)
                 #:select (check-links link-addresses))
   #:use-module ((anansi history) #:select (make-history))
@@ -1772,7 +1776,7 @@ for a browser that closed normally.
       [(not action) #f]
       [(member action '("check" "print" "dump" "policy" "version"
                         "export-history" "import-history" "check-bookmarks"
-                        "crawl"))
+                        "crawl" "fetch-list"))
        action]
       [else 'invalid])))
 
@@ -1900,6 +1904,112 @@ launcher's decoder validates it before the text reaches a person, and
                   (cons 'message message))))
   (newline)
   (force-output))
+
+;; ====== The filter-list refresh action (issue #60) ======
+;;
+;; The child of the `fetch-list` job, and the same program a person runs by hand.
+;; The sources, per-URL timeout and size cap travel as the variables the core
+;; reads, the same way a crawl's bounds do; the job's kind table names the flags.
+(define %fetch-list-sources-variable
+  "ANANSI_FETCH_LIST_SOURCES")
+
+(define %fetch-list-timeout-variable
+  "ANANSI_FETCH_LIST_TIMEOUT")
+
+(define %fetch-list-max-bytes-variable
+  "ANANSI_FETCH_LIST_MAX_BYTES")
+
+;; The source rows the launcher put in one newline-separated variable.  Empty
+;; lines are skipped, so a trailing newline does not create an empty row.
+(define (fetch-list-rows)
+  (let ((value (crawl-named %fetch-list-sources-variable)))
+    (if value
+      (filter (lambda (row) (not (string-null? row)))
+              (map string-trim-both (string-split value #\newline)))
+      '())))
+
+(define (fetch-list-bound variable setting label minimum maximum)
+  "Read a filter-list bound from VARIABLE, falling back to SETTING's default.
+
+A value outside [MINIMUM, MAXIMUM] or not a whole number is refused by name.
+@var{label} is the unit a person reads in the refusal sentence."
+  (let ((value (crawl-whole-number variable)))
+    (cond
+      [(eq? value 'unset)
+       (key-spec-default (key-spec-ref setting))]
+      [(not (and (integer? value) (>= value minimum) (<= value maximum)))
+       (stop-with
+        (format #f
+                "~a is ~s, and ~a is a whole number from ~a through ~a"
+                variable (getenv variable) label minimum maximum))]
+      [else value])))
+
+(define (report-fetch-list-progress done total result)
+  "Print one progress line for the host's job supervisor."
+  (let ((detail (or (assq-ref result 'detail) "done"))
+        (path (assq-ref result 'path)))
+    (display (scm->json-string
+              (list (cons 'fraction (if (zero? total)
+                                      1.0
+                                      (exact->inexact (/ done total))))
+                    (cons 'message (if path
+                                     (format #f "~a: ~a" path detail)
+                                     detail)))))
+    (newline)
+    (force-output)))
+
+(define (run-fetch-list-action)
+  "Download the configured filter lists atomically and return an exit code.
+
+The rows are @code{ANANSI_FETCH_LIST_SOURCES}, one @code{\"URL = PATH\"} per
+line; @code{ANANSI_FETCH_LIST_TIMEOUT} bounds each request's seconds and
+@code{ANANSI_FETCH_LIST_MAX_BYTES} bounds its body bytes.  Each row is fetched
+by the pinned araneola through @code{(anansi list-refresh)}, written only after
+its whole response arrived and the previous file kept on any refusal.  A person's
+cancel stops between rows and keeps the lists already finished; a failed row
+makes the status non-zero and the last sentence names every failure."
+  (let ((rows (fetch-list-rows))
+        (timeout (fetch-list-bound %fetch-list-timeout-variable
+                                   'adblock-timeout "a filter-list timeout" 1 600))
+        (max-bytes (fetch-list-bound %fetch-list-max-bytes-variable
+                                     'adblock-max-bytes
+                                     "a filter-list size cap"
+                                     1024 104857600)))
+    (cond
+      [(null? rows)
+       (stop-with
+        (format #f "~a names no filter-list sources to refresh"
+                %fetch-list-sources-variable))]
+      [else
+        (let ((cancelled? #f))
+          (sigaction SIGINT (lambda (signal) (set! cancelled? #t)))
+          (sigaction SIGTERM (lambda (signal) (set! cancelled? #t)))
+          (let* ((results (refresh-lists
+                           rows
+                           #:timeout timeout
+                           #:max-bytes max-bytes
+                           #:progress report-fetch-list-progress
+                           #:cancelled? (lambda () cancelled?)))
+                 (summary (if cancelled?
+                            (format #f "cancelled after ~a of ~a filter lists"
+                                    (length results)
+                                    (length rows))
+                            (refresh-summary results)))
+                 (failed? (and (member 'failed
+                                       (map (lambda (result)
+                                              (assq-ref result 'status))
+                                            results))
+                               #t)))
+            (display (scm->json-string
+                      (list (cons 'fraction 1.0)
+                            (cons 'message summary))))
+            (newline)
+            (force-output)
+            (format (current-error-port) "anansi: fetch-list: ~a~%" summary)
+            (cond
+              [cancelled? 0]
+              [failed? 1]
+              [else 0])))])))
 
 (define (run-crawl-action)
   "Crawl one site, write its outline and sitemap, and return an exit code.
@@ -2164,7 +2274,8 @@ it returned; the launcher is what turns the number into a process status."
         (format #f
                 (string-append
                  "~a is ~s, and the actions are check, print, dump, policy, "
-                 "version, export-history, import-history, check-bookmarks or crawl")
+                 "version, export-history, import-history, check-bookmarks, "
+                 "crawl or fetch-list")
                 %config-action-variable (getenv %config-action-variable)))]
       [(equal? action "version")
        ;; The core's own name and the pins it was built against.  The siblings are
@@ -2214,6 +2325,12 @@ it returned; the launcher is what turns the number into a process status."
                                       open-new-tab-policy
                                       (config-value config 'theme)))
            0])]
+      [(equal? action "fetch-list")
+       ;; Issue #60's job child: download the configured HTTP(S) filter lists,
+       ;; print one JSON progress line per list, write each destination
+       ;; atomically only on success, and answer the shell with zero when every
+       ;; row refreshed -- a named refusal or a failed download is non-zero.
+       (run-fetch-list-action)]
       [(equal? action "crawl")
        ;; M6-06's job child: walk one site, print one JSON progress line per
        ;; page, write the outline and sitemap, and answer the shell with zero

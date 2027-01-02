@@ -64,6 +64,16 @@ pub const CHECK_FILE_VARIABLE: &str = "ANANSI_CHECK_FILE";
 /// The variable that names the file a link check writes its reading to (M4-07).
 pub const CHECK_RESULTS_VARIABLE: &str = "ANANSI_CHECK_RESULTS";
 
+/// The variable that carries the newline-separated filter-list source rows a
+/// `fetch-list` job reads (issue #60).
+pub const FETCH_LIST_SOURCES_VARIABLE: &str = "ANANSI_FETCH_LIST_SOURCES";
+
+/// The variable that names a `fetch-list` job's per-URL timeout in seconds.
+pub const FETCH_LIST_TIMEOUT_VARIABLE: &str = "ANANSI_FETCH_LIST_TIMEOUT";
+
+/// The variable that names a `fetch-list` job's response size cap in bytes.
+pub const FETCH_LIST_MAX_BYTES_VARIABLE: &str = "ANANSI_FETCH_LIST_MAX_BYTES";
+
 /// The file name under the platform's config directory.
 pub const CONFIG_FILE: &str = "config.scm";
 
@@ -129,6 +139,15 @@ pub enum Action {
         /// Where the reading is written; the core derives it beside the file.
         results: Option<PathBuf>,
     },
+    /// Download filter lists to their local files (issue #60).  The job child.
+    FetchList {
+        /// One or more `"URL = PATH"` source rows.
+        sources: Vec<String>,
+        /// The seconds one request may take, when the caller names one.
+        timeout: Option<u32>,
+        /// The largest response body, in bytes, when the caller names one.
+        max_bytes: Option<u32>,
+    },
     /// Print the usage and exit successfully.
     Help,
 }
@@ -147,6 +166,8 @@ usage: anansi [--config FILE]
        anansi --engines
        anansi --capabilities
        anansi check-bookmarks [--file FILE] [--results FILE]
+       anansi fetch-list --source \"URL = PATH\" [--source \"URL = PATH\"]
+                         [--timeout SECONDS] [--max-bytes BYTES]
        anansi crawl URL [--outline FILE] [--sitemap FILE] [--max-urls N]
                         [--max-depth N] [--delay SECONDS] [--include PATTERN]
                         [--exclude PATTERN] [--subdomains] [--no-robots]
@@ -166,6 +187,10 @@ usage: anansi [--config FILE]
   --engines                print which engines this build can drive (JSON)
   --capabilities           print the engine capability matrix (JSON)
   check-bookmarks          check every link the bookmarks file holds (a job child)
+  fetch-list               download configured filter lists to local files (a job child)
+  --source \"URL = PATH\"    a filter-list URL and the file it writes; repeatable
+  --timeout SECONDS        per-URL request timeout (default 30)
+  --max-bytes BYTES        refuse a list larger than this many bytes (default 5242880)
   crawl                    crawl one site into an outline and a sitemap (a job child)
   --sitemap-first          read robots.txt for the site's sitemap and offer its
                            URLs without crawling; fall back to the bounded crawl
@@ -369,6 +394,77 @@ fn parse_check_bookmarks(arguments: &[String]) -> Result<Action, String> {
     Ok(Action::CheckBookmarks { file, results })
 }
 
+/// Parse `fetch-list --source "URL = PATH" [--source ...] [--timeout SECONDS]
+/// [--max-bytes BYTES]`, the subcommand already consumed (issue #60).
+///
+/// At least one source row is required because this child downloads only what
+/// the caller names; the mode reads `adblock-sources` and hands every row over.
+/// The two bounds are optional and travel only when a caller names one, so the
+/// core's key-spec defaults remain the single home of theirs.
+fn parse_fetch_list(arguments: &[String]) -> Result<Action, String> {
+    let mut sources = Vec::new();
+    let mut timeout = None;
+    let mut max_bytes = None;
+    let mut index = 0;
+    while index < arguments.len() {
+        let argument = &arguments[index];
+        let (name, inline) = if argument.starts_with("--") {
+            match argument.split_once('=') {
+                Some((name, value)) => (name, Some(value)),
+                None => (argument.as_str(), None),
+            }
+        } else {
+            (argument.as_str(), None)
+        };
+        match name {
+            "--source" => {
+                let (value, next) = option_value(name, inline, arguments, index)?;
+                if value.trim().is_empty() {
+                    return Err("--source needs a \"URL = PATH\" row".to_string());
+                }
+                sources.push(value);
+                index = next;
+            }
+            "--timeout" => {
+                let (value, next) = option_value(name, inline, arguments, index)?;
+                let seconds = value.parse::<u32>().map_err(|_| {
+                    format!("--timeout takes a whole number of seconds, not {value}")
+                })?;
+                if seconds == 0 {
+                    return Err("--timeout takes at least one second".to_string());
+                }
+                timeout = Some(seconds);
+                index = next;
+            }
+            "--max-bytes" => {
+                let (value, next) = option_value(name, inline, arguments, index)?;
+                let bytes = value.parse::<u32>().map_err(|_| {
+                    format!("--max-bytes takes a whole number of bytes, not {value}")
+                })?;
+                if bytes == 0 {
+                    return Err("--max-bytes takes at least one byte".to_string());
+                }
+                max_bytes = Some(bytes);
+                index = next;
+            }
+            _ if name.starts_with('-') => return Err(format!("unknown option {name}")),
+            _ => {
+                return Err(format!(
+                    "fetch-list takes --source and its bounds, and {argument} is neither"
+                ));
+            }
+        }
+    }
+    if sources.is_empty() {
+        return Err("fetch-list needs at least one --source \"URL = PATH\"".to_string());
+    }
+    Ok(Action::FetchList {
+        sources,
+        timeout,
+        max_bytes,
+    })
+}
+
 /// Decode a command line, without the program's own name.
 ///
 /// `--check-config`, `--print-config` and `--dump-policy` take an optional file.
@@ -384,6 +480,7 @@ pub fn parse(arguments: &[String]) -> Result<Action, String> {
         [flag] if flag == "--engines" => Ok(Action::Engines),
         [flag] if flag == "--capabilities" => Ok(Action::Capabilities),
         [command, rest @ ..] if command == "check-bookmarks" => parse_check_bookmarks(rest),
+        [command, rest @ ..] if command == "fetch-list" => parse_fetch_list(rest),
         [command, rest @ ..] if command == "crawl" => parse_crawl(rest),
         [flag] if flag == "--dump-default-config" => Ok(Action::Dump),
         [flag] if flag == "--dump-policy" => Ok(Action::Policy(None)),
@@ -736,6 +833,68 @@ mod tests {
         );
         assert!(parse_err(&["crawl", "a", "b"]).contains("one URL"));
         assert!(parse_err(&["crawl", "--max-urls", "0", "https://x/"]).contains("at least one"));
+    }
+
+    #[test]
+    fn fetch_list_takes_source_rows_and_its_two_bounds() {
+        assert_eq!(
+            parse_ok(&[
+                "fetch-list",
+                "--source",
+                "https://example.org/easylist.txt = /tmp/easylist.txt",
+            ]),
+            Action::FetchList {
+                sources: vec!["https://example.org/easylist.txt = /tmp/easylist.txt".to_string()],
+                timeout: None,
+                max_bytes: None,
+            }
+        );
+        assert_eq!(
+            parse_ok(&[
+                "fetch-list",
+                "--source=https://example.org/a.txt = /tmp/a.txt",
+                "--source",
+                "https://example.org/b.txt = /tmp/b.txt",
+                "--timeout=45",
+                "--max-bytes",
+                "2048",
+            ]),
+            Action::FetchList {
+                sources: vec![
+                    "https://example.org/a.txt = /tmp/a.txt".to_string(),
+                    "https://example.org/b.txt = /tmp/b.txt".to_string(),
+                ],
+                timeout: Some(45),
+                max_bytes: Some(2048),
+            }
+        );
+    }
+
+    #[test]
+    fn a_bad_fetch_list_flag_names_what_it_wanted() {
+        assert!(parse_err(&["fetch-list"]).contains("at least one --source"));
+        assert!(parse_err(&["fetch-list", "--source"]).contains("needs a value"));
+        assert!(
+            parse_err(&["fetch-list", "--source", " ", "--timeout", "5"]).contains("URL = PATH")
+        );
+        assert!(
+            parse_err(&["fetch-list", "--source", "x = y", "--timeout", "soon"])
+                .contains("whole number")
+        );
+        assert!(
+            parse_err(&["fetch-list", "--source", "x = y", "--timeout", "0"])
+                .contains("at least one")
+        );
+        assert!(
+            parse_err(&["fetch-list", "--source", "x = y", "--max-bytes", "0"])
+                .contains("at least one")
+        );
+        assert!(
+            parse_err(&["fetch-list", "--source", "x = y", "--sitemap"]).contains("unknown option")
+        );
+        assert!(
+            parse_err(&["fetch-list", "--source", "x = y", "extra"]).contains("fetch-list takes")
+        );
     }
 
     #[test]

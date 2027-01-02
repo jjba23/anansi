@@ -456,6 +456,36 @@ config module is what interprets these values; a row only states them."
     #:default '()
     #:documentation
     "Host patterns the adblock mode always allows, with their subdomains.")
+   ;; M3-08's refresh rows: the adblock mode's `adblock-update' command starts a
+   ;; supervised `fetch-list' job from "URL = PATH" rows, and each URL is bounded
+   ;; by the two limits below.  The mode never fetches by itself and the compile
+   ;; path never opens a network: the child downloads, writes atomically and the
+   ;; pure compiler reads the resulting file on the next policy compile.
+   (make-key-spec
+    #:name 'adblock-sources
+    #:type 'string-list
+    #:default '()
+    #:documentation
+    (string-append
+     "Filter-list URLs to download and the file each is written to, each "
+     "\"URL = PATH\" with an HTTP or HTTPS URL, such as "
+     "(\"https://easylist.to/easylist/easylist.txt = /home/me/easylist.txt\")."))
+   (make-key-spec
+    #:name 'adblock-timeout
+    #:type 'integer
+    #:default 30
+    #:minimum 1
+    #:maximum 600
+    #:documentation
+    "The seconds one filter-list download may take before it is refused.")
+   (make-key-spec
+    #:name 'adblock-max-bytes
+    #:type 'integer
+    #:default 5242880
+    #:minimum 1024
+    #:maximum 104857600
+    #:documentation
+    "The largest filter-list download, in bytes, that the refresh job writes.")
    (make-key-spec
     #:name 'user-css
     #:type 'string

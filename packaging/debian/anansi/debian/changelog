@@ -1,3 +1,18 @@
+anansi (1.1.48-1) unstable; urgency=medium
+
+  * Supervised adblock filter-list refresh (issue #60, ADR-114): the
+    `adblock-sources`, `adblock-timeout` and `adblock-max-bytes` rows,
+    `adblock-update` on `C-c F`, and the host's `fetch-list` job kind download
+    each configured HTTP(S) list with a per-URL timeout and size cap, write it
+    atomically only on success, keep the previous file on failure and name
+    every refusal.
+  * `adblock-prompt` shows the configured sources and the last refresh time and
+    result; job records carry start and finish moments and `(anansi api)` gains
+    the job readers (`job-registry-latest`, `job-status`, `job-summary`,
+    `job-message`, `job-reason`, `job-started`, `job-finished`).
+
+ -- Josep Bigorra <jjbigorra@gmail.com>  Sat, 02 Jan 2027 16:30:00 +0100
+
 anansi (1.1.47-1) unstable; urgency=medium
 
   * Search templates, start-page cards and persistent downloads:

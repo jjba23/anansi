@@ -82,6 +82,7 @@
 | [ADR-111](111-the-editor-client-reaches-tabs-and-buffers-by-id.md) | the editor client reaches tabs and buffers by id, and mirrors the mode line | accepted | 2027-01-01 | M13 (#22, the second Emacs-client slice; after ADR-049 and ADR-083) |
 | [ADR-112](112-the-engine-pins-are-checked-and-upgraded-by-one-script.md) | the engine pins are checked and upgraded by one script | accepted | 2027-01-01 | the engine portfolio maintenance (after ADR-041, ADR-058, ADR-064 and ADR-082) |
 | [ADR-113](113-the-history-buttons-are-configurable-and-clickable.md) | the history buttons are configurable and clickable | accepted | 2027-01-01 | the chrome's pointer affordances (v1.1.44; after ADR-051, ADR-071 and ADR-085) |
+| [ADR-114](114-the-filter-list-refresh-is-a-supervised-job.md) | the filter-list refresh is a supervised job | accepted | 2027-01-02 | issue #60, the adblock filter-list refresh (after ADR-103) |
 
 # The numbers that have no file
 

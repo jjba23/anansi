@@ -228,6 +228,8 @@ the set, not the walk."
     ;; M3-09: the jobs a session watches -- the writer that asks the host for one,
     ;; the registry it lands in, and the two commands that show and stop them.
     session-jobs session-start-job! jobs job-cancel
+    job-registry-latest job-status job-summary job-message job-reason
+    job-started job-finished
     ;; M6-07: the focused site's sitemap read as a job, and the pages the outline
     ;; it writes offers as one prompt.  The outline file itself stays internal.
     sitemap

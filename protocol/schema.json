@@ -954,7 +954,7 @@
             "kind": {
               "type": "string",
               "minLength": 1,
-              "description": "What kind of job this is, as the host's table spells it: crawl, check-bookmarks or import-history today. The core names the work; the host decides how to run it, which is why the wire carries a kind and not a command line."
+              "description": "What kind of job this is, as the host's table spells it: crawl, check-bookmarks, import-history or fetch-list today. The core names the work; the host decides how to run it, which is why the wire carries a kind and not a command line."
             },
             "arguments": {
               "type": "object",

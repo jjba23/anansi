@@ -124,6 +124,8 @@ thread, and the process id keeps two processes apart."
                                           chrome-opacity accent-color ui-scale
                                           modes auto-rules
                                           blocklist adblock-lists adblock-allow
+                                          adblock-sources adblock-timeout
+                                          adblock-max-bytes
                                           user-css repl client
                                           keepassxc-database keepassxc-key-file
                                           keepassxc-password-command
@@ -305,23 +307,95 @@ thread, and the process id keeps two processes apart."
            (write-text path
                        (string-append
                         "(anansi! 'adblock-lists '(\"/tmp/easylist.txt\" \"/tmp/extra.txt\")\n"
-                        "             'adblock-allow '(\"example.com\"))\n"))
+                        "             'adblock-allow '(\"example.com\")\n"
+                        "             'adblock-sources\n"
+                        "             '(\"https://example.org/list.txt = /tmp/easylist.txt\")\n"
+                        "             'adblock-timeout 45\n"
+                        "             'adblock-max-bytes 2048)\n"))
            (let ((config (load-config-file path))
                  (defaults (load-config-file #f)))
              (assert-true (config-ok? config)
-               #:name "both rows take a list of strings")
+               #:name "the rows take a list of strings and two bounds")
              (assert-equal #:expect '("/tmp/easylist.txt" "/tmp/extra.txt")
                #:got (config-value config 'adblock-lists)
                #:name "the filter-list paths keep their order")
              (assert-equal #:expect '("example.com")
                #:got (config-value config 'adblock-allow)
                #:name "and so do the allowed hosts")
+             (assert-equal #:expect
+               '("https://example.org/list.txt = /tmp/easylist.txt")
+               #:got (config-value config 'adblock-sources)
+               #:name "a source row names its URL and destination")
+             (assert-equal #:expect 45
+               #:got (config-value config 'adblock-timeout)
+               #:name "the timeout is a whole number of seconds")
+             (assert-equal #:expect 2048
+               #:got (config-value config 'adblock-max-bytes)
+               #:name "the size cap is a whole number of bytes")
              (assert-equal #:expect '()
                #:got (config-value defaults 'adblock-lists)
                #:name "no file configures no filter lists")
              (assert-equal #:expect '()
                #:got (config-value defaults 'adblock-allow)
-               #:name "and allows nothing"))))))
+               #:name "and allows nothing")
+             (assert-equal #:expect '()
+               #:got (config-value defaults 'adblock-sources)
+               #:name "and refreshes nothing")
+             (assert-equal #:expect 30
+               #:got (config-value defaults 'adblock-timeout)
+               #:name "with a thirty second default timeout")
+             (assert-equal #:expect 5242880
+               #:got (config-value defaults 'adblock-max-bytes)
+               #:name "and a five mebibyte default size cap"))))))
+
+    (test "an adblock source row that is not HTTP(S) or not URL = PATH is a finding"
+      (call-with-config-directory
+       (lambda (directory)
+         (let ((path (in-vicinity directory "config.scm")))
+           (write-text path
+                       (string-append
+                        "(anansi! 'adblock-sources\n"
+                        "             '(\"ftp://example.org/list.txt = /tmp/x\"))\n"))
+           (let ((config (load-config-file path)))
+             (assert-equal #:expect '(invalid-value)
+               #:got (finding-kinds config)
+               #:name "a non-HTTP(S) URL is refused by name")
+             (assert-matches
+               #:pattern (make-regexp "ftp://example.org/list.txt is not an HTTP or HTTPS URL")
+               #:got (finding-text config 'invalid-value)
+               #:name "the finding names the URL and why")
+             (assert-equal #:expect '()
+               #:got (config-value config 'adblock-sources)
+               #:name "and the default stays in force")))
+         (let ((path (in-vicinity directory "config2.scm")))
+           (write-text path
+                       "(anansi! 'adblock-sources '(\"https://example.org/list.txt\"))\n")
+           (let ((config (load-config-file path)))
+             (assert-equal #:expect '(invalid-value)
+               #:got (finding-kinds config)
+               #:name "a missing destination is refused by name")
+             (assert-matches #:pattern (make-regexp "URL = PATH")
+               #:got (finding-text config 'invalid-value)
+               #:name "and the finding says what shape it expected"))))))
+
+    (test "an adblock bound outside its row is a finding"
+      (call-with-config-directory
+       (lambda (directory)
+         (let ((path (in-vicinity directory "config.scm")))
+           (write-text path
+                       "(anansi! 'adblock-timeout 0 'adblock-max-bytes 10)\n")
+           (let ((config (load-config-file path)))
+             (assert-false (config-ok? config)
+               #:name "the findings make the file not ok")
+             (assert-equal #:expect 30
+               #:got (config-value config 'adblock-timeout)
+               #:name "a timeout below one second is not kept")
+             (assert-equal #:expect 5242880
+               #:got (config-value config 'adblock-max-bytes)
+               #:name "a size cap below one kibibyte is not kept")
+             (assert-equal #:expect 2
+               #:got (length (config-findings config))
+               #:name "both rows produce a finding"))))))
 
     (test "a string-list of something that is not a name is a finding"
       (call-with-config-directory

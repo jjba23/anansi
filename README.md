@@ -38,7 +38,7 @@
 ## Status
 
 **1.x on Linux.** anansi is past 1.0: the browser and the public Scheme API are
-semver from 1.0, the last tag is `v1.1.47`, and Linux is the tier that ships.
+semver from 1.0, the last tag is `v1.1.48`, and Linux is the tier that ships.
 
 The version does not promise that nothing changes.  macOS and Windows have no
 port yet, Servo is an experiment, and the Emacs Lisp client is a remote control
@@ -310,8 +310,8 @@ does the same build, asks the built app its version, the host's version,
 a single-file bundle you can copy to another machine:
 
 ```shell
-maak flatpak-package    # → reports/packaging/flatpak/anansi-1.1.47.flatpak
-flatpak install --user reports/packaging/flatpak/anansi-1.1.47.flatpak
+maak flatpak-package    # → reports/packaging/flatpak/anansi-1.1.48.flatpak
+flatpak install --user reports/packaging/flatpak/anansi-1.1.48.flatpak
 ```
 
 Inside the sandbox your configuration is

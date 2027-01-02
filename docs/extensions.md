@@ -45,7 +45,7 @@ and Disable WebGL (`no-webgl`).
 
 | Mode | Keys | What it does | Declares |
 | --- | --- | --- | --- |
-| `adblock` | `C-c A` toggle, `C-c L` report | Compiles standard filter lists into `block`/`allow` request rules with matchers and generic or site-scoped element-hiding sheets | `network`, `filesystem` |
+| `adblock` | `C-c A` toggle, `C-c F` refresh, `C-c L` report | Compiles standard filter lists into `block`/`allow` request rules with matchers and generic or site-scoped element-hiding sheets | `network`, `filesystem` |
 | `blocklist` | `C-c B` toggle, `C-c P` report | Refuses the host patterns in the `blocklist` row | `network` |
 | `clean-urls` | `C-c Q` toggle | Drops known tracking query parameters and navigates once to the clean address | `network` |
 | `cookie-banner` | `C-c O` toggle | Hides consent banners and clicks a site's own reject button when it has one | -- |
@@ -70,6 +70,7 @@ Turn them on by name in the configuration:
 (anansi-config
   (modes '(adblock reader zoom))
   (adblock-lists '("/home/you/.local/share/anansi/easylist.txt"))
+  (adblock-sources '("https://easylist.to/easylist/easylist.txt = /home/you/.local/share/anansi/easylist.txt"))
   (adblock-allow '("example.org")))
 ```
 
@@ -129,8 +130,17 @@ start-up [see the manual](manual.md).
 5. **It declares its reach.**  The mode asks for `network` and `filesystem`;
    enabling it manually prompts for both, and enabling it through `modes`
    records the configured grant.
+6. **It refreshes lists through a supervised job.**  `adblock-update` (`C-c F`)
+   reads the `adblock-sources` rows (`"URL = PATH"`, `adblock-timeout`,
+   `adblock-max-bytes`) and asks the host for a `fetch-list` job; the child
+   downloads over HTTP(S) with a timeout and size cap, replaces each destination
+   atomically only on success, keeps the old file on a refusal and names the
+   failure.  The mode never fetches on the compile path and the downloaded list
+   stays data for the pure compiler; `adblock-prompt` shows the last refresh
+   time and result.
 
-The full decision record is [ADR-103](adr/103-adblocking-is-a-filter-list-compiled-by-the-core.md).
+The full decision record is [ADR-103](adr/103-adblocking-is-a-filter-list-compiled-by-the-core.md),
+and the refresh is [ADR-114](adr/114-the-filter-list-refresh-is-a-supervised-job.md).
 The compiler vocabulary is public: `adblock-compile`, `adblock-compilation?`,
 `adblock-block-hosts`, `adblock-allow-hosts`, `adblock-hide-selectors`,
 `adblock-skipped`, `adblock-intercept-rules` and `adblock-content-rules` are all

@@ -32,7 +32,9 @@
                 #:select (session-dispatch-hooks!
                           session-policy
                           session-messages
-                          session-keymap-snapshot))
+                          session-keymap-snapshot
+                          note-job-progress!
+                          note-job-finished!))
   #:use-module (ice-9 ftw)
   #:use-module (ice-9 regex)
   #:use-module (srfi srfi-1)
@@ -138,18 +140,22 @@
 ;; It answers nothing else, because no mode here asks for anything else.
 (define* (mode-session #:key (config #f) (config-file #f) (mode-directory #f)
                        (recorded #f))
-  (let ((views 0))
+  (let ((views 0)
+        (jobs 0))
     (make-session
      #:request (lambda (method parameters)
                  (when recorded
                    (vector-set! recorded 0
                                 (cons (cons method parameters)
                                       (vector-ref recorded 0))))
-                 (if (equal? "view.create" method)
-                   (begin
-                     (set! views (+ views 1))
-                     (list (cons "view" (format #f "v~a" views))))
-                   '()))
+                 (cond
+                   [(equal? "view.create" method)
+                    (set! views (+ views 1))
+                    (list (cons "view" (format #f "v~a" views)))]
+                   [(equal? "job.start" method)
+                    (set! jobs (+ jobs 1))
+                    (list (cons "job" (format #f "j~a" jobs)))]
+                   [else '()]))
      #:close (lambda () #t)
      #:send (lambda (message) (if recorded
                                 (vector-set! recorded 1
@@ -744,6 +750,129 @@
         (assert-equal #:expect '()
           #:got (content-rules session)
           #:name "and injects no sheet")))
+
+    (test "adblock-update starts a fetch-list job and adblock-prompt shows the last refresh"
+      (let ((empty (mode-session)))
+        (assert-matches
+          #:pattern (make-regexp "adblock-sources")
+          #:got (refusal-message
+                 (lambda () (session-dispatch empty 'adblock-update '())))
+          #:name "a session with no source row refuses by name")
+        (let* ((prompt (session-dispatch empty 'adblock-prompt '()))
+               (row (find (lambda (row)
+                            (equal? "adblock:last-refresh" (prompt-row-id row)))
+                          (prompt-rows prompt))))
+          (assert-equal #:expect "No filter-list refresh yet"
+            #:got (prompt-row-title row)
+            #:name "a session with no refresh says so in the prompt")))
+      (let* ((config (config-with
+                      (string-append
+                       "(anansi! 'adblock-sources '(\"https://example.test/a = /tmp/a\"\n"
+                       "                             \"https://example.test/b = /tmp/b\"))\n"
+                       "(anansi! 'adblock-timeout 45 'adblock-max-bytes 2048)\n")))
+             (recorder (make-recorder))
+             (session (mode-session #:config config #:recorded recorder)))
+        (session-dispatch session 'adblock-update '())
+        (let* ((request (find (lambda (entry)
+                                (equal? "job.start" (car entry)))
+                              (recorded-requests recorder)))
+               (params (cdr request))
+               (arguments (assoc-ref params "arguments"))
+               (budget (assoc-ref params "budget")))
+          (assert-equal #:expect "fetch-list"
+            #:got (assoc-ref params "kind")
+            #:name "the command asks for a fetch-list job")
+          (assert-equal #:expect
+            (cons "source"
+                  (string-append "https://example.test/a = /tmp/a"
+                                 "\n"
+                                 "https://example.test/b = /tmp/b"))
+            #:got (assoc "source" arguments)
+            #:name "the rows travel newline-separated as one argument")
+          (assert-equal #:expect "45" #:got (assoc-ref arguments "timeout")
+            #:name "and the timeout row")
+          (assert-equal #:expect "2048" #:got (assoc-ref arguments "max-bytes")
+            #:name "and the size cap row")
+          (assert-equal #:expect 150 #:got (assoc-ref budget "seconds")
+            #:name "the job budget allows sixty seconds plus two timeouts")
+          (assert-equal #:expect 2 #:got (assoc-ref budget "urls")
+            #:name "and the URL budget is the row count"))
+        (let ((prompt (session-dispatch session 'adblock-prompt '())))
+          (let ((row (find (lambda (row)
+                             (equal? "adblock:last-refresh" (prompt-row-id row)))
+                           (prompt-rows prompt))))
+            (assert-true (and row #t)
+              #:name "the prompt has a last-refresh row")
+            (when row
+              (assert-equal #:expect "Last refresh: running"
+                #:got (prompt-row-title row)
+                #:name "a running refresh is named as running")
+              (assert-matches #:pattern (make-regexp "started")
+                #:got (prompt-row-detail row)
+                #:name "with its start time")))
+          (assert-true
+            (any (lambda (row)
+                   (equal? "https://example.test/a = /tmp/a"
+                           (prompt-row-title row)))
+                 (prompt-rows prompt))
+            #:name "and lists the configured source row"))
+        (note-job-progress! session
+                            '(("job" . "j1") ("fraction" . 1.0)
+                              ("message" . "2 filter lists refreshed")))
+        (note-job-finished! session
+                            '(("job" . "j1") ("status" . "exited") ("code" . 0)))
+        (let* ((prompt (session-dispatch session 'adblock-prompt '()))
+               (row (find (lambda (row)
+                            (equal? "adblock:last-refresh" (prompt-row-id row)))
+                          (prompt-rows prompt))))
+          (assert-equal #:expect "Last refresh: exited"
+            #:got (prompt-row-title row)
+            #:name "the prompt names a clean last refresh")
+          (assert-matches #:pattern (make-regexp "UTC -- 2 filter lists refreshed")
+            #:got (prompt-row-detail row)
+            #:name "with its time and result"))
+        (session-dispatch session 'adblock-update '())
+        (note-job-finished! session
+                            '(("job" . "j2") ("status" . "failed") ("code" . 1)
+                              ("reason" . "a source is not an HTTP or HTTPS URL")))
+        (let* ((prompt (session-dispatch session 'adblock-prompt '()))
+               (row (find (lambda (row)
+                            (equal? "adblock:last-refresh" (prompt-row-id row)))
+                          (prompt-rows prompt))))
+          (assert-equal #:expect "Last refresh: failed"
+            #:got (prompt-row-title row)
+            #:name "a failed refresh is its own title")
+          (assert-matches #:pattern (make-regexp "not an HTTP or HTTPS URL")
+            #:got (prompt-row-detail row)
+            #:name "and the failure names why")))
+      (let* ((config (config-with "(anansi! 'modes '(\"adblock\"))\n"))
+             (session (mode-session #:config config)))
+        (assert-equal #:expect "adblock-update"
+          #:got (snapshot-binding session "C-c F")
+          #:name "C-c F runs adblock-update when adblock is enabled")))
+
+    (test "an adblock list rewritten on disk recompiles on the next compile"
+      (call-with-filter-list
+       "||old.example.com^\n"
+       (lambda (filter-path)
+         (let* ((config (config-with
+                         (string-append
+                          (format #f "(anansi! 'adblock-lists '~s)\n"
+                                  (list filter-path))
+                          "(anansi! 'modes '(\"adblock\"))\n")))
+                (session (mode-session #:config config)))
+           (assert-equal #:expect '("old.example.com")
+             #:got (map (lambda (rule) (assoc-ref rule "pattern"))
+                        (intercept-rules session))
+             #:name "the first compile reads the initial list")
+           (call-with-output-file filter-path
+                                  (lambda (port)
+                                    (display "||new.example.com^\n" port)
+                                    (display "||other.example.com^\n" port)))
+           (assert-equal #:expect '("new.example.com" "other.example.com")
+             #:got (map (lambda (rule) (assoc-ref rule "pattern"))
+                        (intercept-rules session))
+             #:name "a rewritten file changes the compilation key and recompiles")))))
 
     (test "the dark mode compiles one sheet into the content section"
       (let ((session (mode-session)))

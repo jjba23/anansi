@@ -189,6 +189,27 @@ across buffers; the manual, extensions chapter, core chapter, repository map
 and ADR index describe the path.  The tree's version stays `v1.1.35` until a
 release cuts it.
 
+## Settled in v1.1.48: a supervised filter-list refresh for adblock
+
+Issue #60 closes (ADR-114).  `adblock-sources` (a list of `"URL = PATH"` rows),
+`adblock-timeout` (1-600 seconds, default 30) and `adblock-max-bytes` (1024-
+104857600 bytes, default 5242880) join the configuration; `adblock-update` on
+`C-c F` starts the host's new `fetch-list` job kind with the rows
+newline-separated.  The child in `core/anansi/list-refresh.scm` downloads each
+HTTP(S) URL through the pinned araneola wrapper, writes the destination
+atomically with `write-atomic-file!` only after the whole response arrived, keeps
+the old file on a timeout, HTTP error, oversized response, malformed row,
+non-HTTP(S) URL or write failure, names every refusal and exits non-zero when
+any row failed.  Progress and summaries are JSON job lines; cancellation stops
+between rows and keeps finished lists.  `adblock-prompt` shows the configured
+sources and the last refresh's UTC time and result from the session job
+registry, whose records gain start and finish moments and whose readers
+(`job-registry-latest`, `job-status`, `job-summary`, `job-message`,
+`job-reason`, `job-started`, `job-finished`) join `(anansi api)`.
+`anansi fetch-list --source "URL = PATH" [--timeout N] [--max-bytes N]` is the
+same child by hand.  Lists remain data for the pure `adblock-compile`; the mode
+still does no network I/O.
+
 ## Settled in v1.1.47: search templates, start-page cards and persistent downloads
 
 Three gaps close.  `search-engine-url` is an HTTP or HTTPS URL template with
@@ -858,6 +879,7 @@ control rather than a renderer; its first slice is `v1.1.9`'s).
 
 | Tag | What it is | Installable |
 | --- | --- | --- |
+| `1.1.48` | supervised filter-list refresh (ADR-114): `adblock-sources` (`"URL = PATH"` rows), `adblock-timeout` and `adblock-max-bytes`; `adblock-update` on `C-c F` starts the host's `fetch-list` job kind, whose child downloads with `(anansi list-refresh)`, writes atomically only on success, keeps the old file on failure and names refusals; `adblock-prompt` shows the sources and the last refresh's UTC time and result; `anansi fetch-list --source ... --timeout --max-bytes`; job start/finish moments and seven job readers join `(anansi api)`; `docs/api.md` regenerated | yes |
 | `1.1.47` | search templates, start-page cards and persistent downloads: `search-engine-url` (`%s` template, validated at config check, used by `open` and `consult-search`); `start-page-show-recent`/`start-page-recent-limit`/`start-page-show-bookmarks`/`start-page-bookmark-limit` draw local history and bookmark cards; `core/anansi/download-file.scm` persists download rows with a digest, a hundred-row cap and running-row interruption, and `download.open`/`download.reveal` accept an optional `path` for restored rows | yes |
 | `1.1.46` | the extension collection grows to seventeen modes: `clean-urls`, `cookie-banner`, `grayscale`, `high-contrast`, `no-autoplay`, `no-image`, `no-motion`, `no-script` and `no-webgl` as files under `core/anansi/modes/` with `C-c` toggles, compiled rules, a shared `view.url-changed` hook and Veritas tests; the extensions chapter, manual and repository map list them | yes |
 | `1.1.45` | the film re-recorded on CEF `158.0.7`: `resources/demo/config.scm` places `(back-button 'strip-start)` and `(forward-button 'mode-line-start)`, two new scenes (`nav-back`, `nav-forward`) click the strip's `←` back to the start page and the mode line's `→` forward to Hacker News in the short cut (21 scenes, 39.1 s), the long cut (42 scenes, 80.9 s) and the `history`/`web` clips, `scripts/demo-gif.scm`'s `rewrite-theme` matches the `anansi-config` clauses, `find-window` matches the titled window and a `left-click` helper drives the button points, and `resources/anansi-demo.gif`/`mp4` and the 15 `resources/docs/` clips are regenerated with their manifests and SHA-256 | yes |
